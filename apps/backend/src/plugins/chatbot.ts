@@ -14,6 +14,8 @@ import {
 import type { SQL } from "drizzle-orm"
 import {
 	and,
+	asc,
+	avg,
 	count,
 	countDistinct,
 	desc,
@@ -21,18 +23,26 @@ import {
 	gte,
 	ilike,
 	inArray,
+	isNotNull,
+	lt,
 	max,
 	or,
+	sum,
 } from "drizzle-orm"
 import { z } from "zod"
 import { createAiLanguageModel } from "../core/ai/provider.js"
 import { getDatabase } from "../core/database/drizzle.js"
 import type { DatabaseHandle } from "../core/database/handle.js"
 import {
+	analysisAttemptsTable,
+	attachmentsTable,
 	channelCulturesTable,
 	chatbotMessagesTable,
+	messageEditsTable,
 	messageReviewsTable,
 	messagesTable,
+	moderationActionsTable,
+	reactionsTable,
 	userProfilesTable,
 	verdictsTable,
 } from "../core/database/schema.js"
@@ -399,6 +409,230 @@ export const tools: ToolDef[] = [
 			},
 		},
 	},
+	{
+		type: "function",
+		function: {
+			name: "search_attachments",
+			description:
+				"Cari file/gambar yang pernah dikirim berdasarkan nama file atau tipe (image, video, pdf). Untuk 'ada yang kirim gambar X gak?' / 'file apa aja yang dikirim'. Hasil berisi nama file, tipe, ukuran, dan pesan asalnya.",
+			parameters: {
+				type: "object",
+				properties: {
+					query: {
+						type: "string",
+						description: "Kata kunci nama file atau tipe MIME (opsional).",
+					},
+					guildId: guildIdParam,
+					channelId: channelIdParam,
+					limit: { type: "number", description: "Jumlah hasil (default 10)." },
+				},
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_message_context",
+			description:
+				"Ambil pesan-pesan di sekitar satu pesan (sebelum dan sesudahnya) dalam channel yang sama. WAJIB untuk 'kenapa pesan ini kena flag?' atau memahami konteks percakapan. Butuh message_id.",
+			parameters: {
+				type: "object",
+				properties: {
+					messageId: { type: "string", description: "ID pesan acuan (wajib)." },
+					before: {
+						type: "number",
+						description: "Jumlah pesan sebelum (default 5, max 15).",
+					},
+					after: {
+						type: "number",
+						description: "Jumlah pesan sesudah (default 5, max 15).",
+					},
+				},
+				required: ["messageId"],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_deleted_messages",
+			description:
+				"Ambil pesan yang sudah DIHAPUS (deleted) beserta alasan/kategori verdict-nya. Untuk 'apa aja yang dihapus minggu ini?' / audit tindakan moderasi. Beda dengan get_top_flagged yang mengurutkan skor.",
+			parameters: {
+				type: "object",
+				properties: {
+					guildId: guildIdParam,
+					channelId: channelIdParam,
+					days: {
+						type: "number",
+						description: "Jumlah hari ke belakang (default 7, max 60).",
+					},
+					limit: { type: "number", description: "Jumlah pesan (default 10)." },
+				},
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_user_violations",
+			description:
+				"Rekap pelanggaran seorang user: berapa pesan yang deleted/clean, kategori apa yang paling sering, dan flag terbanyak. Untuk 'si A sering ngelanggar gak?'. Butuh user_id.",
+			parameters: {
+				type: "object",
+				properties: {
+					userId: userIdParam,
+					guildId: guildIdParam,
+				},
+				required: ["userId"],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_flagged_by_category",
+			description:
+				"Rekap jumlah pesan ter-flag per kategori pelanggaran (sara_agama, vulgar, judi, dll) dalam rentang hari. Untuk 'pelanggaran yang paling sering apa?' / lihat komposisi masalah server.",
+			parameters: {
+				type: "object",
+				properties: {
+					guildId: guildIdParam,
+					channelId: channelIdParam,
+					days: {
+						type: "number",
+						description: "Jumlah hari ke belakang (default 30, max 90).",
+					},
+				},
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_moderation_actions",
+			description:
+				"Ambil daftar tindakan moderasi yang dieksekusi (hapus pesan, reset nickname) beserta status dan pelakunya. Untuk 'aksi apa aja yang udah dijalanin?' / cek antrean tindakan yang gagal.",
+			parameters: {
+				type: "object",
+				properties: {
+					guildId: guildIdParam,
+					status: {
+						type: "string",
+						description:
+							"Status: pending / executed / failed (opsional, default semua).",
+					},
+					actionType: {
+						type: "string",
+						description: "Jenis: delete_message / reset_nickname (opsional).",
+					},
+					limit: { type: "number", description: "Jumlah (default 10)." },
+				},
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_message_edits",
+			description:
+				"Ambil riwayat edit sebuah pesan: isi sebelum diedit dan waktunya. Untuk 'pesan ini tadi isinya apa sebelum diubah?' / bukti percobaan menghindari moderasi. Butuh message_id.",
+			parameters: {
+				type: "object",
+				properties: {
+					messageId: { type: "string", description: "ID pesan (wajib)." },
+				},
+				required: ["messageId"],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_message_reactions",
+			description:
+				"Ambil reaksi emoji pada sebuah pesan: siapa yang bereaksi, emoji apa. Untuk 'pesan ini direaksi apa aja?' / cek respons komunitas. Butuh message_id.",
+			parameters: {
+				type: "object",
+				properties: {
+					messageId: { type: "string", description: "ID pesan (wajib)." },
+				},
+				required: ["messageId"],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_top_reacted",
+			description:
+				"Ambil pesan yang paling banyak dapat reaksi. Untuk 'pesan paling rame/berkesan apa?' / cari konten yang paling ditanggapi komunitas.",
+			parameters: {
+				type: "object",
+				properties: {
+					guildId: guildIdParam,
+					channelId: channelIdParam,
+					days: {
+						type: "number",
+						description: "Jumlah hari ke belakang (default 30, max 90).",
+					},
+					limit: { type: "number", description: "Jumlah pesan (default 5)." },
+				},
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_activity_heatmap",
+			description:
+				"Ambil distribusi aktivitas per jam (0-23) dalam rentang hari. Untuk 'jam berapa server paling rame?' / kapan waktu terbaik posting.",
+			parameters: {
+				type: "object",
+				properties: {
+					guildId: guildIdParam,
+					channelId: channelIdParam,
+					days: {
+						type: "number",
+						description: "Jumlah hari ke belakang (default 14, max 60).",
+					},
+				},
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_thread_messages",
+			description:
+				"Ambil pesan dalam satu thread tertentu. Untuk 'isi thread itu apa aja?'. Butuh thread_id.",
+			parameters: {
+				type: "object",
+				properties: {
+					threadId: { type: "string", description: "ID thread (wajib)." },
+					limit: { type: "number", description: "Jumlah pesan (default 20)." },
+				},
+				required: ["threadId"],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "get_analysis_health",
+			description:
+				"Cek kesehatan pipeline moderasi: berapa analisis sukses/gagal, model apa yang dipakai, dan rata-rata durasinya. Untuk 'moderasi lagi jalan gak?' / 'kenapa ada pesan pending?'.",
+			parameters: {
+				type: "object",
+				properties: {
+					days: {
+						type: "number",
+						description: "Jumlah hari ke belakang (default 7, max 30).",
+					},
+				},
+			},
+		},
+	},
 ]
 
 // Tool execution
@@ -522,6 +756,21 @@ export function searchPatterns(terms: string[]): string[] {
 	).map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
 }
 
+/**
+ * Read a small non-negative count argument, clamped to a sane range.
+ *
+ * Models regularly send `"10"` as a string or a float. Reading it with
+ * `typeof value === "number"` alone silently fell back to the default, so a
+ * request for 20 rows returned 5 and the model reported a truncated answer as
+ * if it were complete.
+ */
+function readCountArg(value: unknown, fallback: number, max: number): number {
+	const parsed =
+		typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10)
+	if (!Number.isFinite(parsed)) return fallback
+	return Math.min(Math.max(1, Math.round(parsed)), max)
+}
+
 /** Return a username query for direct "who is this person?" questions. */
 export function extractUserLookupQuery(message: string): string | null {
 	const match = message.match(
@@ -626,6 +875,67 @@ export async function executeTool(
 						? Math.min(Math.max(1, args.days), 60)
 						: 14,
 				)
+			case "search_attachments":
+				return await searchAttachments(
+					readSearchTermsArg(args),
+					guildId,
+					channelId,
+					limit,
+				)
+			case "get_message_context":
+				return await messageContext(
+					readIdArg(args.messageId ?? args.message_id),
+					readCountArg(args.before, 5, 15),
+					readCountArg(args.after, 5, 15),
+				)
+			case "get_deleted_messages":
+				return await deletedMessages(
+					guildId,
+					channelId,
+					readCountArg(args.days, 7, 60),
+					limit,
+				)
+			case "get_user_violations":
+				return await userViolations(userId, guildId)
+			case "get_flagged_by_category":
+				return await flaggedByCategory(
+					guildId,
+					channelId,
+					readCountArg(args.days, 30, 90),
+				)
+			case "get_moderation_actions":
+				return await moderationActions(
+					guildId,
+					typeof args.status === "string" ? args.status : undefined,
+					typeof args.actionType === "string" ? args.actionType : undefined,
+					limit,
+				)
+			case "get_message_edits":
+				return await messageEdits(readIdArg(args.messageId ?? args.message_id))
+			case "get_message_reactions":
+				return await messageReactions(
+					readIdArg(args.messageId ?? args.message_id),
+				)
+			case "get_top_reacted":
+				return await topReacted(
+					guildId,
+					channelId,
+					readCountArg(args.days, 30, 90),
+					limit,
+				)
+			case "get_activity_heatmap":
+				return await activityHeatmap(
+					guildId,
+					channelId,
+					readCountArg(args.days, 14, 60),
+				)
+			case "get_thread_messages":
+				return await threadMessages(
+					readIdArg(args.threadId ?? args.thread_id),
+					limit,
+				)
+			case "get_analysis_health":
+				return await analysisHealth(readCountArg(args.days, 7, 30))
 			default:
 				return `Unknown tool: ${name}`
 		}
@@ -1022,6 +1332,497 @@ async function moderationTimeline(
 	)
 }
 
+/**
+ * Search attachment rows by filename or MIME type.
+ *
+ * Attachments were previously unreachable from the chatbot even though the
+ * table is populated for every captured upload, so "ada yang kirim gambar X?"
+ * could only be answered by guessing from message text.
+ */
+async function searchAttachments(
+	queries: string[],
+	guildId?: string,
+	channelId?: string,
+	limit = 10,
+): Promise<string> {
+	const patterns = searchPatterns(queries)
+	const conditions: SQL[] = []
+	if (guildId) conditions.push(eq(attachmentsTable.guild_id, guildId))
+	if (channelId) conditions.push(eq(attachmentsTable.channel_id, channelId))
+	if (patterns.length > 0) {
+		const match = or(
+			...patterns.flatMap((pattern) => [
+				ilike(attachmentsTable.filename, pattern),
+				ilike(attachmentsTable.type, pattern),
+			]),
+		)
+		if (match) conditions.push(match)
+	}
+	const rows = await getDatabase()
+		.select({
+			id: attachmentsTable.id,
+			message_id: attachmentsTable.message_id,
+			filename: attachmentsTable.filename,
+			type: attachmentsTable.type,
+			size_bytes: attachmentsTable.size,
+			channel_id: attachmentsTable.channel_id,
+			user_id: attachmentsTable.user_id,
+			created_at: attachmentsTable.created_at,
+		})
+		.from(attachmentsTable)
+		.where(and(...conditions))
+		.orderBy(desc(attachmentsTable.created_at))
+		.limit(limit)
+	return JSON.stringify(rows)
+}
+
+/**
+ * Surrounding messages for one message, in the same channel.
+ *
+ * Two queries rather than a window function: the anchor's own `created_at`
+ * is read first, so the "before" and "after" halves can each use the
+ * `(channel_id, created_at, id)` index directly instead of sorting the
+ * channel. Rows are then re-sorted by time so the model reads them in order.
+ */
+async function messageContext(
+	messageId?: string,
+	before = 5,
+	after = 5,
+): Promise<string> {
+	if (!messageId) return JSON.stringify({ error: "messageId wajib" })
+	const db = getDatabase()
+	const anchorRows = await db
+		.select({
+			id: messagesTable.id,
+			channel_id: messagesTable.channel_id,
+			guild_id: messagesTable.guild_id,
+			created_at: messagesTable.created_at,
+		})
+		.from(messagesTable)
+		.where(eq(messagesTable.id, messageId))
+		.limit(1)
+	const anchor = anchorRows[0]
+	if (!anchor) return JSON.stringify({ error: "pesan tidak ditemukan" })
+
+	const columns = {
+		id: messagesTable.id,
+		username: messagesTable.username,
+		user_id: messagesTable.user_id,
+		content: messagesTable.content,
+		created_at: messagesTable.created_at,
+		ai_status: messagesTable.ai_status,
+	}
+	const [previous, following] = await Promise.all([
+		db
+			.select(columns)
+			.from(messagesTable)
+			.where(
+				and(
+					eq(messagesTable.channel_id, anchor.channel_id),
+					lt(messagesTable.created_at, anchor.created_at),
+				),
+			)
+			.orderBy(desc(messagesTable.created_at))
+			.limit(before),
+		db
+			.select(columns)
+			.from(messagesTable)
+			.where(
+				and(
+					eq(messagesTable.channel_id, anchor.channel_id),
+					gte(messagesTable.created_at, anchor.created_at),
+				),
+			)
+			.orderBy(asc(messagesTable.created_at))
+			.limit(after + 1),
+	])
+	// `gte` on the anchor's timestamp includes the anchor itself; keep it in the
+	// middle so the model sees it exactly once and in position.
+	const ordered = [...previous.reverse(), ...following]
+	return JSON.stringify({ channel_id: anchor.channel_id, messages: ordered })
+}
+
+/** Messages that were actually deleted, with the reason the verdict recorded. */
+async function deletedMessages(
+	guildId?: string,
+	channelId?: string,
+	days = 7,
+	limit = 10,
+): Promise<string> {
+	const since = Date.now() - days * 24 * 60 * 60 * 1000
+	const rows = await getDatabase()
+		.select({
+			id: messagesTable.id,
+			username: messagesTable.username,
+			user_id: messagesTable.user_id,
+			channel_id: messagesTable.channel_id,
+			content: messagesTable.content,
+			created_at: messagesTable.created_at,
+			deleted_at: messagesTable.deleted_at,
+			verdict_categories: verdictsTable.categories,
+			verdict_flags: verdictsTable.flags,
+			verdict_reason: verdictsTable.reason,
+			verdict_score: verdictsTable.score,
+		})
+		.from(messagesTable)
+		.leftJoin(verdictsTable, eq(verdictsTable.message_id, messagesTable.id))
+		.where(
+			and(
+				...scopeMessages(guildId, channelId),
+				or(
+					eq(verdictsTable.status, "deleted"),
+					isNotNull(messagesTable.deleted_at),
+				),
+				gte(messagesTable.created_at, since),
+			),
+		)
+		.orderBy(desc(messagesTable.created_at))
+		.limit(limit)
+	return JSON.stringify(rows)
+}
+
+/** Per-user tally of deleted vs clean messages and the categories involved. */
+async function userViolations(
+	userId?: string,
+	guildId?: string,
+): Promise<string> {
+	if (!userId) return JSON.stringify({ error: "userId wajib" })
+	const db = getDatabase()
+	const rows = await db
+		.select({
+			status: verdictsTable.status,
+			categories: verdictsTable.categories,
+			flags: verdictsTable.flags,
+		})
+		.from(verdictsTable)
+		.innerJoin(messagesTable, eq(verdictsTable.message_id, messagesTable.id))
+		.where(and(eq(messagesTable.user_id, userId), ...scopeMessages(guildId)))
+
+	let deleted = 0
+	let clean = 0
+	const categories = new Map<string, number>()
+	const flags = new Map<string, number>()
+	for (const row of rows) {
+		if (row.status === "deleted") deleted += 1
+		else if (row.status === "clean") clean += 1
+		for (const category of row.categories ?? []) {
+			categories.set(category, (categories.get(category) ?? 0) + 1)
+		}
+		for (const flag of row.flags ?? []) {
+			flags.set(flag, (flags.get(flag) ?? 0) + 1)
+		}
+	}
+	const ranked = (m: Map<string, number>) =>
+		[...m.entries()]
+			.sort((a, b) => b[1] - a[1])
+			.slice(0, 5)
+			.map(([name, n]) => ({ name, count: n }))
+	const total = deleted + clean
+	return JSON.stringify({
+		user_id: userId,
+		total_analyzed: total,
+		deleted,
+		clean,
+		// The ratio is what the model should quote: it is scale-free, so a user
+		// with 3 deleted out of 3 reads differently from 3 out of 300.
+		deleted_ratio: total > 0 ? Number((deleted / total).toFixed(3)) : null,
+		top_categories: ranked(categories),
+		top_flags: ranked(flags),
+	})
+}
+
+/** How flagged messages split across categories over a window. */
+async function flaggedByCategory(
+	guildId?: string,
+	channelId?: string,
+	days = 30,
+): Promise<string> {
+	const since = Date.now() - days * 24 * 60 * 60 * 1000
+	const rows = await getDatabase()
+		.select({ categories: verdictsTable.categories })
+		.from(verdictsTable)
+		.innerJoin(messagesTable, eq(verdictsTable.message_id, messagesTable.id))
+		.where(
+			and(
+				eq(verdictsTable.status, "deleted"),
+				...scopeMessages(guildId, channelId),
+				gte(messagesTable.created_at, since),
+			),
+		)
+	const counts = new Map<string, number>()
+	let flagged = 0
+	for (const row of rows) {
+		flagged += 1
+		for (const category of row.categories ?? []) {
+			counts.set(category, (counts.get(category) ?? 0) + 1)
+		}
+	}
+	return JSON.stringify({
+		window_days: days,
+		flagged_total: flagged,
+		by_category: [...counts.entries()]
+			.sort((a, b) => b[1] - a[1])
+			.map(([category, n]) => ({ category, count: n })),
+	})
+}
+
+/** Executed (and failed) moderation actions. */
+async function moderationActions(
+	guildId?: string,
+	status?: string,
+	actionType?: string,
+	limit = 10,
+): Promise<string> {
+	const conditions: SQL[] = []
+	if (guildId) conditions.push(eq(moderationActionsTable.guild_id, guildId))
+	if (status) {
+		conditions.push(
+			eq(
+				moderationActionsTable.status,
+				status as "pending" | "executed" | "failed",
+			),
+		)
+	}
+	if (actionType) {
+		conditions.push(
+			eq(
+				moderationActionsTable.action_type,
+				actionType as "delete_message" | "reset_nickname",
+			),
+		)
+	}
+	const rows = await getDatabase()
+		.select({
+			id: moderationActionsTable.id,
+			message_id: moderationActionsTable.message_id,
+			user_id: moderationActionsTable.user_id,
+			username: moderationActionsTable.username,
+			action_type: moderationActionsTable.action_type,
+			status: moderationActionsTable.status,
+			reason: moderationActionsTable.reason,
+			executed_by: moderationActionsTable.executed_by,
+			error: moderationActionsTable.error,
+			created_at: moderationActionsTable.created_at,
+			executed_at: moderationActionsTable.executed_at,
+		})
+		.from(moderationActionsTable)
+		.where(and(...conditions))
+		.orderBy(desc(moderationActionsTable.created_at))
+		.limit(limit)
+	return JSON.stringify(rows)
+}
+
+/** The edit history of one message, oldest first. */
+async function messageEdits(messageId?: string): Promise<string> {
+	if (!messageId) return JSON.stringify({ error: "messageId wajib" })
+	const rows = await getDatabase()
+		.select({
+			old_content: messageEditsTable.old_content,
+			edited_at: messageEditsTable.edited_at,
+		})
+		.from(messageEditsTable)
+		.where(eq(messageEditsTable.message_id, messageId))
+		.orderBy(asc(messageEditsTable.edited_at))
+		.limit(20)
+	return JSON.stringify({ message_id: messageId, edits: rows })
+}
+
+/** Reactions on one message. */
+async function messageReactions(messageId?: string): Promise<string> {
+	if (!messageId) return JSON.stringify({ error: "messageId wajib" })
+	const rows = await getDatabase()
+		.select({
+			emoji: reactionsTable.emoji,
+			username: reactionsTable.username,
+			user_id: reactionsTable.user_id,
+			reaction_type: reactionsTable.reaction_type,
+			created_at: reactionsTable.created_at,
+		})
+		.from(reactionsTable)
+		.where(eq(reactionsTable.message_id, messageId))
+		.orderBy(asc(reactionsTable.created_at))
+		.limit(50)
+	return JSON.stringify({ message_id: messageId, reactions: rows })
+}
+
+/**
+ * The most-reacted messages in a window.
+ *
+ * Counts only `add` rows: a reaction that was added and later removed leaves
+ * two rows, and counting both would make a contentious message rank as highly
+ * engaged when the community actually took it back.
+ */
+async function topReacted(
+	guildId?: string,
+	channelId?: string,
+	days = 30,
+	limit = 5,
+): Promise<string> {
+	const since = Date.now() - days * 24 * 60 * 60 * 1000
+	const conditions: SQL[] = [
+		eq(reactionsTable.reaction_type, "add"),
+		gte(reactionsTable.created_at, since),
+	]
+	if (guildId) conditions.push(eq(reactionsTable.guild_id, guildId))
+	if (channelId) conditions.push(eq(reactionsTable.channel_id, channelId))
+	const db = getDatabase()
+	const rows = await db
+		.select({
+			message_id: reactionsTable.message_id,
+			channel_id: reactionsTable.channel_id,
+			reactions: count(),
+		})
+		.from(reactionsTable)
+		.where(and(...conditions))
+		.groupBy(reactionsTable.message_id, reactionsTable.channel_id)
+		.orderBy(desc(count()))
+		.limit(limit)
+
+	// The message bodies are fetched separately so the grouped query stays a
+	// pure aggregate; an N-row lookup here is bounded by `limit`.
+	const ids = rows.map((row) => row.message_id)
+	const bodies =
+		ids.length === 0
+			? []
+			: await db
+					.select({
+						id: messagesTable.id,
+						username: messagesTable.username,
+						content: messagesTable.content,
+						created_at: messagesTable.created_at,
+					})
+					.from(messagesTable)
+					.where(inArray(messagesTable.id, ids))
+	const byId = new Map(bodies.map((row) => [row.id, row]))
+	return JSON.stringify(
+		rows.map((row) => ({
+			message_id: row.message_id,
+			channel_id: row.channel_id,
+			reactions: row.reactions,
+			username: byId.get(row.message_id)?.username ?? null,
+			content: byId.get(row.message_id)?.content ?? null,
+			created_at: byId.get(row.message_id)?.created_at ?? null,
+		})),
+	)
+}
+
+/** Message volume by hour of day (server local time). */
+async function activityHeatmap(
+	guildId?: string,
+	channelId?: string,
+	days = 14,
+): Promise<string> {
+	const since = Date.now() - days * 24 * 60 * 60 * 1000
+	const rows = await getDatabase()
+		.select({ created_at: messagesTable.created_at })
+		.from(messagesTable)
+		.where(
+			and(
+				...scopeMessages(guildId, channelId),
+				gte(messagesTable.created_at, since),
+			),
+		)
+	// Bucketed in JS for the same reason as the daily timeline: the builder has
+	// no time-bucket expression, and this keeps the hour in the server's own
+	// zone rather than forcing UTC on a community that reads it locally.
+	const byHour = new Array<number>(24).fill(0)
+	for (const row of rows) {
+		const hour = new Date(Number(row.created_at)).getHours()
+		byHour[hour] = (byHour[hour] ?? 0) + 1
+	}
+	const peak = byHour.indexOf(Math.max(...byHour))
+	return JSON.stringify({
+		window_days: days,
+		peak_hour: peak,
+		by_hour: byHour.map((count, hour) => ({ hour, count })),
+	})
+}
+
+/** Messages inside one thread, oldest first. */
+async function threadMessages(threadId?: string, limit = 20): Promise<string> {
+	if (!threadId) return JSON.stringify({ error: "threadId wajib" })
+	const rows = await getDatabase()
+		.select({
+			id: messagesTable.id,
+			username: messagesTable.username,
+			user_id: messagesTable.user_id,
+			content: messagesTable.content,
+			created_at: messagesTable.created_at,
+			ai_status: messagesTable.ai_status,
+		})
+		.from(messagesTable)
+		.where(eq(messagesTable.thread_id, threadId))
+		.orderBy(asc(messagesTable.created_at))
+		.limit(limit)
+	return JSON.stringify({ thread_id: threadId, messages: rows })
+}
+
+/**
+ * Whether the moderation pipeline is actually keeping up.
+ *
+ * Reads `analysis_attempts`, the append-only log of every model call, because
+ * `messages.ai_status` only shows where a message currently sits. A backlog of
+ * `pending` looks identical whether the worker is slow or dead, and this is the
+ * table that tells the two apart.
+ */
+async function analysisHealth(days = 7): Promise<string> {
+	const since = Date.now() - days * 24 * 60 * 60 * 1000
+	const db = getDatabase()
+	const [attempts, pending, byOutcome] = await Promise.all([
+		db
+			.select({
+				total: count(),
+				avg_duration: avg(analysisAttemptsTable.duration_ms),
+				total_prompt_tokens: sum(analysisAttemptsTable.prompt_tokens),
+			})
+			.from(analysisAttemptsTable)
+			.where(gte(analysisAttemptsTable.created_at, since)),
+		db
+			.select({ n: count() })
+			.from(messagesTable)
+			.where(eq(messagesTable.ai_status, "pending")),
+		db
+			.select({ outcome: analysisAttemptsTable.outcome, n: count() })
+			.from(analysisAttemptsTable)
+			.where(gte(analysisAttemptsTable.created_at, since))
+			.groupBy(analysisAttemptsTable.outcome)
+			.orderBy(desc(count())),
+	])
+	const total = Number(attempts[0]?.total ?? 0)
+	return JSON.stringify({
+		window_days: days,
+		attempts: total,
+		avg_duration_ms:
+			attempts[0]?.avg_duration == null
+				? null
+				: Math.round(Number(attempts[0].avg_duration)),
+		prompt_tokens:
+			attempts[0]?.total_prompt_tokens == null
+				? null
+				: Number(attempts[0].total_prompt_tokens),
+		by_outcome: byOutcome.map((row) => ({
+			outcome: row.outcome,
+			count: row.n,
+		})),
+		pending_backlog: pending[0]?.n ?? 0,
+	})
+}
+
+/**
+ * Render the tool list for the system prompt from the tool definitions.
+ *
+ * This list used to be hand-written, so adding a tool meant remembering to add
+ * a line here too — and a tool the prompt never mentions is a tool the model
+ * rarely reaches for, which is indistinguishable from the tool not existing.
+ * Deriving it makes the two impossible to disagree.
+ */
+function toolCatalog(): string {
+	const lines = tools.map(
+		(t) => `- ${t.function.name} → ${t.function.description}`,
+	)
+	return `TOOLS YANG TERSEDIA (panggil saat user tanya soal data server):\n${lines.join("\n")}`
+}
+
 // Service
 
 const chatbot_serviceLogger = createChildLogger("chatbot.service")
@@ -1146,19 +1947,7 @@ export class ChatbotService {
 
 ${scopeLine}
 
-TOOLS YANG TERSEDIA (panggil saat user tanya soal data server):
-- get_server_stats → statistik server: total pesan, user aktif, jumlah deleted dan clean
-- get_top_channels → channel paling aktif (jumlah pesan terbanyak)
-- get_recent_activity → pesan terbaru (siapa, channel mana, jam berapa, isinya)
-- get_top_flagged → pesan yang di-flag AI (alasan, status keputusan, analysis)
-- search_users → cari anggota berdasarkan nama/username yang tercatat pada pesan
-- search_messages → cari pesan berdasarkan kata kunci (LIKE search)
-- get_user_messages → pesan terbaru dari satu user tertentu
-- get_user_profile → profil AI dari seorang user (pola perilaku, gaya bicara)
-- get_channel_culture → norma/slang dari suatu channel
-- get_message_detail → 1 pesan lengkap beserta hasil analisis AI-nya
-- get_message_reviews → antrean review moderasi manual
-- get_moderation_timeline → tren harian: total vs deleted vs clean
+${toolCatalog()}
 
 ATURAN PENTING — JANGAN PAKAI KONTEKS STATIS:
 - Kamu TIDAK punya hafalan soal angka server. JANGAN tebak atau karang angka.
@@ -1170,6 +1959,10 @@ ATURAN PENTING — JANGAN PAKAI KONTEKS STATIS:
 - Tool otomatis di-scope ke guild/channel — kalau argumen kosong, biarkan kosong. Jangan isi ID tebakan.
 - Kalau tool balik error atau kosong, bilang aja data lagi ga ketemu, jangan karang.
 - Boleh panggil banyak tool dalam satu jawaban kalau pertanyaan butuh beberapa data (multi-hop).
+- Untuk "kenapa pesan ini kena flag?", panggil get_message_context (pesan sekitarnya) DAN get_message_edits (kalau isinya sempat diubah) sebelum menjelaskan. Jangan menilai satu pesan tanpa konteks percakapannya.
+- Untuk "berapa banyak pelanggaran", sebut rasio (deleted dibagi total dianalisis), bukan angka mentah saja — 3 dari 3 beda artinya dengan 3 dari 300.
+- Kalau ditanya soal kerja moderasi, bedakan pesan yang masih pending dari yang sudah diputuskan; jangan laporkan yang pending sebagai pelanggaran.
+- Kalau tool balik kosong untuk pertanyaan soal file/gambar/reaksi, bilang datanya belum ada — bukan berarti tidak pernah terjadi.
 
 Gaya ngobrol:
 - Santai, hangat, kayak ngobrol sama temen

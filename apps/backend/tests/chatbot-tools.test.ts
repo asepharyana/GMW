@@ -28,6 +28,11 @@ describe("chatbot tool definitions", () => {
 			["get_user_reputation", "userId"],
 			["get_channel_culture", "channelId"],
 			["get_message_detail", "messageId"],
+			["get_message_context", "messageId"],
+			["get_message_edits", "messageId"],
+			["get_message_reactions", "messageId"],
+			["get_user_violations", "userId"],
+			["get_thread_messages", "threadId"],
 		] as const) {
 			const tool = byName.get(name)
 			expect(tool, `missing tool ${name}`).toBeDefined()
@@ -50,8 +55,27 @@ describe("chatbot tool definitions", () => {
 			"get_message_detail",
 			"get_message_reviews",
 			"get_moderation_timeline",
+			"search_attachments",
+			"get_message_context",
+			"get_deleted_messages",
+			"get_user_violations",
+			"get_flagged_by_category",
+			"get_moderation_actions",
+			"get_message_edits",
+			"get_message_reactions",
+			"get_top_reacted",
+			"get_activity_heatmap",
+			"get_thread_messages",
+			"get_analysis_health",
 		]) {
 			expect(names, `missing ${required}`).toContain(required)
 		}
+	})
+
+	it("keeps the tool list small enough for the model to choose from", () => {
+		// Every tool is a schema in the prompt. Past roughly two dozen the model
+		// starts picking plausible-but-wrong tools, so growth past this needs a
+		// deliberate decision rather than another entry.
+		expect(tools.length).toBeLessThanOrEqual(26)
 	})
 })
