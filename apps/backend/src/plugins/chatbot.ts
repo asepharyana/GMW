@@ -11,6 +11,7 @@ import {
 	gte,
 	ilike,
 	inArray,
+	or,
 } from "drizzle-orm"
 import { z } from "zod"
 import { getDatabase } from "../core/database/drizzle.js"
@@ -231,7 +232,7 @@ export const tools: ToolDef[] = [
 		function: {
 			name: "search_messages",
 			description:
-				"Cari pesan berdasarkan kata kunci di isi pesan (case-insensitive, LIKE). Untuk 'ada yang bahas X gak?' / temukan topik tertentu. Hindari kata terlalu umum.",
+				"Cari pesan berdasarkan kata atau frasa di isi pesan (case-insensitive). Untuk beberapa kata kunci alternatif, pisahkan dengan koma. Untuk 'ada yang bahas X gak?' / temukan topik tertentu. Hindari kata terlalu umum.",
 			parameters: {
 				type: "object",
 				properties: {
@@ -422,28 +423,71 @@ export function readIdArg(value: unknown): string | undefined {
  * flood of rows as if it had searched for something.
  */
 export function readQueryArg(args: Record<string, unknown>): string {
+	return readSearchTermsArg(args).join(" ")
+}
+
+/**
+ * Read search phrases without collapsing a model's `queries` array into one
+ * exact phrase. A singular `query` remains intact; comma/semicolon separated
+ * entries and plural fields are alternatives, so any matching phrase can find
+ * a message.
+ */
+export function readSearchTermsArg(args: Record<string, unknown>): string[] {
 	const single = args.query ?? args.q ?? args.keyword ?? args.search
 	if (typeof single === "string" && single.trim().length > 0) {
-		return single.trim()
+		return splitSearchTerms(single)
 	}
 	const many = args.queries ?? args.keywords ?? args.terms
 	if (Array.isArray(many)) {
-		const parts = many
-			.map((v) => (typeof v === "string" ? v.trim() : ""))
-			.filter((v) => v.length > 0)
-		if (parts.length > 0) return parts.join(" ")
+		return uniqueSearchTerms(
+			many.flatMap((value) =>
+				typeof value === "string" ? splitSearchTerms(value) : [],
+			),
+		)
 	}
 	if (typeof many === "string" && many.trim().length > 0) {
-		// `"judi, togel"` or `'["judi","togel"]'` — either way the words are the
-		// terms the model wanted searched.
-		return many
-			.replace(/^\[|\]$/g, "")
-			.split(/[,;]+/)
-			.map((v) => v.trim().replace(/^["'`]+|["'`]+$/g, ""))
-			.filter((v) => v.length > 0)
-			.join(" ")
+		const trimmed = many.trim()
+		try {
+			const parsed: unknown = JSON.parse(trimmed)
+			if (Array.isArray(parsed)) {
+				return uniqueSearchTerms(
+					parsed.flatMap((value) =>
+						typeof value === "string" ? splitSearchTerms(value) : [],
+					),
+				)
+			}
+		} catch {
+			// A comma-separated string is also a common provider representation.
+		}
+		return splitSearchTerms(trimmed)
 	}
-	return ""
+	return []
+}
+
+function splitSearchTerms(value: string): string[] {
+	return uniqueSearchTerms(
+		value
+			.split(/[,;]+/)
+			.map((term) => term.trim().replace(/^["'`]+|["'`]+$/g, ""))
+			.filter((term) => term.length > 0),
+	)
+}
+
+function uniqueSearchTerms(terms: string[]): string[] {
+	const seen = new Set<string>()
+	return terms.filter((term) => {
+		const key = term.toLocaleLowerCase()
+		if (seen.has(key)) return false
+		seen.add(key)
+		return true
+	})
+}
+
+/** Escape LIKE metacharacters so a user searching for `%` or `_` gets literal matches. */
+export function searchPatterns(terms: string[]): string[] {
+	return uniqueSearchTerms(
+		terms.map((term) => term.trim()).filter(Boolean),
+	).map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
 }
 
 /** Executes a tool call against the real DB and returns a readable result. */
@@ -469,7 +513,7 @@ export async function executeTool(
 				return await topFlagged(guildId, channelId, limit)
 			case "search_messages":
 				return await searchMessages(
-					readQueryArg(args),
+					readSearchTermsArg(args),
 					guildId,
 					channelId,
 					limit,
@@ -655,13 +699,17 @@ async function topFlagged(
 }
 
 async function searchMessages(
-	query: string,
+	queries: string[],
 	guildId?: string,
 	channelId?: string,
 	limit = 5,
 ): Promise<string> {
 	const db = getDatabase()
-	if (!query.trim()) return JSON.stringify({ error: "query kosong" })
+	const patterns = searchPatterns(queries)
+	if (patterns.length === 0) return JSON.stringify({ error: "query kosong" })
+	const match = or(
+		...patterns.map((pattern) => ilike(messagesTable.content, pattern)),
+	)
 	const rows = await db
 		.select({
 			id: messagesTable.id,
@@ -672,12 +720,7 @@ async function searchMessages(
 			ai_status: messagesTable.ai_status,
 		})
 		.from(messagesTable)
-		.where(
-			and(
-				ilike(messagesTable.content, `%${query}%`),
-				...scopeMessages(guildId, channelId),
-			),
-		)
+		.where(and(match, ...scopeMessages(guildId, channelId)))
 		.orderBy(desc(messagesTable.created_at))
 		.limit(limit)
 	return JSON.stringify(rows)
@@ -881,6 +924,8 @@ export interface AiLlmSettings {
 	apiKey?: string
 	baseUrl: string
 	model: string
+	/** First configured monitored guild, used when the widget has no active scope. */
+	defaultGuildId?: string
 }
 
 export class ChatbotService {
@@ -914,7 +959,10 @@ export class ChatbotService {
 		const scope =
 			explicitScope.guildId || explicitScope.channelId
 				? explicitScope
-				: (recentContext.lastScope ?? {
+				: (recentContext.lastScope ??
+					(this.llm.defaultGuildId
+						? { guildId: this.llm.defaultGuildId }
+						: null) ?? {
 						guildId: undefined,
 						channelId: undefined,
 					})
@@ -1074,7 +1122,8 @@ Gaya ngobrol:
 			]
 			// ── Agentic tool loop ─────────────────────────────────────────
 			const MAX_TOOL_ROUNDS = 6
-			for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+			let toolRounds = 0
+			for (;;) {
 				const response = await axios.post(
 					`${baseUrl}/chat/completions`,
 					{
@@ -1109,29 +1158,40 @@ Gaya ngobrol:
 				)
 				chatbot_serviceLogger.debug(
 					{
-						round,
+						toolRounds,
 						hasToolCalls: toolCalls.length > 0,
 						toolNames: toolCalls.map((t) => t.name),
 					},
 					"LLM round parsed",
 				)
 				if (toolCalls.length > 0) {
-					// Executor for a single tool call: pushes the assistant tool_call,
-					// runs the tool, returns { tc, result } so results can be appended
-					// in order after all tools execute in parallel.
+					if (toolRounds >= MAX_TOOL_ROUNDS) {
+						chatbot_serviceLogger.warn(
+							{ toolRounds, toolNames: toolCalls.map((tool) => tool.name) },
+							"Hit max tool rounds before the model produced a final answer",
+						)
+						return (
+							content?.trim() ||
+							"Aku belum bisa menyelesaikan pencarian ini. Coba persempit pertanyaannya ya."
+						)
+					}
+					// The API contract requires one assistant message containing the
+					// complete set of calls, followed by one tool result per call. Keep
+					// this mutation outside Promise.all so parallel execution cannot
+					// interleave assistant messages or tool results.
+					messages.push({
+						role: "assistant",
+						content: content?.trim() || null,
+						tool_calls: toolCalls.map((tc) => ({
+							id: tc.id,
+							type: "function" as const,
+							function: { name: tc.name, arguments: tc.arguments },
+						})),
+					})
+					// Execute calls in parallel, then append results in the exact order
+					// the model declared them.
 					const executions = await Promise.all(
 						toolCalls.map(async (tc) => {
-							messages.push({
-								role: "assistant",
-								content: null,
-								tool_calls: [
-									{
-										id: tc.id,
-										type: "function",
-										function: { name: tc.name, arguments: tc.arguments },
-									},
-								],
-							})
 							// Auto-scope: if the model omitted guildId/channelId, fill them
 							// from the request scope so tools query the right server without
 							// the model having to guess IDs.
@@ -1160,11 +1220,7 @@ Gaya ngobrol:
 							content: result,
 						})
 					}
-					if (round === MAX_TOOL_ROUNDS) {
-						chatbot_serviceLogger.warn(
-							"Hit max tool rounds; returning what we have",
-						)
-					}
+					toolRounds += 1
 					continue
 				}
 				if (content?.trim()) {
@@ -1175,8 +1231,6 @@ Gaya ngobrol:
 				)
 				return this.fallbackResponse(userMessage)
 			}
-			chatbot_serviceLogger.warn("Tool loop exhausted without final content")
-			return this.fallbackResponse(userMessage)
 		} catch (error) {
 			chatbot_serviceLogger.warn(
 				{ err: error },
@@ -1503,6 +1557,7 @@ export const chatbotPlugin = definePlugin({
 			apiKey: config.AI_LLM_API_KEY,
 			baseUrl: config.AI_LLM_BASE_URL,
 			model: config.AI_LLM_MODEL,
+			defaultGuildId: config.EFFECTIVE_MONITOR_GUILD_IDS[0],
 		}),
 	createRouter: createChatbotRouter,
 })

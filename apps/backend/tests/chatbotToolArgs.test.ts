@@ -9,7 +9,12 @@
  * ones that must still resolve to nothing.
  */
 import { describe, expect, test } from "vitest"
-import { readIdArg, readQueryArg } from "../src/plugins/chatbot.js"
+import {
+	readIdArg,
+	readQueryArg,
+	readSearchTermsArg,
+	searchPatterns,
+} from "../src/plugins/chatbot.js"
 
 describe("readQueryArg", () => {
 	test("the documented singular field", () => {
@@ -23,6 +28,20 @@ describe("readQueryArg", () => {
 	test("the plural field as a JSON string", () => {
 		// The exact shape that made the search run against an empty string.
 		expect(readQueryArg({ queries: '["judi","togel"]' })).toBe("judi togel")
+	})
+
+	test("plural search phrases stay separate for OR matching", () => {
+		expect(
+			readSearchTermsArg({ queries: ["kata pertama", "kata kedua"] }),
+		).toEqual(["kata pertama", "kata kedua"])
+	})
+
+	test("escaped LIKE patterns treat user wildcard characters literally", () => {
+		expect(searchPatterns(["100%", "a_b", "c\\d"])).toEqual([
+			"%100\\%%",
+			"%a\\_b%",
+			"%c\\\\d%",
+		])
 	})
 
 	test("the plural field as CSV", () => {

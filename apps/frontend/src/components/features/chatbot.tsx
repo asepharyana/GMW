@@ -58,12 +58,18 @@ export function Chatbot() {
 				})) as { history: IChatbotTurn[] }
 				if (cancelled) return
 				setMessages(
-					result.history.map((turn) => ({
-						id: turn.id,
-						role: turn.user_id === userId ? "user" : "bot",
-						text:
-							turn.user_id === userId ? turn.user_message : turn.bot_response,
-					})),
+					result.history.flatMap((turn) => [
+						{
+							id: `${turn.id}-user`,
+							role: "user" as const,
+							text: turn.user_message,
+						},
+						{
+							id: `${turn.id}-bot`,
+							role: "bot" as const,
+							text: turn.bot_response,
+						},
+					]),
 				)
 			} catch {
 				// A failed history load is not worth interrupting the user over; they
