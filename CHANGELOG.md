@@ -1,3 +1,10 @@
+## [1.7.12](https://github.com/MythEclipse/GMW/compare/v1.7.11...v1.7.12) (2026-12-01)
+
+
+### Bug Fixes
+
+* **chatbot:** send a valid tool-call sequence and search alternatives ([91618fa](https://github.com/MythEclipse/GMW/commit/91618fab2bf0f614df89c55b29b78e8d2619f1f2))
+
 ## [1.7.11](https://github.com/MythEclipse/GMW/compare/v1.7.10...v1.7.11) (2026-12-01)
 
 ## [1.7.10](https://github.com/MythEclipse/GMW/compare/v1.7.9...v1.7.10) (2026-12-01)
