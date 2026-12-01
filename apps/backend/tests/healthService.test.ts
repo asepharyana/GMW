@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { HealthService } from "../src/application/health/health.service.js"
-import { HealthRepository } from "../src/infrastructure/repositories/health.repository.js"
+import { HealthRepository, HealthService } from "../src/plugins/health.js"
 
 /**
  * The payoff from injecting the database handle: these assertions run with no

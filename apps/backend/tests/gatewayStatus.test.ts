@@ -10,7 +10,7 @@ import {
 	markLoginFailed,
 	resetGatewayStatus,
 	setGatewayClient,
-} from "../src/infrastructure/modules-gateway/gateway-health/gatewayStatus.js"
+} from "../src/core/discord/health/gatewayStatus.js"
 
 /**
  * The watchdog's only source of truth about the Discord session, tested without

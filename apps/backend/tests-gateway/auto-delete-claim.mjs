@@ -74,7 +74,7 @@ try {
 	// Build the real schema from the baseline migration, then fill it with the
 	// rows this probe needs.
 	const { execSync } = await import("node:child_process")
-	execSync("bun src/infrastructure/database/migrateCli.ts", {
+	execSync("bun src/core/database/migrateCli.ts", {
 		env: {
 			...process.env,
 			DATABASE_URL: scratch,

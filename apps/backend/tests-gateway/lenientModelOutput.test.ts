@@ -20,11 +20,8 @@ import {
 	LenientJsonError,
 	parseLenientJson,
 	parseLenientJsonValue,
-} from "../src/domain/utils/lenientJson.js"
-import {
-	normaliseStatus,
-	parseVerdicts,
-} from "../src/infrastructure/modules-gateway/ai-moderation/verdictParser.js"
+} from "../src/core/utils/lenientJson.js"
+import { normaliseStatus, parseVerdicts } from "../src/plugins/ai-moderation.js"
 
 /** Parse one raw reply for the two ids every case in this file uses. */
 function parse(raw: string) {

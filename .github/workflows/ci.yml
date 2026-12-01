@@ -76,7 +76,7 @@ jobs:
         # including `claim_messages`, which the worker's queue depends on).
         #
         # `psql -f` rather than `pnpm db:migrate` on purpose. The drizzle migrator
-        # loads `src/infrastructure/config`, whose zod schema validates
+        # loads `src/core/config`, whose zod schema validates
         # DISCORD_TOKEN / AI_LLM_API_KEY and friends at import time — running it
         # from CI means stubbing application config just to create tables. This
         # step needs no application config and no build step.

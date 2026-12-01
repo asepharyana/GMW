@@ -94,10 +94,8 @@ const VERDICT_COLS = `
 
 try {
 	const { initializeDatabase, getDatabase, closeDrizzleDatabase } =
-		await import("../src/infrastructure/database/drizzle.ts")
-	const { MessagesRepository } = await import(
-		"../src/infrastructure/repositories/messages.repository.ts"
-	)
+		await import("../src/core/database/drizzle.ts")
+	const { MessagesRepository } = await import("../src/plugins/messages.ts")
 
 	await initializeDatabase()
 	const repo = new MessagesRepository(getDatabase())

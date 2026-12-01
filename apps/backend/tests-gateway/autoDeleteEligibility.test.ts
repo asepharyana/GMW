@@ -26,7 +26,7 @@ import {
 	type MessageLike,
 	parseStringList,
 	type VerdictLike,
-} from "../src/infrastructure/modules-gateway/ai-moderation/autoDeleteEligibility.js"
+} from "../src/plugins/ai-moderation.js"
 
 function msg(overrides: Partial<MessageLike> = {}): MessageLike {
 	return {

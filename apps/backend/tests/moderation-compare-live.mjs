@@ -104,10 +104,8 @@ const CATEGORIES_TXT_ARRAY = `COALESCE(
 
 try {
 	const { initializeDatabase, getDatabase, closeDrizzleDatabase } =
-		await import("../src/infrastructure/database/drizzle.ts")
-	const { ModerationRepository } = await import(
-		"../src/infrastructure/repositories/moderation.repository.ts"
-	)
+		await import("../src/core/database/drizzle.ts")
+	const { ModerationRepository } = await import("../src/plugins/moderation.ts")
 
 	await initializeDatabase()
 	const repo = new ModerationRepository(getDatabase())

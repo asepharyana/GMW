@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { reactionRowId } from "../src/infrastructure/modules-gateway/reaction-tracking/reactionCapture.js"
+import { reactionRowId } from "../src/plugins/reaction-tracking.js"
 
 /**
  * `message_reactions.id` is the PRIMARY KEY and every insert uses

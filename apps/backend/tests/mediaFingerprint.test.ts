@@ -8,7 +8,7 @@ import {
 	extractMediaItems,
 	mediaSignature,
 	normalizeFilename,
-} from "../src/infrastructure/modules-gateway/ai-moderation/mediaFingerprint.js"
+} from "../src/plugins/ai-moderation.js"
 
 describe("mediaFingerprint", () => {
 	it("normalizes filenames safely", () => {

@@ -121,7 +121,7 @@ tasks:
   # separate task surfaces the real blocker without pretending CI is green.
   db-check:
     inputs:
-      - 'src/infrastructure/database/schema.ts'
+      - 'src/core/database/schema.ts'
       - 'drizzle/migrations/**'
       - 'scripts/check-migration-drift.sh'
     outputs:

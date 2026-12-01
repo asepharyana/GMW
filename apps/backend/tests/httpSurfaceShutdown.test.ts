@@ -3,10 +3,10 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { describe, expect, it } from "vitest"
 import { WebSocket } from "ws"
-import type { UseCases } from "../src/presentation/composition.js"
-import { stopHttpSurface } from "../src/presentation/http/server.js"
-import { createORPCWebSocketServer } from "../src/presentation/orpc/ws.js"
-import { createWebSocketServer } from "../src/presentation/ws/server.js"
+import type { UseCases } from "../src/app/composition.js"
+import { stopHttpSurface } from "../src/app/http/server.js"
+import { createORPCWebSocketServer } from "../src/app/orpc/ws.js"
+import { createWebSocketServer } from "../src/app/ws/server.js"
 
 /**
  * The graph only has to EXIST here.

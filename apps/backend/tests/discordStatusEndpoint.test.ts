@@ -1,14 +1,14 @@
 import { Constants } from "discord.js-selfbot-v13"
 import { afterEach, describe, expect, it } from "vitest"
+import type { UseCases } from "../src/app/composition.js"
 import {
 	markGatewayDisconnected,
 	markGatewayPacket,
 	markGatewayReady,
 	resetGatewayStatus,
 	setGatewayClient,
-} from "../src/infrastructure/modules-gateway/gateway-health/index.js"
-import type { UseCases } from "../src/presentation/composition.js"
-import { createHealthRoutes } from "../src/presentation/http/health.routes.js"
+} from "../src/core/discord/health/index.js"
+import { createHealthRoutes } from "../src/plugins/health.js"
 
 /**
  * The contract the ops watchdog reads.

@@ -1,0 +1,177 @@
+import { createRouterClient } from "@orpc/server"
+import { describe, expect, it, vi } from "vitest"
+import type { UseCases } from "../src/app/composition.js"
+import { createHttpApp } from "../src/app/http/app.js"
+import { buildRouter } from "../src/app/orpc/router.js"
+import { config } from "../src/core/config/index.js"
+import { createPluginServices } from "../src/core/plugins.js"
+import { rpcPlugins } from "../src/plugins/index.js"
+
+function fixture(headers = new Headers()) {
+	const services = {
+		dashboard: { getLeaderboards: vi.fn(async () => ["leaderboard"]) },
+		messages: {
+			getReviewMessages: vi.fn(async () => ({
+				results: ["review"],
+				nextCursor: "next-review",
+			})),
+			getRecentEdits: vi.fn(async () => ({
+				results: ["edit"],
+				nextCursor: "next-edit",
+			})),
+		},
+		moderation: { getTrends: vi.fn(async () => ["trend"]) },
+		chatbot: { clearChatHistory: vi.fn(async () => {}) },
+		uiState: { updateState: vi.fn(async (state: unknown) => state) },
+	}
+	const useCases = services as unknown as UseCases
+	return {
+		services,
+		useCases,
+		client: createRouterClient(buildRouter(useCases), { context: { headers } }),
+	}
+}
+
+describe("feature plugin composition", () => {
+	it("constructs feature services without opening a database connection", () => {
+		const db = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new Error("Database accessed during construction")
+				},
+			},
+		)
+		const services = createPluginServices(rpcPlugins, {
+			db: db as Parameters<typeof createPluginServices>[1]["db"],
+			config,
+		})
+		expect(Object.keys(services)).toEqual(Object.keys(rpcPlugins))
+	})
+
+	it("preserves every public RPC namespace and procedure", () => {
+		const router = buildRouter(fixture().useCases)
+		const surface = Object.fromEntries(
+			Object.entries(router).map(([name, procedures]) => [
+				name,
+				Object.keys(procedures).sort(),
+			]),
+		)
+		expect(surface).toEqual({
+			dashboard: [
+				"activity",
+				"insights",
+				"leaderboards",
+				"reactions",
+				"reactors",
+				"stats",
+			],
+			messages: [
+				"attachmentsByChannel",
+				"byChannel",
+				"detail",
+				"editHistory",
+				"guilds",
+				"images",
+				"list",
+				"review",
+				"textChannels",
+			],
+			moderation: [
+				"actions",
+				"byCategory",
+				"byHour",
+				"coverage",
+				"stats",
+				"topChannels",
+				"topDomains",
+				"trends",
+			],
+			chatbot: ["chat", "clearHistory", "history"],
+			config: ["get"],
+			uiState: ["get", "update"],
+		})
+	})
+
+	it("preserves input defaults, coercion, and validation before dispatch", async () => {
+		const { client, services } = fixture()
+		await expect(client.dashboard.leaderboards({})).resolves.toEqual([
+			"leaderboard",
+		])
+		expect(services.dashboard.getLeaderboards).toHaveBeenLastCalledWith(8)
+		await expect(
+			client.moderation.trends({ days: "7" as unknown as number }),
+		).resolves.toEqual(["trend"])
+		expect(services.moderation.getTrends).toHaveBeenLastCalledWith(7)
+		await expect(client.moderation.trends({ days: 366 })).rejects.toThrow()
+		expect(services.moderation.getTrends).toHaveBeenCalledTimes(1)
+	})
+
+	it("preserves the distinct review and edit pagination response contracts", async () => {
+		const { client, services } = fixture()
+		await expect(
+			client.messages.review({ channelId: "channel", cursor: "review-start" }),
+		).resolves.toEqual({
+			results: ["review"],
+			limit: 20,
+			cursor: "next-review",
+		})
+		expect(services.messages.getReviewMessages).toHaveBeenCalledWith(
+			"channel",
+			20,
+			"review-start",
+		)
+		await expect(
+			client.messages.editHistory({
+				channelId: "channel",
+				cursor: "edit-start",
+			}),
+		).resolves.toEqual({
+			results: ["edit"],
+			nextCursor: "next-edit",
+		})
+		expect(services.messages.getRecentEdits).toHaveBeenCalledWith(
+			50,
+			"channel",
+			"edit-start",
+		)
+	})
+
+	it("keeps both guarded mutations protected after router extraction", async () => {
+		const { client, services } = fixture()
+		await expect(client.uiState.update({ theme: "dark" })).rejects.toThrow()
+		await expect(
+			client.chatbot.clearHistory({ userId: "actor" }),
+		).rejects.toThrow()
+		expect(services.uiState.updateState).not.toHaveBeenCalled()
+		expect(services.chatbot.clearChatHistory).not.toHaveBeenCalled()
+
+		const authorized = fixture(
+			new Headers({ "x-mutation-token": config.MUTATION_TOKEN }),
+		)
+		await expect(
+			authorized.client.uiState.update({ theme: "dark" }),
+		).resolves.toEqual({ theme: "dark" })
+		await expect(
+			authorized.client.chatbot.clearHistory({ userId: "actor" }),
+		).resolves.toEqual({ ok: true })
+		expect(authorized.services.chatbot.clearChatHistory).toHaveBeenCalledWith(
+			"actor",
+		)
+	})
+
+	it("serves feature procedures through the existing HTTP RPC path", async () => {
+		const { useCases, services } = fixture()
+		const response = await createHttpApp(useCases).request(
+			"/trpc/dashboard/leaderboards",
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ json: { limit: 4 } }),
+			},
+		)
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ json: ["leaderboard"] })
+		expect(services.dashboard.getLeaderboards).toHaveBeenCalledWith(4)
+	})
+})

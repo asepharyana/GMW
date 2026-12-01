@@ -24,9 +24,7 @@ const DSN =
 	"postgres://postgres:postgres@127.0.0.1:5433/gmw_mod"
 
 const { default: pg } = await import("pg")
-const { ModerationWorker } = await import(
-	"../src/infrastructure/modules-gateway/ai-moderation/worker.ts"
-)
+const { ModerationWorker } = await import("../src/plugins/ai-moderation.ts")
 
 let pass = 0
 let fail = 0

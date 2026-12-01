@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
 	buildLeaderboards,
 	type LeaderboardRow,
-} from "../src/domain/dashboard/leaderboards.js"
+} from "../src/plugins/dashboard.js"
 
 /**
  * The dashboard's leaderboards are the only place the app names individual

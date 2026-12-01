@@ -3,12 +3,12 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, expect, it, vi } from "vitest"
 import { WebSocket, type WebSocketServer } from "ws"
-import type { UseCases } from "../src/presentation/composition.js"
-import { broadcastEvent } from "../src/presentation/ws/broadcast.js"
+import type { UseCases } from "../src/app/composition.js"
+import { broadcastEvent } from "../src/app/ws/broadcast.js"
 import {
 	closeWebSocketServer,
 	createWebSocketServer,
-} from "../src/presentation/ws/server.js"
+} from "../src/app/ws/server.js"
 
 let server: http.Server
 let wss: WebSocketServer

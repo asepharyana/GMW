@@ -45,7 +45,7 @@ Two properties the whole design is built around:
 
 ## What gets captured
 
-Wired in `apps/backend/src/presentation/gateway/lifecycle.ts`:
+Wired in `apps/backend/src/app/gateway/lifecycle.ts`:
 
 | Module | Captures |
 |---|---|
@@ -152,7 +152,7 @@ the bot as the deleter.
 The commonest defect class in this codebase is not a bad model — it is
 evidence that was captured, stored, and never interpolated into the prompt.
 The rules, the few-shot examples, and the machine-checkable output contract all
-live in `ai-moderation/policy.ts`. Nothing imports `OUTPUT_CONTRACT` at runtime
+live in `plugins/ai-moderation.ts`. Nothing imports `OUTPUT_CONTRACT` at runtime
 — it is prose for the model — so the guard is the prompt-wiring tests, which
 assert the *captured prompt* actually carries the evidence:
 `tests-gateway/linkEmbedEvidence.test.ts`,
@@ -174,17 +174,28 @@ apps/
   backend/
     src/
       index.ts                     process entry: HTTP → capture → worker, reverse on shutdown
-      domain/                      framework-free types and rules
-      application/                 use cases, composed by presentation/composition.ts
-      infrastructure/
-        config/                    zod config schema (validates at import time)
-        database/                  drizzle schema, pool, migrations, claim SQL
-        modules-gateway/           capture, ai-moderation, event-broadcast, retention …
-        repositories/              read/write projections
-      presentation/
-        http/                      hono + oRPC + /ws
+      core/                        shared infrastructure and plugin contracts
+        config/                    validated environment + guild scope helpers
+        database/                  drizzle schema, pool, migration runner
+        contracts/  errors/  utils/ shared types and pure helpers
+        events/  redis/  metrics/  discord/  uploads/
+        orpc/                      mutation guard + shared input builders
+        plugins.ts                 typed service/router composition
+      plugins/                     one .ts file per feature
+        index.ts                   explicit RPC plugin registry
+        dashboard.ts               routes, service, repository, insights
+        messages.ts                routes, schemas, service, repository
+        moderation.ts  chatbot.ts  config.ts  ui-state.ts
+        health.ts                  HTTP health/status/metrics routes
+        ai-moderation.ts           policy, verdicts, enforcement and worker
+        message-capture.ts         Discord capture and persistence
+        retention.ts  monitor.ts   cleanup, digest and pipeline metrics
+        attachment-upload.ts  channel-topic.ts  guild-member-events.ts
+        reaction-tracking.ts  thread-tracking.ts  user-presence.ts
+      app/                         runtime composition and transport wiring
+        composition.ts             constructs services after database startup
+        http/  orpc/  ws/          shared HTTP and WebSocket surfaces
         gateway/                   Discord bootstrap and lifecycle
-        worker/                    moderation worker bootstrap
     drizzle/migrations/            0000_baseline.sql = the schema of record
     tests/  tests-gateway/         vitest suites (unit + Postgres-backed)
   frontend/
@@ -196,11 +207,26 @@ scripts/                           deploy, reset, migration helpers
 .github/workflows/                 ci.yml (PRs) and deploy.yml (push to main)
 ```
 
-Layering rule: `infrastructure/modules-gateway/` may import `domain/` and other
-infrastructure siblings, never `application/` or `presentation/`. `drizzle-orm`
-does not appear in `src/domain/`, `getDatabase()` does not appear in
-`src/application/`, and nothing in `src/infrastructure/` imports from
-`presentation/`.
+Dependency rules: `app → plugins → core`. Core imports no plugin or application
+module; plugins never import application composition. Cross-feature contracts
+belong in `core/contracts/`. Feature services keep constructor injection, with
+repositories, schemas, pure rules and procedures in the same file as the
+service that owns them. No legacy layer directories or compatibility re-exports
+remain.
+
+Each plugin lives entirely in `plugins/<feature>.ts`, including its routes,
+service, repository, schemas, helpers and public exports. RPC plugins export a
+plugin object with `createService(context)` and `createRouter(service)`. Add it
+once to `plugins/index.ts`; the typed registry constructs its service after
+database initialization and exposes its procedures over both
+HTTP and WebSocket `/trpc`. Importing a plugin opens no database connection and
+starts no listener. Health supplies HTTP routes; capture and background features
+are wired by the gateway lifecycle or process entrypoint.
+
+Keep API namespaces and response shapes stable when moving implementations.
+`tests/pluginRoutes.test.ts` checks the public surface, pagination, defaults,
+mutation guards and HTTP dispatch; `tests/pluginArchitecture.test.ts` enforces
+the dependency direction.
 
 ---
 
@@ -219,9 +245,9 @@ all read it.
 Backend routers: `dashboard`, `messages`, `moderation`, `chatbot`, `config`,
 `uiState`. Reads are public; the two writing procedures (`uiState.update`,
 `chatbot.clearHistory`) require the `x-mutation-token` header —
-`presentation/orpc/mutation-guard.ts`.
+`core/orpc/mutation-guard.ts`.
 
-Realtime: capture publishes to Redis, `presentation/ws/server.ts` republishes to
+Realtime: capture publishes to Redis, `app/ws/server.ts` republishes to
 the browser, and `verdictNotifier` polls `verdicts` so badges update live
 instead of freezing at their server-rendered value.
 

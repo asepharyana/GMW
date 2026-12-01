@@ -9,7 +9,7 @@ import {
 	buildMediaArchive,
 	type EditInsightRow,
 	type VerdictInsightRow,
-} from "../src/domain/dashboard/insights.js"
+} from "../src/plugins/dashboard.js"
 
 /**
  * The insight panels are read as facts about the guild — "we delete for scam

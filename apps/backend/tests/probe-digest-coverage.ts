@@ -26,9 +26,9 @@
 
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { config } from "../src/infrastructure/config/index.js"
-import { initializeDatabase } from "../src/infrastructure/database/drizzle.js"
-import { runWeeklyDigest } from "../src/infrastructure/modules-gateway/monitor/digestScheduler.js"
+import { config } from "../src/core/config/index.js"
+import { initializeDatabase } from "../src/core/database/drizzle.js"
+import { runWeeklyDigest } from "../src/plugins/monitor.js"
 
 interface DigestEmbed {
 	description?: string

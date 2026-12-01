@@ -19,7 +19,7 @@ import {
 	NotFoundError,
 	UnauthorizedError,
 	ValidationError,
-} from "../src/domain/errors/index.js"
+} from "../src/core/errors/index.js"
 // ─── Backend middleware ──────────────────────────────────────────────────────
 // ─── Shared utilities ─────────────────────────────────────────────────────────
 import {
@@ -28,7 +28,7 @@ import {
 	encodeCursor,
 	pageResult,
 	retryWithBackoff,
-} from "../src/domain/utils/index.js"
+} from "../src/core/utils/index.js"
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // 1. AppError / Error Hierarchy Tests

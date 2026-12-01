@@ -9,10 +9,7 @@
  * ones that must still resolve to nothing.
  */
 import { describe, expect, test } from "vitest"
-import {
-	readIdArg,
-	readQueryArg,
-} from "../src/infrastructure/repositories/chatbot.tools.js"
+import { readIdArg, readQueryArg } from "../src/plugins/chatbot.js"
 
 describe("readQueryArg", () => {
 	test("the documented singular field", () => {

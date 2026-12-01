@@ -27,7 +27,7 @@
  * can spare a rude body, and the exempt-role gate skips only the RESET.
  *
  * Everything is mocked at the boundary — the Discord client, the moderation
- * store, the notifier, the mod-channel logger. No database, no network, no real
+ * store and the channel sends. No database, no network, no real
  * Discord call. The assertions are on what the manager DECIDED and what it
  * recorded, not on how many times a function ran.
  */
@@ -43,45 +43,30 @@ import { beforeEach, describe, expect, test, vi } from "vitest"
 // `mock.module` was a runtime call with no hoisting, which is why this file
 // could declare the arrays inline. `vi.hoisted` lifts them above the mocks so
 // the factories, and the `beforeEach` reset below, see the same instances.
-const { moderationActions, loggerCalls } = vi.hoisted(() => ({
+const { moderationActions } = vi.hoisted(() => ({
 	moderationActions: [] as Array<Record<string, unknown>>,
-	loggerCalls: [] as string[],
 }))
 
-vi.mock(
-	"../src/infrastructure/modules-gateway/message-capture/messageStore.js",
-	() => ({
-		messageStore: {
-			async createModerationAction(action: Record<string, unknown>) {
-				moderationActions.push(action)
-				return action
-			},
-			async updateMessageAsDeleted() {
-				return null
-			},
+vi.mock("../src/plugins/message-capture.js", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("../src/plugins/message-capture.js")
+	>()),
+	messageStore: {
+		async createModerationAction(action: Record<string, unknown>) {
+			moderationActions.push(action)
+			return action
 		},
-	}),
-)
-
-vi.mock(
-	"../src/infrastructure/modules-gateway/ai-moderation/autoDeleteLogger.js",
-	() => ({
-		logDeletionToChannel: async () => {
-			loggerCalls.push("channel-logged")
+		async updateMessageAsDeleted() {
+			return null
 		},
-		logAlreadyDeleted: async () => {
-			loggerCalls.push("already-deleted-logged")
-		},
-	}),
-)
+	},
+}))
 
 const { attemptAutoDeleteFlaggedMessage } = await import(
-	"../src/infrastructure/modules-gateway/ai-moderation/autoDeleteManager.js"
+	"../src/plugins/ai-moderation.js"
 )
-type VerdictLike =
-	import("../src/infrastructure/modules-gateway/ai-moderation/autoDeleteEligibility.js").VerdictLike
-type AutoDeleteInput =
-	import("../src/infrastructure/modules-gateway/ai-moderation/autoDeleteManager.js").AutoDeleteInput
+type VerdictLike = import("../src/plugins/ai-moderation.js").VerdictLike
+type AutoDeleteInput = import("../src/plugins/ai-moderation.js").AutoDeleteInput
 
 /**
  * `messages.metadata` is a TEXT column, so the real enforcer receives a JSON
@@ -217,7 +202,6 @@ function lastAction(): Record<string, unknown> | undefined {
 
 beforeEach(() => {
 	moderationActions.length = 0
-	loggerCalls.length = 0
 })
 
 /**

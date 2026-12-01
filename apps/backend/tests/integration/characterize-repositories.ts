@@ -25,11 +25,11 @@ import {
 	closeDrizzleDatabase,
 	getDatabase,
 	initializeDatabase,
-} from "../../src/infrastructure/database/drizzle.js"
-import { executeTool } from "../../src/infrastructure/repositories/chatbot.tools.js"
-import { DashboardRepository } from "../../src/infrastructure/repositories/dashboard.repository.js"
-import { MessagesRepository } from "../../src/infrastructure/repositories/messages.repository.js"
-import { ModerationRepository } from "../../src/infrastructure/repositories/moderation.repository.js"
+} from "../../src/core/database/drizzle.js"
+import { executeTool } from "../../src/plugins/chatbot.js"
+import { DashboardRepository } from "../../src/plugins/dashboard.js"
+import { MessagesRepository } from "../../src/plugins/messages.js"
+import { ModerationRepository } from "../../src/plugins/moderation.js"
 import { clearFixture, FIXTURE, seedFixture } from "./characterize-fixture.js"
 
 const SNAPSHOT_PATH = fileURLToPath(

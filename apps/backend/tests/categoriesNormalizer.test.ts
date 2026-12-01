@@ -21,10 +21,7 @@ import { describe, expect, it } from "vitest"
  */
 
 const repoPath = fileURLToPath(
-	new URL(
-		"../src/infrastructure/repositories/moderation.repository.ts",
-		import.meta.url,
-	),
+	new URL("../src/plugins/moderation.ts", import.meta.url),
 )
 const rawSource = readFileSync(repoPath, "utf8")
 

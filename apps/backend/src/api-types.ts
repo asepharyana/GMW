@@ -18,7 +18,7 @@
  */
 import type { InferClientOutputs } from "@orpc/client"
 import type { RouterClient } from "@orpc/server"
-import type { buildRouter } from "./presentation/orpc/router.js"
+import type { buildRouter } from "./app/orpc/router.js"
 
 export type { buildRouter, InferClientOutputs as InferClientOutput }
 export type AppRouter = ReturnType<typeof buildRouter>

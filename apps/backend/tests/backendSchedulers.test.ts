@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { startRetentionCleanup } from "../src/application/gateway/retention.js"
-import type { RetentionRepository } from "../src/infrastructure/repositories/retention.repository.js"
+import type { RetentionRepository } from "../src/plugins/retention.js"
+import { startRetentionCleanup } from "../src/plugins/retention.js"
 
 afterEach(() => vi.useRealTimers())
 

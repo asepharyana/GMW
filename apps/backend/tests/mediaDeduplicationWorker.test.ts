@@ -1,10 +1,10 @@
 import type { Pool } from "pg"
 import { describe, expect, it } from "vitest"
-import type { LlmRequest } from "../src/infrastructure/modules-gateway/ai-moderation/llmGateway.js"
+import type { LlmRequest } from "../src/plugins/ai-moderation.js"
 import {
 	DEFAULT_WORKER_CONFIG,
 	ModerationWorker,
-} from "../src/infrastructure/modules-gateway/ai-moderation/worker.js"
+} from "../src/plugins/ai-moderation.js"
 
 function makeFakePool(
 	attachments: Array<{

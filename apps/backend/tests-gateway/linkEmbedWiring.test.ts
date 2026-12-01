@@ -11,11 +11,11 @@
 
 import type pg from "pg"
 import { expect, test } from "vitest"
-import type { LlmGateway } from "../src/infrastructure/modules-gateway/ai-moderation/llmGateway.js"
+import type { LlmGateway } from "../src/plugins/ai-moderation.js"
 import {
 	DEFAULT_WORKER_CONFIG,
 	ModerationWorker,
-} from "../src/infrastructure/modules-gateway/ai-moderation/worker.js"
+} from "../src/plugins/ai-moderation.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
 
 const DB_URL =

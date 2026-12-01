@@ -41,7 +41,7 @@ try {
 		'sudo -n journalctl -u gmw-backend --since "-12h" -o short-iso --no-pager | grep "Starting GMW" | tail -1',
 		{ encoding: "utf8" },
 	).trim()
-	const m = out.match(/^(\d{4}-\d{2}-\d{2}T[\d:]+[+\-]\d{2}:\d{2})/)
+	const m = out.match(/^(\d{4}-\d{2}-\d{2}T[\d:]+[+-]\d{2}:\d{2})/)
 	if (m) since = new Date(m[1]).getTime()
 } catch {
 	/* fall through */

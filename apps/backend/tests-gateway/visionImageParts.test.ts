@@ -24,11 +24,8 @@
 
 import type { Pool } from "pg"
 import { describe, expect, it } from "vitest"
-import type {
-	LlmGateway,
-	LlmRequest,
-} from "../src/infrastructure/modules-gateway/ai-moderation/llmGateway.js"
-import { isVisionCapable } from "../src/infrastructure/modules-gateway/ai-moderation/worker.js"
+import type { LlmGateway, LlmRequest } from "../src/plugins/ai-moderation.js"
+import { isVisionCapable } from "../src/plugins/ai-moderation.js"
 
 const IMAGE_URL = "https://cdn.discordapp.com/attachments/1/x.png"
 
@@ -71,7 +68,7 @@ async function visionRequestFor(
 	attachments: Array<{ type: string | null; url: string | null }>,
 ): Promise<LlmRequest | null> {
 	const { generateVisionDescriptionForTest } = await import(
-		"../src/infrastructure/modules-gateway/ai-moderation/worker.js"
+		"../src/plugins/ai-moderation.js"
 	)
 	const vision = capturingGateway()
 	await generateVisionDescriptionForTest(
@@ -106,7 +103,7 @@ describe("vision pass sends real image parts", () => {
 			},
 		}
 		const { generateVisionDescriptionForTest } = await import(
-			"../src/infrastructure/modules-gateway/ai-moderation/worker.js"
+			"../src/plugins/ai-moderation.js"
 		)
 		const out = await generateVisionDescriptionForTest(
 			pool,

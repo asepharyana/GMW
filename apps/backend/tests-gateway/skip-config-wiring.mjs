@@ -29,7 +29,7 @@ const check = (name, ok, detail = "") => {
 }
 
 try {
-	const { config } = await import("../src/infrastructure/config/index.ts")
+	const { config } = await import("../src/core/config/index.ts")
 
 	check(
 		"the env var reaches the config singleton",

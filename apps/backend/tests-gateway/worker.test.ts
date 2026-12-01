@@ -15,10 +15,7 @@
 
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
-import type {
-	LlmGateway,
-	LlmRequest,
-} from "../src/infrastructure/modules-gateway/ai-moderation/llmGateway.js"
+import type { LlmGateway, LlmRequest } from "../src/plugins/ai-moderation.js"
 import {
 	assertLeaseCoversLlmTimeout,
 	batchWorstCaseMs,
@@ -30,7 +27,7 @@ import {
 	stickerAndEmojiUrls,
 	visionWaves,
 	type WorkerConfig,
-} from "../src/infrastructure/modules-gateway/ai-moderation/worker.js"
+} from "../src/plugins/ai-moderation.js"
 
 // Named DB_URL, not URL: `URL` shadows the global constructor.
 const DB_URL =

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { summarizeAttemptOutcomes } from "../src/domain/moderation-types.js"
+import { summarizeAttemptOutcomes } from "../src/core/contracts/moderation-types.js"
 
 /**
  * `summarizeAttemptOutcomes` is the single place that decides what counts as a

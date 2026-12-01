@@ -1,6 +1,6 @@
 import type { Pool } from "pg"
 import { describe, expect, it, vi } from "vitest"
-import { MediaVisionCacheService } from "../src/infrastructure/modules-gateway/ai-moderation/mediaVisionCache.js"
+import { MediaVisionCacheService } from "../src/plugins/ai-moderation.js"
 
 describe("MediaVisionCacheService", () => {
 	it("stores and retrieves from in-memory cache", async () => {

@@ -3,13 +3,13 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
-import { mapMessageRow } from "../src/domain/utils/messageMapper.js"
-import { decodeCursor } from "../src/domain/utils/pagination.js"
-import type { UseCases } from "../src/presentation/composition.js"
+import type { UseCases } from "../src/app/composition.js"
 import {
 	closeWebSocketServer,
 	createWebSocketServer,
-} from "../src/presentation/ws/server.js"
+} from "../src/app/ws/server.js"
+import { mapMessageRow } from "../src/core/utils/messageMapper.js"
+import { decodeCursor } from "../src/core/utils/pagination.js"
 
 // Test the real WS handler; actual database paging is covered separately by
 // messagesRepositoryPaging.test.ts, including same-millisecond page boundaries.

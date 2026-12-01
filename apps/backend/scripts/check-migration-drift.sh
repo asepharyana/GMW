@@ -3,7 +3,7 @@
 # Migration drift gate (skill §5).
 #
 # WHAT IT ENFORCES
-#   A PR must not change `src/infrastructure/database/schema.ts` without also changing
+#   A PR must not change `src/core/database/schema.ts` without also changing
 #   `drizzle/migrations/`. That is the whole rule: schema and migrations move
 #   together, or CI fails.
 #
@@ -53,7 +53,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-SCHEMA="src/infrastructure/database/schema.ts"
+SCHEMA="src/core/database/schema.ts"
 MIGRATIONS="drizzle/migrations"
 BASELINE_SNAPSHOT="$MIGRATIONS/meta/0000_snapshot.json"
 

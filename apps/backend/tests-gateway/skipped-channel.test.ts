@@ -27,11 +27,8 @@
 
 import type pg from "pg"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
-import type {
-	LlmGateway,
-	LlmRequest,
-} from "../src/infrastructure/modules-gateway/ai-moderation/llmGateway.js"
-import { ModerationWorker } from "../src/infrastructure/modules-gateway/ai-moderation/worker.js"
+import type { LlmGateway, LlmRequest } from "../src/plugins/ai-moderation.js"
+import { ModerationWorker } from "../src/plugins/ai-moderation.js"
 
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
 

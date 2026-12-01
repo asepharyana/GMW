@@ -16,8 +16,8 @@
  * nothing.
  */
 import { describe, expect, test } from "vitest"
-import { ChatbotService } from "../src/application/chatbot/chatbot.service.js"
-import type { ChatbotRepository } from "../src/infrastructure/repositories/chatbot.repository.js"
+import type { ChatbotRepository } from "../src/plugins/chatbot.js"
+import { ChatbotService } from "../src/plugins/chatbot.js"
 
 type Parsed = {
 	content: string

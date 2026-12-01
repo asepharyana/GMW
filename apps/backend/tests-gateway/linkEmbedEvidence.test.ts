@@ -27,18 +27,18 @@
  * Both are pinned here so neither can be quietly reverted.
  */
 import { describe, expect, it } from "vitest"
-import { isEligibleForAutoDelete } from "../src/infrastructure/modules-gateway/ai-moderation/autoDeleteEligibility.js"
 import {
 	buildSystemPrompt,
 	clearPromptCache,
+	isEligibleForAutoDelete,
 	LINK_RULES,
-} from "../src/infrastructure/modules-gateway/ai-moderation/policy.js"
+} from "../src/plugins/ai-moderation.js"
 import {
 	extractPostedUrls,
 	formatLinkEvidenceForPrompt,
 	isLinkOnlyPost,
 	pairLinksWithEmbeds,
-} from "../src/infrastructure/modules-gateway/message-capture/messageMetadata.js"
+} from "../src/plugins/message-capture.js"
 
 /**
  * The captured `messages.metadata` for a resolved Facebook share.

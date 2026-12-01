@@ -11,21 +11,23 @@
  *     ./node_modules/.bin/tsx tests/integration/p1a-repositories.ts
  */
 
-import { UiStateService } from "../../src/application/ui-state/ui-state.service.js"
 import {
 	closeDrizzleDatabase,
 	getDatabase,
 	initializeDatabase,
-} from "../../src/infrastructure/database/drizzle.js"
+} from "../../src/core/database/drizzle.js"
 import {
 	channelCulturesTable,
 	messagesTable,
 	termGlossaryCacheTable,
 	uiStateTable,
-} from "../../src/infrastructure/database/schema.js"
-import { ChatbotRepository } from "../../src/infrastructure/repositories/chatbot.repository.js"
-import { HealthRepository } from "../../src/infrastructure/repositories/health.repository.js"
-import { UiStateRepository } from "../../src/infrastructure/repositories/ui-state.repository.js"
+} from "../../src/core/database/schema.js"
+import { ChatbotRepository } from "../../src/plugins/chatbot.js"
+import { HealthRepository } from "../../src/plugins/health.js"
+import {
+	UiStateRepository,
+	UiStateService,
+} from "../../src/plugins/ui-state.js"
 
 let failures = 0
 

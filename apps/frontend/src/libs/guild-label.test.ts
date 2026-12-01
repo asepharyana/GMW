@@ -6,7 +6,7 @@ import { guildLabel } from "./format"
  *
  * `listGuilds()` cannot know real guild names: it derives the list from the
  * message archive and synthesises `Guild <first 8 chars of the id>` for every
- * row (`apps/backend/src/infrastructure/repositories/messages.repository.ts`).
+ * row (`apps/backend/src/plugins/messages.ts`).
  * The picker therefore has to answer "is this name just the id again?" before
  * deciding whether to shorten it.
  *

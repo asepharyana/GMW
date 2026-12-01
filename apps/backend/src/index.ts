@@ -42,15 +42,13 @@
  */
 
 import type { Server } from "node:http"
-import { closeDrizzleDatabase } from "./infrastructure/database/drizzle.js"
-import { createChildLogger } from "./infrastructure/logger/index.js"
-import { stopRedisBridge as stopEventBridge } from "./infrastructure/redis/redis-bridge.js"
-import {
-	connectDatabase,
-	initializeDiscordGateway,
-} from "./presentation/gateway/bootstrap.js"
-import { startHttpServer, stopHttpSurface } from "./presentation/http/server.js"
-import { startModerationWorker } from "./presentation/worker/start.js"
+import { initializeDiscordGateway } from "./app/gateway/bootstrap.js"
+import { startHttpServer, stopHttpSurface } from "./app/http/server.js"
+import { connectDatabase } from "./core/database/connect.js"
+import { closeDrizzleDatabase } from "./core/database/drizzle.js"
+import { createChildLogger } from "./core/logger/index.js"
+import { stopRedisBridge as stopEventBridge } from "./core/redis/redis-bridge.js"
+import { startModerationWorker } from "./plugins/ai-moderation.js"
 
 const logger = createChildLogger("gmw")
 

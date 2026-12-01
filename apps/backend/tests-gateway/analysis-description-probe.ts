@@ -14,8 +14,10 @@
  * Run: bun tests/analysis-description-probe.ts
  */
 
-import { createDefaultGateway } from "../src/infrastructure/modules-gateway/ai-moderation/llmGateway.js"
-import { buildSystemPrompt } from "../src/infrastructure/modules-gateway/ai-moderation/policy.js"
+import {
+	buildSystemPrompt,
+	createDefaultGateway,
+} from "../src/plugins/ai-moderation.js"
 
 const BOILERPLATE = [
 	"tidak mengandung unsur pelanggaran",

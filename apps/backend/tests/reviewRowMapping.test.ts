@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import { mapMessageRow } from "../src/domain/utils/messageMapper.js"
+import { mapMessageRow } from "../src/core/utils/messageMapper.js"
 
 /**
  * Numeric serialization guards for the message mapper. Repository behavior is
@@ -9,15 +9,12 @@ import { mapMessageRow } from "../src/domain/utils/messageMapper.js"
  */
 
 const repoPath = fileURLToPath(
-	new URL(
-		"../src/infrastructure/repositories/messages.repository.ts",
-		import.meta.url,
-	),
+	new URL("../src/plugins/messages.ts", import.meta.url),
 )
 const rawSource = readFileSync(repoPath, "utf8")
 
 const mapperPath = fileURLToPath(
-	new URL("../src/domain/utils/messageMapper.ts", import.meta.url),
+	new URL("../src/core/utils/messageMapper.ts", import.meta.url),
 )
 const mapperSource = readFileSync(mapperPath, "utf8")
 
@@ -100,14 +97,12 @@ describe("mapMessageRow converts every BigInt column, none by cast", () => {
 	 * blind spot.
 	 */
 	// The schema of record is now Drizzle's, so this guard reads
-	// `src/infrastructure/database/schema.ts` instead of the deleted Prisma schema. The
+	// `src/core/database/schema.ts` instead of the deleted Prisma schema. The
 	// guard is unchanged in spirit: it must be DERIVED from the live schema,
 	// because a hand-maintained list only knows about the columns someone already
 	// got bitten by.
 	const schema = readFileSync(
-		fileURLToPath(
-			new URL("../src/infrastructure/database/schema.ts", import.meta.url),
-		),
+		fileURLToPath(new URL("../src/core/database/schema.ts", import.meta.url)),
 		"utf8",
 	)
 

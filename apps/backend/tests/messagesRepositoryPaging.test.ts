@@ -2,15 +2,16 @@ import { randomUUID } from "node:crypto"
 import { createRouterClient } from "@orpc/server"
 import { drizzle } from "drizzle-orm/node-postgres"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { MessagesService } from "../src/application/messages/messages.service.js"
-import { ModerationService } from "../src/application/moderation/moderation.service.js"
-import { decodeCursor } from "../src/domain/utils/pagination.js"
-import { claimUnenforced } from "../src/infrastructure/modules-gateway/ai-moderation/autoDeleteEnforcer.js"
-import { MessagesCrud } from "../src/infrastructure/modules-gateway/message-capture/messagesCrud.js"
-import { MessagesRepository } from "../src/infrastructure/repositories/messages.repository.js"
-import { ModerationRepository } from "../src/infrastructure/repositories/moderation.repository.js"
-import type { UseCases } from "../src/presentation/composition.js"
-import { buildRouter } from "../src/presentation/orpc/router.js"
+import type { UseCases } from "../src/app/composition.js"
+import { buildRouter } from "../src/app/orpc/router.js"
+import { decodeCursor } from "../src/core/utils/pagination.js"
+import { claimUnenforced } from "../src/plugins/ai-moderation.js"
+import { MessagesCrud } from "../src/plugins/message-capture.js"
+import { MessagesRepository, MessagesService } from "../src/plugins/messages.js"
+import {
+	ModerationRepository,
+	ModerationService,
+} from "../src/plugins/moderation.js"
 import {
 	type IsolatedPool,
 	tryCreateIsolatedPool,
