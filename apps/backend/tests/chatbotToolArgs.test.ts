@@ -10,6 +10,7 @@
  */
 import { describe, expect, test } from "vitest"
 import {
+	extractUserLookupQuery,
 	readIdArg,
 	readQueryArg,
 	readSearchTermsArg,
@@ -17,6 +18,12 @@ import {
 } from "../src/plugins/chatbot.js"
 
 describe("readQueryArg", () => {
+	test("recognizes a direct person lookup without routing role questions", () => {
+		expect(extractUserLookupQuery("Siapa Tama Aryadi?")).toBe("Tama Aryadi")
+		expect(extractUserLookupQuery("Who is Tama?")).toBe("Tama")
+		expect(extractUserLookupQuery("Siapa yang paling aktif?")).toBeNull()
+	})
+
 	test("the documented singular field", () => {
 		expect(readQueryArg({ query: "judi" })).toBe("judi")
 	})

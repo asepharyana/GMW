@@ -1,6 +1,16 @@
 /** chatbot: feature implementation and public API in one module. */
 
 import { os } from "@orpc/server"
+import {
+	isStepCount,
+	type JSONSchema7,
+	jsonSchema,
+	type ModelMessage,
+	streamText,
+	type ToolCallRepairFunction,
+	type ToolSet,
+	tool,
+} from "ai"
 import type { SQL } from "drizzle-orm"
 import {
 	and,
@@ -11,9 +21,11 @@ import {
 	gte,
 	ilike,
 	inArray,
+	max,
 	or,
 } from "drizzle-orm"
 import { z } from "zod"
+import { createAiLanguageModel } from "../core/ai/provider.js"
 import { getDatabase } from "../core/database/drizzle.js"
 import type { DatabaseHandle } from "../core/database/handle.js"
 import {
@@ -224,6 +236,26 @@ export const tools: ToolDef[] = [
 					channelId: channelIdParam,
 					limit: { type: "number", description: "Jumlah pesan (default 5)." },
 				},
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "search_users",
+			description:
+				"Cari akun anggota berdasarkan username yang tersimpan pada pesan server. WAJIB dipakai untuk pertanyaan 'siapa [nama]' atau mencari orang berdasarkan nama/username. Ini mencari identitas pengirim, bukan isi pesan. Hasil berisi user_id, username, jumlah pesan tersimpan, dan waktu terakhir terlihat.",
+			parameters: {
+				type: "object",
+				properties: {
+					query: {
+						type: "string",
+						description: "Nama atau username yang dicari (wajib).",
+					},
+					guildId: guildIdParam,
+					limit: { type: "number", description: "Jumlah akun (default 5)." },
+				},
+				required: ["query"],
 			},
 		},
 	},
@@ -490,6 +522,52 @@ export function searchPatterns(terms: string[]): string[] {
 	).map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
 }
 
+/** Return a username query for direct "who is this person?" questions. */
+export function extractUserLookupQuery(message: string): string | null {
+	const match = message.match(
+		/^\s*(?:siapa(?:kah)?|who\s+is|who's)\s+(.+?)\s*[?!.,]*\s*$/iu,
+	)
+	if (!match?.[1]) return null
+	const query = match[1]
+		.replace(/^(?:(?:nama|user|pengguna|member|si)\s+)+/iu, "")
+		.trim()
+	const firstWord = query.split(/\s+/)[0]?.toLocaleLowerCase()
+	// These are usually role/activity questions, not a member-name lookup.
+	if (
+		["yang", "admin", "moderator", "paling", "bertanggung"].includes(
+			firstWord ?? "",
+		)
+	) {
+		return null
+	}
+	return query.length > 0 ? query : null
+}
+
+function parseUserSearchRows(
+	result: string,
+): Array<{ user_id: string; username: string }> | null {
+	const parsed = parseJsonArray(result)
+	if (!parsed) return null
+	return parsed.filter(
+		(row): row is { user_id: string; username: string } =>
+			row !== null &&
+			typeof row === "object" &&
+			"user_id" in row &&
+			"username" in row &&
+			typeof row.user_id === "string" &&
+			typeof row.username === "string",
+	)
+}
+
+function parseJsonArray(result: string): unknown[] | null {
+	try {
+		const parsed: unknown = JSON.parse(result)
+		return Array.isArray(parsed) ? parsed : null
+	} catch {
+		return null
+	}
+}
+
 /** Executes a tool call against the real DB and returns a readable result. */
 export async function executeTool(
 	name: string,
@@ -511,6 +589,8 @@ export async function executeTool(
 				return await recentActivity(guildId, channelId, limit)
 			case "get_top_flagged":
 				return await topFlagged(guildId, channelId, limit)
+			case "search_users":
+				return await searchUsers(readSearchTermsArg(args), guildId, limit)
 			case "search_messages":
 				return await searchMessages(
 					readSearchTermsArg(args),
@@ -726,6 +806,34 @@ async function searchMessages(
 	return JSON.stringify(rows)
 }
 
+async function searchUsers(
+	queries: string[],
+	guildId?: string,
+	limit = 5,
+): Promise<string> {
+	const terms = uniqueSearchTerms(
+		queries.flatMap((query) => [query, ...query.split(/\s+/)]),
+	)
+	const patterns = searchPatterns(terms)
+	if (patterns.length === 0) return JSON.stringify({ error: "query kosong" })
+	const match = or(
+		...patterns.map((pattern) => ilike(messagesTable.username, pattern)),
+	)
+	const rows = await getDatabase()
+		.select({
+			user_id: messagesTable.user_id,
+			username: messagesTable.username,
+			message_count: count(),
+			last_seen: max(messagesTable.created_at),
+		})
+		.from(messagesTable)
+		.where(and(match, ...scopeMessages(guildId)))
+		.groupBy(messagesTable.user_id, messagesTable.username)
+		.orderBy(desc(max(messagesTable.created_at)))
+		.limit(limit)
+	return JSON.stringify(rows)
+}
+
 async function userMessages(
 	userId?: string,
 	guildId?: string,
@@ -918,6 +1026,9 @@ async function moderationTimeline(
 
 const chatbot_serviceLogger = createChildLogger("chatbot.service")
 
+/** Model calls per answer. Each step may run one round of tools. */
+const MAX_TOOL_ROUNDS = 6
+
 /** The LLM endpoint this use-case talks to, supplied by the composition root. */
 export interface AiLlmSettings {
 	/** Absent means "no model configured" — the service falls back to canned replies. */
@@ -932,6 +1043,7 @@ export class ChatbotService {
 	constructor(
 		private readonly repository: ChatbotRepository,
 		private readonly llm: AiLlmSettings,
+		private readonly toolExecutor: typeof executeTool = executeTool,
 	) {}
 	async processMessage(
 		message: string,
@@ -1039,6 +1151,7 @@ TOOLS YANG TERSEDIA (panggil saat user tanya soal data server):
 - get_top_channels → channel paling aktif (jumlah pesan terbanyak)
 - get_recent_activity → pesan terbaru (siapa, channel mana, jam berapa, isinya)
 - get_top_flagged → pesan yang di-flag AI (alasan, status keputusan, analysis)
+- search_users → cari anggota berdasarkan nama/username yang tercatat pada pesan
 - search_messages → cari pesan berdasarkan kata kunci (LIKE search)
 - get_user_messages → pesan terbaru dari satu user tertentu
 - get_user_profile → profil AI dari seorang user (pola perilaku, gaya bicara)
@@ -1050,6 +1163,10 @@ TOOLS YANG TERSEDIA (panggil saat user tanya soal data server):
 ATURAN PENTING — JANGAN PAKAI KONTEKS STATIS:
 - Kamu TIDAK punya hafalan soal angka server. JANGAN tebak atau karang angka.
 - Untuk SEMUA pertanyaan soal data server, WAJIB panggil tool yang sesuai. Jawab HANYA dari hasil tool.
+- Untuk pertanyaan "siapa [nama]" atau pencarian orang, cari username dengan search_users. search_messages hanya mencari ISI pesan dan hasil kosongnya tidak membuktikan nama anggota tidak ada.
+- Jika search_users kosong tetapi search_messages menemukan sebutan nama, jelaskan bahwa nama itu disebut di pesan namun identitas akun belum terverifikasi. Jangan samakan penulis pesan dengan orang yang disebut.
+- Jika kedua pencarian kosong, katakan bahwa tidak ada kecocokan di username maupun isi pesan yang tersimpan. Jangan menyimpulkan orang itu bukan anggota server atau membuat cerita tentang identitasnya.
+- Jika ada satu kecocokan, gunakan username yang ditemukan dan konteks get_user_messages bila perlu. Jika ada beberapa kecocokan, minta pengguna memilih; jangan gabungkan identitas mereka.
 - Tool otomatis di-scope ke guild/channel — kalau argumen kosong, biarkan kosong. Jangan isi ID tebakan.
 - Kalau tool balik error atau kosong, bilang aja data lagi ga ketemu, jangan karang.
 - Boleh panggil banyak tool dalam satu jawaban kalau pertanyaan butuh beberapa data (multi-hop).
@@ -1094,143 +1211,72 @@ Gaya ngobrol:
 			return this.fallbackResponse(userMessage)
 		}
 		try {
-			const { default: axios } = await import("axios")
 			const scopeHint = scope.guildId
 				? ` (scope: guild ${scope.guildId}${scope.channelId ? `, channel ${scope.channelId}` : ""})`
 				: ""
-			// Local message type that models the shapes the agent loop emits and
-			// accepts: plain system/user/assistant turns and assistant tool-calls +
-			// tool results. role is a union string so history entries typed as
-			// `"user" | "assistant"` don't break the discriminant.
-			type ChatMsg = {
-				role: "system" | "user" | "assistant" | "tool"
-				content?: string | null
-				tool_call_id?: string
-				tool_calls?: Array<{
-					id: string
-					type: "function"
-					function: {
-						name: string
-						arguments: string
-					}
-				}>
-			}
-			const messages: ChatMsg[] = [
-				{ role: "system", content: systemPrompt },
-				...history,
+			const messages: ModelMessage[] = [
+				...history.map((turn) => ({
+					role: turn.role,
+					content: turn.content,
+				})),
 				{ role: "user", content: `${userMessage}${scopeHint}` },
 			]
-			// ── Agentic tool loop ─────────────────────────────────────────
-			const MAX_TOOL_ROUNDS = 6
-			let toolRounds = 0
-			for (;;) {
-				const response = await axios.post(
-					`${baseUrl}/chat/completions`,
-					{
-						model,
-						messages,
-						tools,
-						tool_choice: "auto",
-						max_tokens: 600,
-						temperature: 0.4,
-						// Non-streaming: request a single complete response. omniroute may
-						// still emit SSE even with stream:false, so the parser below
-						// handle both raw-JSON and SSE bodies.
-						stream: false,
-						// Disable extended thinking / reasoning tokens so the bot answers
-						// directly (ignored by non-reasoning models).
-						reasoning_effort: "none",
-					},
-					{
-						headers: {
-							Authorization: `Bearer ${apiKey}`,
-							"Content-Type": "application/json",
-						},
-						timeout: 45000,
-						responseType: "text",
-					},
-				)
-				// Parse the body into content + tool_calls. omniroute may return either
-				// a single JSON object (stream:false honored) or SSE text (stream
-				// implied) — parseResponse handles both.
-				const { content, toolCalls } = this.parseResponse(
-					response.data as string,
-				)
-				chatbot_serviceLogger.debug(
-					{
-						toolRounds,
-						hasToolCalls: toolCalls.length > 0,
-						toolNames: toolCalls.map((t) => t.name),
-					},
-					"LLM round parsed",
-				)
-				if (toolCalls.length > 0) {
-					if (toolRounds >= MAX_TOOL_ROUNDS) {
-						chatbot_serviceLogger.warn(
-							{ toolRounds, toolNames: toolCalls.map((tool) => tool.name) },
-							"Hit max tool rounds before the model produced a final answer",
-						)
-						return (
-							content?.trim() ||
-							"Aku belum bisa menyelesaikan pencarian ini. Coba persempit pertanyaannya ya."
-						)
-					}
-					// The API contract requires one assistant message containing the
-					// complete set of calls, followed by one tool result per call. Keep
-					// this mutation outside Promise.all so parallel execution cannot
-					// interleave assistant messages or tool results.
-					messages.push({
-						role: "assistant",
-						content: content?.trim() || null,
-						tool_calls: toolCalls.map((tc) => ({
-							id: tc.id,
-							type: "function" as const,
-							function: { name: tc.name, arguments: tc.arguments },
-						})),
-					})
-					// Execute calls in parallel, then append results in the exact order
-					// the model declared them.
-					const executions = await Promise.all(
-						toolCalls.map(async (tc) => {
-							// Auto-scope: if the model omitted guildId/channelId, fill them
-							// from the request scope so tools query the right server without
-							// the model having to guess IDs.
-							const scopedArgs = { ...tc.args }
-							if (scope.guildId && scopedArgs.guildId == null) {
-								scopedArgs.guildId = scope.guildId
-							}
-							if (scope.channelId && scopedArgs.channelId == null) {
-								scopedArgs.channelId = scope.channelId
-							}
-							let result = ""
-							try {
-								result = await executeTool(tc.name, scopedArgs)
-							} catch (e) {
-								result = `Tool error: ${(e as Error).message}`
-							}
-							return { tc, result }
-						}),
-					)
-					// Append tool results in the SAME order as the tool_calls so the
-					// API's function-calling contract isn't violated by reordering.
-					for (const { tc, result } of executions) {
-						messages.push({
-							role: "tool",
-							tool_call_id: tc.id,
-							content: result,
-						})
-					}
-					toolRounds += 1
-					continue
-				}
-				if (content?.trim()) {
-					return content.trim()
-				}
+			// A direct "siapa X?" is resolved before the model is asked, because
+			// leaving it to tool choice let the model use `search_messages` (body
+			// only) and then turn an empty content search into a false claim that
+			// the person is not a member. The evidence is seeded into the
+			// transcript as a completed tool round, so the model only has to write
+			// the answer.
+			const seeded = await this.seedUserLookup(userMessage, scope)
+			if (typeof seeded === "string") return seeded
+			if (seeded) messages.push(...seeded)
+			// streamText, not generateText. The router in front of the model
+			// answers with SSE even when asked for a non-streamed body, so a
+			// generateText call reads `data: {...}` as JSON and dies with
+			// "Invalid JSON response". Asking for a stream is the shape the
+			// router actually implements; the multi-step tool loop is identical
+			// either way, and the whole answer is still awaited below.
+			const result = streamText({
+				model: createAiLanguageModel({
+					apiKey,
+					baseUrl,
+					model,
+					name: "gmw-chatbot",
+					disableThinking: true,
+				}),
+				system: systemPrompt,
+				messages,
+				tools: this.sdkTools(scope),
+				toolChoice: "auto",
+				// One model call per step, tools executed between them. The SDK owns
+				// the assistant/tool message contract, which is what the hand-rolled
+				// loop kept getting wrong: it appended one assistant message per
+				// tool call instead of one message carrying the whole set.
+				stopWhen: isStepCount(MAX_TOOL_ROUNDS),
+				maxOutputTokens: 600,
+				temperature: 0.4,
+				maxRetries: 0,
+				timeout: 45000,
+				repairToolCall: this.repairToolCall,
+			})
+			const answer = (await result.text).trim()
+			if (answer.length > 0) return answer
+			// No text and the last step still wanted tools means the step budget
+			// ran out mid-exploration. Say so instead of the canned fallback,
+			// which read as a connection problem rather than a scope problem.
+			const finishReason = await result.finishReason
+			if (finishReason === "tool-calls") {
 				chatbot_serviceLogger.warn(
-					"LLM returned empty response (no tools, no content)",
+					{ steps: (await result.steps).length, finishReason },
+					"Hit max tool steps before the model produced a final answer",
 				)
-				return this.fallbackResponse(userMessage)
+				return "Aku belum bisa menyelesaikan pencarian ini. Coba persempit pertanyaannya ya."
 			}
+			chatbot_serviceLogger.warn(
+				{ finishReason },
+				"LLM returned empty response (no tools, no text)",
+			)
+			return this.fallbackResponse(userMessage)
 		} catch (error) {
 			chatbot_serviceLogger.warn(
 				{ err: error },
@@ -1240,208 +1286,169 @@ Gaya ngobrol:
 		}
 	}
 	/**
-	 * Parse an LLM HTTP body into content + tool_calls. Handles both shapes
-	 * omniroute can return: a single JSON object (stream:false honored) or SSE
-	 * text (stream implied). For SSE we delegate to parseSse.
+	 * Build the tool set the model may call, bound to the request scope.
 	 *
-	 * The body is read leniently. `JSON.parse` here meant one trailing comma in
-	 * a non-stream reply threw, fell through to the SSE parser, found no
-	 * `data:` line, and answered from the canned fallback — the user saw "lagi
-	 * ada masalah koneksi" for a reply that was 99% well-formed JSON.
+	 * `tools` (the JSON-Schema definitions) stays the single source of truth for
+	 * names and descriptions, so the prompt, the tests and the runtime cannot
+	 * drift apart. The scope is injected here rather than left to the model: a
+	 * guessed guild id queries the wrong server or nothing at all.
 	 */
-	private parseResponse(body: string): {
-		content: string
-		toolCalls: Array<{
-			id: string
-			name: string
-			arguments: string
-			args: Record<string, unknown>
-		}>
-	} {
-		const trimmed = body.trim()
-		// Non-streaming response: a single JSON object.
-		if (trimmed.startsWith("{")) {
-			const json = this.readChatCompletion(trimmed)
-			const msg = json?.choices?.[0]?.message
-			// If the router returned SSE-style shape under `choices[].delta`
-			// (rare), fall through to the SSE parser.
-			if (msg) {
-				const content = msg.content ?? ""
-				const toolCalls = (msg.tool_calls ?? []).map((tc, i) => {
-					const id = tc.id || `tool_${i}_${Date.now()}`
-					return {
-						id,
-						name: tc.function?.name ?? "",
-						arguments: tc.function?.arguments ?? "",
-						args: this.safeJsonParse(tc.function?.arguments ?? ""),
-					}
-				})
-				return { content: content.trim(), toolCalls }
-			}
-		}
-		return this.parseSse(body)
-	}
-	/**
-	 * Read a non-streaming chat completion body, tolerating JSON syntax slips.
-	 *
-	 * Returns null when the body carries no `choices` at all, which is what the
-	 * caller uses to decide "this is actually SSE".
-	 */
-	private readChatCompletion(body: string): {
-		choices?: Array<{
-			message?: {
-				content?: string | null
-				tool_calls?: Array<{
-					id?: string
-					type?: string
-					function?: {
-						name?: string
-						arguments?: string
-					}
-				}>
-			}
-			delta?: unknown
-		}>
-	} | null {
-		try {
-			const value = parseLenientJsonValue(body)
-			if (value === null || typeof value !== "object") return null
-			const record = value as Record<string, unknown>
-			if (!Array.isArray(record.choices)) return null
-			return record as {
-				choices?: Array<{
-					message?: {
-						content?: string | null
-						tool_calls?: Array<{
-							id?: string
-							type?: string
-							function?: {
-								name?: string
-								arguments?: string
-							}
-						}>
-					}
-					delta?: unknown
-				}>
-			}
-		} catch {
-			return null
-		}
-	}
-	/**
-	 * Parse an SSE stream body into accumulated content + any tool_calls.
-	 * omniroute (and most OpenAI-compatible routers) emit `data: {json}` lines
-	 * even when stream is only implied; we must collect deltas manually.
-	 */
-	private parseSse(body: string): {
-		content: string
-		toolCalls: Array<{
-			id: string
-			name: string
-			arguments: string
-			args: Record<string, unknown>
-		}>
-	} {
-		const contentParts: string[] = []
-		const toolById = new Map<
-			string,
-			{
-				id: string
-				name: string
-				arguments: string
-			}
-		>()
-		const lines = body.split("\n")
-		for (const rawLine of lines) {
-			const line = rawLine.trim()
-			if (!line.startsWith("data:")) continue
-			const payload = line.slice(5).trim()
-			if (!payload || payload === "[DONE]") continue
-			// Lenient per line: one malformed frame used to be skipped, and a
-			// skipped frame is a missing token in the answer or — worse — a
-			// dropped tool call, so the model's request silently never ran.
-			const parsedLine = this.readChunk(payload)
-			if (!parsedLine) continue
-			const delta = parsedLine.choices?.[0]?.delta
-			if (!delta) continue
-			if (delta.content) contentParts.push(delta.content)
-			if (delta.tool_calls) {
-				for (const tc of delta.tool_calls) {
-					const idx = String(tc.index ?? 0)
-					const cur = toolById.get(idx) ?? {
-						id: tc.id ?? "",
-						name: "",
-						arguments: "",
-					}
-					// Keep the first non-empty id for this call index.
-					if (tc.id && !cur.id) cur.id = tc.id
-					if (tc.function?.name) cur.name += tc.function.name
-					if (tc.function?.arguments) cur.arguments += tc.function.arguments
-					toolById.set(idx, cur)
-				}
-			}
-		}
-		// Build a de-duplicated id for any call the stream never assigned one.
-		let fallbackId = 0
-		const toolCalls = Array.from(toolById.values()).map((tc) => {
-			const id = tc.id || `tool_${fallbackId++}_${Date.now()}`
-			return {
-				id,
-				name: tc.name,
-				arguments: tc.arguments,
-				args: this.safeJsonParse(tc.arguments),
-			}
+	private sdkTools(scope: { guildId?: string; channelId?: string }): ToolSet {
+		const entries = tools.map((definition) => {
+			const { name, description, parameters } = definition.function
+			return [
+				name,
+				tool({
+					description,
+					inputSchema: jsonSchema<Record<string, unknown>>(
+						parameters as JSONSchema7,
+					),
+					execute: async (args) => {
+						const scoped: Record<string, unknown> = { ...args }
+						if (scope.guildId && scoped.guildId == null) {
+							scoped.guildId = scope.guildId
+						}
+						if (scope.channelId && scoped.channelId == null) {
+							scoped.channelId = scope.channelId
+						}
+						try {
+							return await this.toolExecutor(name, scoped)
+						} catch (error) {
+							// A failing tool is data for the model, not a failed turn.
+							return `Tool error: ${(error as Error).message}`
+						}
+					},
+				}),
+			] as const
 		})
-		return { content: contentParts.join(""), toolCalls }
+		return Object.fromEntries(entries) as ToolSet
 	}
 	/**
-	 * Read one SSE frame payload into its chunk shape.
+	 * Recover a tool call whose arguments the model did not emit as valid JSON.
 	 *
-	 * Returns null for a frame that is not a chat chunk (keepalives, usage
-	 * summaries, provider-specific noise).
+	 * The router in front of the model has been seen wrapping a single call's
+	 * arguments in an array, or quoting them as a string. The SDK rejects those
+	 * against the tool schema, so the leniency the removed HTTP parser provided
+	 * lives here instead.
 	 */
-	private readChunk(payload: string): {
-		choices?: Array<{
-			delta?: {
-				content?: string
-				tool_calls?: Array<{
-					id?: string
-					index?: number
-					type?: string
-					function?: {
-						name?: string
-						arguments?: string
-					}
-				}>
-			}
-			finish_reason?: string | null
-		}>
-	} | null {
-		try {
-			const value = parseLenientJsonValue(payload)
-			if (value === null || typeof value !== "object") return null
-			const record = value as Record<string, unknown>
-			if (!Array.isArray(record.choices)) return null
-			return record as {
-				choices?: Array<{
-					delta?: {
-						content?: string
-						tool_calls?: Array<{
-							id?: string
-							index?: number
-							type?: string
-							function?: {
-								name?: string
-								arguments?: string
-							}
-						}>
-					}
-					finish_reason?: string | null
-				}>
-			}
-		} catch {
+	private repairToolCall: ToolCallRepairFunction<ToolSet> = async ({
+		toolCall,
+		tools: available,
+		error,
+	}) => {
+		if (!(toolCall.toolName in available)) return null
+		const raw = toolCall.input
+		const parsed =
+			typeof raw === "string"
+				? this.safeJsonParse(raw)
+				: this.asArgumentObject(raw)
+		if (Object.keys(parsed).length === 0) {
+			chatbot_serviceLogger.warn(
+				{ toolName: toolCall.toolName, error: error.message },
+				"Could not repair a tool call, dropping it",
+			)
 			return null
 		}
+		return { ...toolCall, input: JSON.stringify(parsed) }
+	}
+	/**
+	 * Run the pre-model lookup for a "siapa X?" question.
+	 *
+	 * Returns a finished answer when the lookup settles the question, a seeded
+	 * tool round when there is evidence for the model to write up, or null when
+	 * the question is not a person lookup at all.
+	 */
+	private async seedUserLookup(
+		userMessage: string,
+		scope: { guildId?: string; channelId?: string },
+	): Promise<ModelMessage[] | string | null> {
+		const query = extractUserLookupQuery(userMessage)
+		if (!query) return null
+		const lookupArgs = { query, guildId: scope.guildId }
+		const lookupResult = await this.toolExecutor("search_users", lookupArgs)
+		const users = parseUserSearchRows(lookupResult)
+		if (!users) {
+			chatbot_serviceLogger.warn(
+				{ queryLength: query.length },
+				"Username lookup returned an invalid result",
+			)
+			return "Pencarian anggota belum berhasil dijalankan. Coba lagi sebentar ya."
+		}
+		const calls: Array<{
+			id: string
+			name: string
+			args: Record<string, unknown>
+			result: string
+		}> = [
+			{
+				id: "initial_user_search",
+				name: "search_users",
+				args: lookupArgs,
+				result: lookupResult,
+			},
+		]
+		if (users.length === 0) {
+			const messageArgs = {
+				queries: uniqueSearchTerms([query, ...query.split(/\s+/)]),
+				guildId: scope.guildId,
+				channelId: scope.channelId,
+				limit: 10,
+			}
+			const messageResult = await this.toolExecutor(
+				"search_messages",
+				messageArgs,
+			)
+			const mentions = parseJsonArray(messageResult)
+			if (!mentions) {
+				chatbot_serviceLogger.warn(
+					{ queryLength: query.length },
+					"Name mention search returned an invalid result",
+				)
+				return "Pencarian nama belum berhasil dijalankan. Coba lagi sebentar ya."
+			}
+			if (mentions.length === 0) {
+				return `Belum ada kecocokan untuk “${query}” di username maupun isi pesan yang tersimpan. Ini belum cukup untuk memastikan apakah orangnya anggota server; kalau ada username atau ID Discord lain, kirim saja.`
+			}
+			calls.push({
+				id: "initial_name_mentions",
+				name: "search_messages",
+				args: messageArgs,
+				result: messageResult,
+			})
+		} else if (users.length === 1) {
+			const messagesArgs = {
+				userId: users[0].user_id,
+				guildId: scope.guildId,
+				channelId: scope.channelId,
+				limit: 5,
+			}
+			calls.push({
+				id: "initial_user_messages",
+				name: "get_user_messages",
+				args: messagesArgs,
+				result: await this.toolExecutor("get_user_messages", messagesArgs),
+			})
+		}
+		return [
+			{
+				role: "assistant",
+				content: calls.map((call) => ({
+					type: "tool-call" as const,
+					toolCallId: call.id,
+					toolName: call.name,
+					input: call.args,
+				})),
+			},
+			{
+				role: "tool",
+				content: calls.map((call) => ({
+					type: "tool-result" as const,
+					toolCallId: call.id,
+					toolName: call.name,
+					output: { type: "text" as const, value: call.result },
+				})),
+			},
+		]
 	}
 	/**
 	 * Read a tool call's arguments object.

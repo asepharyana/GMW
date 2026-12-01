@@ -1,228 +1,119 @@
 /**
- * The chatbot must answer from a reply that is 99% well-formed.
+ * The chatbot must still act on a tool call that is 99% well-formed.
  *
- * Two real failures motivated this file:
+ * This file used to drive `parseResponse`/`parseSse`, the hand-rolled HTTP
+ * parsers. Those are gone: the Vercel AI SDK now owns the wire format, so the
+ * SSE reassembly and body-shape handling they covered are the provider's
+ * responsibility and are tested upstream.
+ *
+ * What is still GMW's own code — and therefore still GMW's problem — is the
+ * leniency around *arguments*. Two real failures motivated it:
  *
  *  1. A tool call whose `arguments` arrived as a JSON STRING
  *     (`{"queries":"[\"judi\"]"}`) instead of an array. The tool then ran with
  *     no arguments and the model reported a result it never obtained.
- *  2. A non-stream reply with one trailing comma. `JSON.parse` threw, the
- *     fall-through SSE parser found no `data:` line, and the user got the
- *     canned "lagi ada masalah koneksi" for a complete answer.
+ *  2. A call with one trailing comma or a single-quoted key. The strict parser
+ *     threw, the call was dropped, and a question that had an answer was
+ *     answered as if there were no data.
  *
- * The service's parsers are private, so they are driven through the instance
- * with a bracket cast — that is deliberate: these are exactly the entry points
- * the HTTP path uses, and a test against a reimplementation would prove
- * nothing.
+ * Both are recovered by `repairToolCall`, which is exactly the hook the SDK
+ * invokes when a tool input fails schema validation.
  */
 import { describe, expect, test } from "vitest"
 import type { ChatbotRepository } from "../src/plugins/chatbot.js"
 import { ChatbotService } from "../src/plugins/chatbot.js"
 
-type Parsed = {
-	content: string
-	toolCalls: Array<{
-		id: string
-		name: string
-		arguments: string
-		args: Record<string, unknown>
-	}>
-}
-
 function service(): ChatbotService {
-	// The parsers never touch the repository; an empty object is enough and
-	// keeps the test free of Postgres.
+	// repairToolCall never touches the repository; an empty object is enough
+	// and keeps the test free of Postgres.
 	return new ChatbotService({} as ChatbotRepository, {
 		baseUrl: "http://127.0.0.1:4014/v1",
 		model: "text",
 	})
 }
 
-function parseBody(body: string): Parsed {
-	return (
-		service() as unknown as { parseResponse: (b: string) => Parsed }
-	).parseResponse(body)
+type Repair = (options: {
+	toolCall: { toolCallId: string; toolName: string; input: unknown }
+	tools: Record<string, unknown>
+	error: { message: string }
+}) => Promise<{ input: string } | null>
+
+function repair(
+	input: unknown,
+	toolName = "search_messages",
+	knownTools: string[] = [toolName],
+) {
+	const fn = (
+		service() as unknown as {
+			repairToolCall: Repair
+		}
+	).repairToolCall
+	return fn({
+		toolCall: { toolCallId: "c1", toolName, input },
+		// The repair checks only that the tool exists; the definition itself is
+		// not read, so an empty object per name is enough.
+		tools: Object.fromEntries(knownTools.map((name) => [name, {}])),
+		error: { message: "invalid input" },
+	})
 }
 
-describe("non-stream reply bodies", () => {
-	test("a well-formed body still parses", () => {
-		const out = parseBody(
-			JSON.stringify({
-				choices: [{ message: { content: "halo" } }],
-			}),
-		)
-		expect(out.content).toBe("halo")
-		expect(out.toolCalls).toEqual([])
+describe("repairing malformed tool arguments", () => {
+	test("valid JSON arguments are passed through unchanged", async () => {
+		const out = await repair('{"query":"judi"}')
+		expect(JSON.parse(out?.input ?? "{}")).toEqual({ query: "judi" })
 	})
 
-	test("a trailing comma does not fall through to the fallback", () => {
-		const out = parseBody('{"choices":[{"message":{"content":"halo",},}],}')
-		expect(out.content).toBe("halo")
+	test("a trailing comma does not drop the call", async () => {
+		const out = await repair('{"query":"judi",}')
+		expect(JSON.parse(out?.input ?? "{}")).toEqual({ query: "judi" })
 	})
 
-	test("single quotes around the whole body", () => {
-		const out = parseBody("{'choices':[{'message':{'content':'halo'}}]}")
-		expect(out.content).toBe("halo")
+	test("single quotes and unquoted keys are read", async () => {
+		const out = await repair("{limit: 5, status: 'pending'}", "get_top_flagged")
+		expect(JSON.parse(out?.input ?? "{}")).toEqual({
+			limit: 5,
+			status: "pending",
+		})
 	})
 
-	test("a tool call survives a trailing comma", () => {
-		const out = parseBody(
-			'{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"search_messages","arguments":"{\\"query\\":\\"judi\\"}",},},],},}],}',
-		)
-		expect(out.toolCalls).toHaveLength(1)
-		expect(out.toolCalls[0].name).toBe("search_messages")
-		expect(out.toolCalls[0].args).toEqual({ query: "judi" })
-	})
-})
-
-describe("tool-call arguments", () => {
-	test("an array value stays an array", () => {
-		const out = parseBody(
-			JSON.stringify({
-				choices: [
-					{
-						message: {
-							tool_calls: [
-								{
-									id: "c1",
-									function: {
-										name: "search_messages",
-										arguments: '{"queries":["judi","togel"]}',
-									},
-								},
-							],
-						},
-					},
-				],
-			}),
-		)
-		expect(out.toolCalls[0].args).toEqual({ queries: ["judi", "togel"] })
+	test("an array value stays an array", async () => {
+		const out = await repair('{"queries":["judi","togel"]}')
+		expect(JSON.parse(out?.input ?? "{}")).toEqual({
+			queries: ["judi", "togel"],
+		})
 	})
 
-	// The reported failure: the model states an array, but encodes it as a
-	// string. The tool must still receive the list, not an empty object.
-	test("an array encoded as a JSON string is unwrapped", () => {
-		const out = parseBody(
-			JSON.stringify({
-				choices: [
-					{
-						message: {
-							tool_calls: [
-								{
-									id: "c1",
-									function: {
-										name: "search_messages",
-										arguments: JSON.stringify({
-											queries: '["judi","togel"]',
-										}),
-									},
-								},
-							],
-						},
-					},
-				],
-			}),
-		)
-		expect(out.toolCalls[0].args).toEqual({ queries: '["judi","togel"]' })
-		// And the raw string is preserved for the replay to the API, which is
-		// what the provider's own contract requires.
-		expect(out.toolCalls[0].arguments).toContain("queries")
+	test("a double-encoded argument object is unwrapped", async () => {
+		const out = await repair(JSON.stringify(JSON.stringify({ query: "judi" })))
+		expect(JSON.parse(out?.input ?? "{}")).toEqual({ query: "judi" })
 	})
 
-	test("a double-encoded argument object is unwrapped", () => {
-		const out = parseBody(
-			JSON.stringify({
-				choices: [
-					{
-						message: {
-							tool_calls: [
-								{
-									id: "c1",
-									function: {
-										name: "search_messages",
-										arguments: JSON.stringify(
-											JSON.stringify({ query: "judi" }),
-										),
-									},
-								},
-							],
-						},
-					},
-				],
-			}),
-		)
-		expect(out.toolCalls[0].args).toEqual({ query: "judi" })
+	test("a single call wrapped in an array is unwrapped", async () => {
+		const out = await repair('[{"query":"judi"}]')
+		expect(JSON.parse(out?.input ?? "{}")).toEqual({ query: "judi" })
 	})
 
-	test("unquoted keys and single quotes in arguments", () => {
-		const out = parseBody(
-			JSON.stringify({
-				choices: [
-					{
-						message: {
-							tool_calls: [
-								{
-									id: "c1",
-									function: {
-										name: "get_top_flagged",
-										arguments: "{limit: 5, status: 'pending'}",
-									},
-								},
-							],
-						},
-					},
-				],
-			}),
-		)
-		expect(out.toolCalls[0].args).toEqual({ limit: 5, status: "pending" })
-	})
-})
-
-describe("SSE bodies", () => {
-	function sse(...frames: string[]): string {
-		return frames.map((f) => `data: ${f}\n\n`).join("") + "data: [DONE]\n\n"
-	}
-
-	test("content deltas are concatenated", () => {
-		const out = parseBody(
-			sse(
-				'{"choices":[{"delta":{"content":"ha"}}]}',
-				'{"choices":[{"delta":{"content":"lo"}}]}',
-			),
-		)
-		expect(out.content).toBe("halo")
+	test("arguments that are already an object are kept", async () => {
+		const out = await repair({ query: "judi" })
+		expect(JSON.parse(out?.input ?? "{}")).toEqual({ query: "judi" })
 	})
 
-	test("one malformed frame does not drop the others", () => {
-		const out = parseBody(
-			sse(
-				'{"choices":[{"delta":{"content":"ha"}}]}',
-				'{"choices":[{"delta":{"content":"lo",}]}',
-				'{"choices":[{"delta":{"content":"!"}}]}',
-			),
-		)
-		expect(out.content).toBe("halo!")
+	test("an unknown tool is not repaired", async () => {
+		const out = await repair('{"query":"judi"}', "not_a_real_tool", [
+			"search_messages",
+		])
+		expect(out).toBeNull()
 	})
 
-	test("tool calls split across frames are reassembled", () => {
-		const out = parseBody(
-			sse(
-				'{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"search_messages","arguments":"{\\"que"}}]}}]}',
-				'{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ry\\":\\"judi\\"}"}}]}}]}',
-			),
-		)
-		expect(out.toolCalls).toHaveLength(1)
-		expect(out.toolCalls[0].name).toBe("search_messages")
-		expect(out.toolCalls[0].args).toEqual({ query: "judi" })
+	test("arguments with nothing readable are dropped, not guessed", async () => {
+		// Returning `{}` here would run the tool with defaults and let the
+		// model report a result it never asked for.
+		const out = await repair("}{")
+		expect(out).toBeNull()
 	})
 
-	test("keepalive and usage frames are ignored", () => {
-		const out = parseBody(
-			sse(
-				'{"choices":[{"delta":{"content":"ok"}}]}',
-				'{"usage":{"total_tokens":5}}',
-			),
-		)
-		expect(out.content).toBe("ok")
+	test("a bare value that is not an object is dropped", async () => {
+		const out = await repair("just some prose the model wrote")
+		expect(out).toBeNull()
 	})
 })

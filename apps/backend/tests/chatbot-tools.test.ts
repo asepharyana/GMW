@@ -21,6 +21,7 @@ describe("chatbot tool definitions", () => {
 	it("required-only tools declare required args", () => {
 		const byName = new Map(tools.map((t) => [t.function.name, t]))
 		for (const [name, required] of [
+			["search_users", "query"],
 			["search_messages", "query"],
 			["get_user_messages", "userId"],
 			["get_user_profile", "userId"],
@@ -40,6 +41,7 @@ describe("chatbot tool definitions", () => {
 			"get_top_channels",
 			"get_recent_activity",
 			"get_top_flagged",
+			"search_users",
 			"search_messages",
 			"get_user_messages",
 			"get_user_profile",
