@@ -1,3 +1,10 @@
+## [1.8.1](https://github.com/MythEclipse/GMW/compare/v1.8.0...v1.8.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **chatbot:** stop the person-lookup shortcut from ending the loop ([8234a7a](https://github.com/MythEclipse/GMW/commit/8234a7ada6c5d37ba94672694b6bcd7621940e35))
+
 # [1.8.0](https://github.com/MythEclipse/GMW/compare/v1.7.13...v1.8.0) (2026-12-01)
 
 
