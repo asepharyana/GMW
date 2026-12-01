@@ -58,7 +58,7 @@ let httpServer: Server | undefined
 let shuttingDown = false
 
 /** Set by the gateway bootstrap so shutdown can destroy the Discord client. */
-let destroyDiscordClient: (() => void) | undefined
+let destroyDiscordClient: (() => Promise<void>) | undefined
 /** Set by the worker bootstrap so shutdown can release its claims. */
 let stopWorker: (() => Promise<void>) | undefined
 
@@ -141,7 +141,7 @@ async function shutdown(signal: string): Promise<void> {
 	})
 
 	await guard("stop Discord capture", async () => {
-		destroyDiscordClient?.()
+		await destroyDiscordClient?.()
 	})
 
 	await guard("stop the moderation worker", async () => {

@@ -23,7 +23,11 @@ import {
  * and breaker no longer exist, and a metric with no way to become non-zero is
  * worse than no metric.
  */
+let pipelineMetricsRegistered = false
+
 export function registerPipelineMetrics(logger: Logger): void {
+	if (pipelineMetricsRegistered) return
+	pipelineMetricsRegistered = true
 	registerCollector(() => {
 		void emitQueueGauges(logger)
 	})

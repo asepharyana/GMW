@@ -39,40 +39,28 @@ const streamMessagesSchema = z
 		"guildId or channelId is required",
 	)
 
-/**
- * How many `stream_messages` replays may be in flight at once, across ALL
- * sockets.
- *
- * A replay is not cheap: it materialises up to `limit` message rows and
- * JSON-encodes each one, and every connected dashboard tab can ask for its own.
- * Measured on this box, ONE 500-frame replay of a busy channel costs ~2.7MB of
- * live heap, and 30 concurrent ones drove heap from 55MB to 243MB — inside a
- * process whose V8 heap ceiling is 560MB because `MemoryMax=1G`. A dashboard
- * that reconnects in a loop (which is exactly what happens while the backend is
- * restarting) could therefore pin the heap long enough for the next allocation
- * burst to abort the process with "Reached heap limit".
- *
- * Serialising the replays bounds that: a queued request waits for a slot instead
- * of allocating alongside every other request. The snapshot is a convenience
- * replay, so a short wait is invisible to the user, and it is strictly better
- * than an OOM that takes capture and the dashboard down together.
- */
+/** Bound work and buffered bytes instead of retaining a queue of replays. */
 const MAX_CONCURRENT_REPLAYS = 2
-let activeReplays = 0
-const replayQueue: Array<() => void> = []
+const MAX_BUFFERED_BYTES = 1024 * 1024
 
-async function withReplaySlot<T>(fn: () => Promise<T>): Promise<T> {
-	if (activeReplays >= MAX_CONCURRENT_REPLAYS) {
-		await new Promise<void>((resolve) => replayQueue.push(resolve))
+function sendJson(ws: WebSocket, value: unknown): boolean {
+	if (ws.readyState !== WebSocket.OPEN) return false
+	const payload = JSON.stringify(value)
+	if (ws.bufferedAmount + Buffer.byteLength(payload) > MAX_BUFFERED_BYTES) {
+		logger.warn(
+			{ buffered: ws.bufferedAmount },
+			"Disconnecting slow WebSocket client",
+		)
+		ws.terminate()
+		return false
 	}
-	activeReplays++
-	try {
-		return await fn()
-	} finally {
-		activeReplays--
-		const next = replayQueue.shift()
-		if (next) next()
-	}
+	ws.send(payload, (err) => {
+		if (err) {
+			logger.debug({ err }, "WebSocket send failed")
+			ws.terminate()
+		}
+	})
+	return true
 }
 
 // Track the active WebSocket server for lifecycle management
@@ -87,23 +75,10 @@ async function sendInitialStates(
 	ws: WebSocket,
 	useCases: UseCases,
 ): Promise<void> {
-	// Send initial user state
-	ws.send(
-		JSON.stringify({
-			type: "user_state",
-			users: [],
-		}),
-	)
-
-	// Send initial UI state from database
+	sendJson(ws, { type: "user_state", users: [] })
 	try {
 		const uiState = await useCases.uiState.getState()
-		ws.send(
-			JSON.stringify({
-				type: "ui_state",
-				state: uiState,
-			}),
-		)
+		sendJson(ws, { type: "ui_state", state: uiState })
 	} catch (err) {
 		logger.warn({ err }, "Failed to send initial ui_state")
 	}
@@ -127,20 +102,28 @@ export function createWebSocketServer(
 	useCases: UseCases,
 ): WebSocketServer {
 	const frontendClients = new Set<WebSocket>()
+	const replayingClients = new WeakSet<WebSocket>()
+	const awaitingPong = new WeakSet<WebSocket>()
+	let activeReplays = 0
 
-	const wss = new WebSocketServer({ noServer: true, perMessageDeflate: true })
+	const wss = new WebSocketServer({
+		noServer: true,
+		perMessageDeflate: false,
+		maxPayload: 64 * 1024,
+	})
 	_wss = wss
 
 	// Manual upgrade routing: without this, two `ws` servers bound to the same
 	// http.Server via the `server` option both register `upgrade` listeners and
 	// the path-guarded one destructively rejects the other's path (400). We own
 	// the upgrade event and dispatch by URL instead.
-	server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-		if (!req.url?.startsWith("/ws")) return
+	const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+		if (req.url?.split("?")[0] !== "/ws") return
 		wss.handleUpgrade(req, socket, head, (ws) => {
 			wss.emit("connection", ws, req)
 		})
-	})
+	}
+	server.on("upgrade", onUpgrade)
 
 	// Map-based dispatcher for JSON WebSocket message types
 	const jsonHandlers = new Map<string, MessageHandler>()
@@ -151,12 +134,7 @@ export function createWebSocketServer(
 		/** Send the end-of-stream frame, reporting sent count + next cursor. */
 		function sendEnd(data: Record<string, unknown>): void {
 			if (ws.readyState !== WebSocket.OPEN) return
-			ws.send(
-				JSON.stringify({
-					type: "message_snapshot_end",
-					data,
-				}),
-			)
+			sendJson(ws, { type: "message_snapshot_end", data })
 		}
 
 		const parsed = streamMessagesSchema.safeParse(message.payload ?? {})
@@ -175,41 +153,51 @@ export function createWebSocketServer(
 
 		let sent = 0
 		let nextCursor: string | null = null
-		// Held for the whole replay, so the per-frame allocation below cannot
-		// stack up across sockets. See MAX_CONCURRENT_REPLAYS.
-		await withReplaySlot(async () => {
-			try {
-				for await (const msg of useCases.messages.streamMessages(
-					{
-						guildId,
-						channelId,
-						cursor: payload.cursor,
-					} as MessageQuery,
-					pageSize,
-				)) {
-					if (ws.readyState !== WebSocket.OPEN) break
-					// The same composite cursor as REST keeps same-millisecond messages
-					// reachable when a frame cap ends a stream in the middle of a tie.
-					nextCursor = encodeCursor(msg)
-					ws.send(
-						JSON.stringify({
-							type: "message_snapshot",
-							data: msg,
-						}),
-					)
-					sent++
-					if (sent >= maxFrames) break
+		if (replayingClients.has(ws) || activeReplays >= MAX_CONCURRENT_REPLAYS) {
+			sendEnd({ sent: 0, nextCursor: null, error: true, busy: true })
+			return
+		}
+		replayingClients.add(ws)
+		activeReplays++
+		try {
+			for await (const msg of useCases.messages.streamMessages(
+				{
+					guildId,
+					channelId,
+					cursor: payload.cursor,
+				} as MessageQuery,
+				pageSize,
+			)) {
+				if (ws.readyState !== WebSocket.OPEN) break
+				if (
+					!msg ||
+					typeof msg !== "object" ||
+					!("id" in msg) ||
+					!("created_at" in msg)
+				) {
+					logger.warn("Ignoring malformed message replay row")
+					continue
 				}
-				sendEnd({ sent, nextCursor })
-			} catch (err) {
-				logger.error({ err }, "stream_messages failed")
-				sendEnd({ sent, nextCursor, error: true })
+				// The same composite cursor as REST keeps same-millisecond messages
+				// reachable when a frame cap ends a stream in the middle of a tie.
+				if (!sendJson(ws, { type: "message_snapshot", data: msg })) break
+				nextCursor = encodeCursor(msg)
+				sent++
+				if (sent >= maxFrames) break
 			}
-		})
+			sendEnd({ sent, nextCursor })
+		} catch (err) {
+			logger.error({ err }, "stream_messages failed")
+			sendEnd({ sent, nextCursor, error: true })
+		} finally {
+			activeReplays--
+			replayingClients.delete(ws)
+		}
 	})
 
 	wss.on("connection", (ws: WebSocket) => {
 		frontendClients.add(ws)
+		ws.on("pong", () => awaitingPong.delete(ws))
 		logger.info(`Frontend client connected (${frontendClients.size} total)`)
 		// Send initial states (user, ui) — fire-and-forget
 		sendInitialStates(ws, useCases).catch((err) =>
@@ -251,10 +239,14 @@ export function createWebSocketServer(
 
 	// Heartbeat every 30s — frontend clients only
 	const heartbeatInterval = setInterval(() => {
-		const message = JSON.stringify({ type: "heartbeat" })
 		for (const client of frontendClients) {
-			if (client.readyState === WebSocket.OPEN) {
-				client.send(message)
+			if (awaitingPong.has(client)) {
+				client.terminate()
+				continue
+			}
+			if (sendJson(client, { type: "heartbeat" })) {
+				awaitingPong.add(client)
+				client.ping()
 			}
 		}
 	}, 30_000)
@@ -264,14 +256,14 @@ export function createWebSocketServer(
 
 	// JSON event broadcast — frontend clients only
 	function broadcast(event: Omit<BroadcastEvent, "timestamp">) {
-		const payload = JSON.stringify({
+		const payload = {
 			...event,
 			timestamp: new Date().toISOString(),
-		})
+		}
 		for (const client of frontendClients) {
 			if (client.readyState === WebSocket.OPEN) {
 				try {
-					client.send(payload)
+					sendJson(client, payload)
 				} catch (err) {
 					logger.error({ err }, "Failed to broadcast to client")
 				}
@@ -289,6 +281,9 @@ export function createWebSocketServer(
 	// Cleanup on close
 	wss.on("close", () => {
 		clearInterval(heartbeatInterval)
+		server.off("upgrade", onUpgrade)
+		frontendClients.clear()
+		if (_wss === wss || _wss === null) setBroadcastFunctions(() => {})
 	})
 
 	logger.info({ path: "/ws" }, "WebSocket server created")

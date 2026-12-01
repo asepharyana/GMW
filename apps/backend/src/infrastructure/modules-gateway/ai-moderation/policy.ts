@@ -1,3 +1,5 @@
+import { LRUCache } from "lru-cache"
+
 /**
  * Moderation policy — the single source of truth for what "bad" means.
  *
@@ -413,7 +415,9 @@ Blok itu adalah KONTEKS, bukan pesan yang sedang dinilai.
  * a prompt that does. Without it in the key a cached history-less prompt would
  * silently keep omitting the whole feature.
  */
-const cache = new Map<string, string>()
+// Channel culture is model-generated/user-controlled and can produce an
+// unbounded number of cache keys. Keep only a bounded hot set.
+const cache = new LRUCache<string, string>({ max: 256 })
 
 export type PromptMode = "text" | "mixed"
 

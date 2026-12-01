@@ -178,6 +178,7 @@ function toMessageRecord(
 let timer: ReturnType<typeof setInterval> | null = null
 let broadcaster: EventBroadcaster | undefined
 let running = false
+let inFlight: Promise<void> | undefined
 
 /**
  * Start high enough to catch everything written while this process was down,
@@ -240,8 +241,17 @@ export function startVerdictNotifier(broadcasterArg: EventBroadcaster): void {
 		"Starting verdict notifier",
 	)
 	timer = setInterval(() => {
-		void tick()
+		if (!running) inFlight = tick()
 	}, POLL_INTERVAL_MS)
 	// Do not hold the event loop open on shutdown.
 	timer.unref?.()
+}
+
+/** Stop polling and drain the current batch before its dependencies close. */
+export async function stopVerdictNotifier(): Promise<void> {
+	if (timer) clearInterval(timer)
+	timer = null
+	await inFlight
+	inFlight = undefined
+	broadcaster = undefined
 }

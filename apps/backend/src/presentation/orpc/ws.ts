@@ -52,11 +52,15 @@ export function createORPCWebSocketServer(
 		],
 	})
 
-	const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false })
+	const wss = new WebSocketServer({
+		noServer: true,
+		perMessageDeflate: false,
+		maxPayload: 1024 * 1024,
+	})
 	_wss = wss
 
-	server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-		if (!req.url?.startsWith("/trpc")) return // let the /ws server handle it
+	const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+		if (req.url?.split("?")[0] !== "/trpc") return // let the /ws server handle it
 		wss.handleUpgrade(req, socket, head, (ws) => {
 			// Was `context: {}`. The write guard reads `x-mutation-token` off the
 			// context headers, so this transport needs them for parity with the
@@ -76,7 +80,9 @@ export function createORPCWebSocketServer(
 			}
 			handler.upgrade(ws, { context: { headers } })
 		})
-	})
+	}
+	server.on("upgrade", onUpgrade)
+	wss.on("close", () => server.off("upgrade", onUpgrade))
 
 	logger.info({ path: "/trpc" }, "oRPC WebSocket server attached")
 	return wss

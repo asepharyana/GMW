@@ -32,7 +32,7 @@ export interface RetentionDeps {
 export function startRetentionCleanup({
 	retention,
 	settings,
-}: RetentionDeps): void {
+}: RetentionDeps): () => Promise<void> {
 	const { intervalMs, messagesDays, attachmentsDays } = settings
 
 	logger.info(
@@ -45,20 +45,25 @@ export function startRetentionCleanup({
 		await retention.pruneAttachments(attachmentsDays)
 	}
 
-	// Run immediately on start, then schedule.
-	runCleanupTick().catch((error) => {
-		logger.error(
-			{ error: error instanceof Error ? error.message : String(error) },
-			"Initial retention cleanup tick failed",
-		)
-	})
-
-	setInterval(() => {
-		runCleanupTick().catch((error) => {
-			logger.error(
-				{ error: error instanceof Error ? error.message : String(error) },
-				"Retention cleanup tick failed",
+	let stopped = false
+	let inFlight: Promise<void> | undefined
+	function tick(): void {
+		if (stopped || inFlight) return
+		inFlight = runCleanupTick()
+			.catch((error) =>
+				logger.error({ error }, "Retention cleanup tick failed"),
 			)
-		})
-	}, intervalMs)
+			.finally(() => {
+				inFlight = undefined
+			})
+	}
+
+	tick()
+	const timer = setInterval(tick, intervalMs)
+	timer.unref?.()
+	return async () => {
+		stopped = true
+		clearInterval(timer)
+		await inFlight
+	}
 }

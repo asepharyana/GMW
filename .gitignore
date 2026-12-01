@@ -53,3 +53,4 @@ task_plan.md
 # Committing it would make every route change produce a second diff hunk and
 # merge conflicts on a machine-written file.
 apps/frontend/src/routeTree.gen.ts
+graphify-out/

@@ -11,7 +11,12 @@ export class RedisEventPublisher {
 	private logger: CustomLogger
 
 	constructor(redisUrl: string, logger: CustomLogger) {
-		this.redis = new Redis(redisUrl)
+		// Live updates are disposable: never retain an unbounded offline queue.
+		this.redis = new Redis(redisUrl, {
+			enableOfflineQueue: false,
+			commandTimeout: 5_000,
+			maxRetriesPerRequest: 1,
+		})
 		this.logger = logger
 
 		this.redis.on("error", (err) => {
@@ -35,7 +40,7 @@ export class RedisEventPublisher {
 	}
 
 	async close(): Promise<void> {
-		await this.redis.quit()
+		this.redis.disconnect()
 	}
 }
 

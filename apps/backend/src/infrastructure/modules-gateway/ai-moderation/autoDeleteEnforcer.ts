@@ -209,6 +209,7 @@ async function releaseStaleClaims(): Promise<number> {
 
 let timer: ReturnType<typeof setInterval> | null = null
 let running = false
+let inFlight: Promise<void> | undefined
 
 /**
  * Retry counts for rows whose target could not be resolved, so a permanently
@@ -353,10 +354,19 @@ export function startAutoDeleteEnforcer(client: Client): void {
 		"Starting auto-delete enforcement loop",
 	)
 	timer = setInterval(() => {
-		void tick(client)
+		if (!running) inFlight = tick(client)
 	}, POLL_INTERVAL_MS)
 	// Do not hold the event loop open on shutdown.
 	timer.unref?.()
 }
 
 export { MARKER_COLUMNS }
+
+/** Stop polling and drain the current batch before its dependencies close. */
+export async function stopAutoDeleteEnforcer(): Promise<void> {
+	if (timer) clearInterval(timer)
+	timer = null
+	await inFlight
+	inFlight = undefined
+	attempts.clear()
+}

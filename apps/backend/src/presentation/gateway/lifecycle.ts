@@ -2,7 +2,10 @@ import type { Client } from "discord.js-selfbot-v13"
 import type { RetentionDeps } from "../../application/gateway/retention.js"
 import { startRetentionCleanup } from "../../application/gateway/retention.js"
 import type { Logger } from "../../infrastructure/logger/index.js"
-import { startVerdictNotifier } from "../../infrastructure/modules-gateway/ai-moderation/verdictNotifier.js"
+import {
+	startVerdictNotifier,
+	stopVerdictNotifier,
+} from "../../infrastructure/modules-gateway/ai-moderation/verdictNotifier.js"
 import { registerChannelTopicCapture } from "../../infrastructure/modules-gateway/channel-topic/index.js"
 import type { EventBroadcaster } from "../../infrastructure/modules-gateway/event-broadcaster/index.js"
 import { registerGuildMemberEvents } from "../../infrastructure/modules-gateway/guild-member-events/index.js"
@@ -38,7 +41,7 @@ export function startGatewayLifecycle({
 	eventBroadcaster,
 	logger,
 	retention,
-}: GatewayLifecycleOptions): void {
+}: GatewayLifecycleOptions): () => Promise<void> {
 	// 1. Inject broadcaster first so no captured event is dropped.
 	setMessageCaptureEventBroadcaster(eventBroadcaster)
 	setModerationEventBroadcaster(eventBroadcaster)
@@ -68,7 +71,10 @@ export function startGatewayLifecycle({
 	logger.info("Gateway capture listeners registered")
 	startVerdictNotifier(eventBroadcaster)
 
-	startRetentionCleanup(retention)
+	const stopRetention = startRetentionCleanup(retention)
 	// Weekly moderation digest (public, automated)
-	startDigestScheduler()
+	const stopDigest = startDigestScheduler()
+	return async () => {
+		await Promise.all([stopVerdictNotifier(), stopRetention(), stopDigest()])
+	}
 }

@@ -26,10 +26,10 @@ export async function runWeeklyDigest(now = Date.now()): Promise<void> {
 		return
 	}
 
-	const db = getDatabase()
 	const since = now - WEEK_MS
 
 	try {
+		const db = getDatabase()
 		// `allSettled`, not `all`. These four queries are independent, and under
 		// `Promise.all` any one of them failing rejected the whole batch — which
 		// is exactly how this digest came to post NOTHING at all when the
@@ -169,7 +169,9 @@ export async function runWeeklyDigest(now = Date.now()): Promise<void> {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body,
+					signal: AbortSignal.timeout(10_000),
 				})
+				await res.body?.cancel()
 				if (!res.ok) {
 					logger.warn({ url, status: res.status }, "Digest webhook failed")
 				}
@@ -186,10 +188,25 @@ export async function runWeeklyDigest(now = Date.now()): Promise<void> {
 /** Schedule the weekly digest. Runs on an interval; the guard inside
  * `runWeeklyDigest` ensures it only fires once per WEEK_MS.
  */
-export function startDigestScheduler(intervalMs = 60 * 60 * 1000): void {
-	// Fire an immediate (guarded) digest on start, then tick hourly.
-	void runWeeklyDigest()
-	setInterval(() => {
-		void runWeeklyDigest()
-	}, intervalMs)
+export function startDigestScheduler(
+	intervalMs = 60 * 60 * 1000,
+): () => Promise<void> {
+	let stopped = false
+	let inFlight: Promise<void> | undefined
+	function tick(): void {
+		if (stopped || inFlight) return
+		inFlight = runWeeklyDigest()
+			.catch((err) => logger.error({ err }, "Digest scheduler tick failed"))
+			.finally(() => {
+				inFlight = undefined
+			})
+	}
+	tick()
+	const timer = setInterval(tick, intervalMs)
+	timer.unref?.()
+	return async () => {
+		stopped = true
+		clearInterval(timer)
+		await inFlight
+	}
 }

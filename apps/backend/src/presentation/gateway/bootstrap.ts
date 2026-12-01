@@ -12,7 +12,10 @@ import {
 	createChildLogger,
 	DEBUG_VERBOSE,
 } from "../../infrastructure/logger/index.js"
-import { startAutoDeleteEnforcer } from "../../infrastructure/modules-gateway/ai-moderation/autoDeleteEnforcer.js"
+import {
+	startAutoDeleteEnforcer,
+	stopAutoDeleteEnforcer,
+} from "../../infrastructure/modules-gateway/ai-moderation/autoDeleteEnforcer.js"
 import {
 	EventBroadcaster,
 	RedisEventPublisher,
@@ -107,6 +110,8 @@ export async function initializeDiscordGateway() {
 		"Config loaded",
 	)
 
+	await connectDatabase()
+
 	logger.info("Creating Discord client")
 	const client = new Client(createDiscordClientOptions())
 
@@ -125,8 +130,6 @@ export async function initializeDiscordGateway() {
 	// handlers already parse is untouched.
 	const redisPublisher = new RedisEventPublisher(config.REDIS_URL, logger)
 	const eventBroadcaster = new EventBroadcaster(redisPublisher)
-
-	await connectDatabase()
 
 	registerClientDebugLogging(client)
 
@@ -149,10 +152,11 @@ export async function initializeDiscordGateway() {
 	// this must be loud: capture is dead while the dashboard stays healthy.
 	client.on("invalidated", () => markGatewayInvalidated())
 
-	client.on("ready", () => {
+	let stopLifecycle: (() => Promise<void>) | undefined
+	client.once("ready", () => {
 		markGatewayReady()
 		logger.info({ user: client.user?.tag }, "Bot logged in")
-		startGatewayLifecycle({
+		stopLifecycle = startGatewayLifecycle({
 			client,
 			eventBroadcaster,
 			logger,
@@ -173,17 +177,27 @@ export async function initializeDiscordGateway() {
 	registerPipelineMetrics(logger)
 	startMetricsServer()
 
+	const teardown = async () => {
+		stopMetricsServer()
+		try {
+			await Promise.all([stopLifecycle?.(), stopAutoDeleteEnforcer()])
+		} finally {
+			client.destroy()
+			await eventBroadcaster
+				.close()
+				.catch((err) => logger.warn({ err }, "Error closing event broadcaster"))
+		}
+		logger.info("Discord capture stopped")
+	}
+
 	logger.info("Calling Discord client.login")
 	try {
 		await client.login(token)
 		logger.info("Discord client logged in successfully")
 	} catch (err) {
-		// Recorded, not just logged: this is the only in-process evidence that
-		// the stored token is dead, and `/api/discord/status` is what the
-		// watchdog reads to say so. Without it the process would look merely
-		// "not connected yet" forever.
 		markLoginFailed(err)
 		logger.fatal({ err }, "Failed to login Discord client")
+		await teardown()
 		throw err
 	}
 
@@ -192,12 +206,5 @@ export async function initializeDiscordGateway() {
 	// which in a merged process would race the HTTP server's close and the
 	// worker's lease release — and could exit while a dashboard socket was still
 	// answering. So the teardown is handed back to the caller instead.
-	return async () => {
-		stopMetricsServer()
-		await eventBroadcaster
-			.close()
-			.catch((err) => logger.warn({ err }, "Error closing event broadcaster"))
-		client.destroy()
-		logger.info("Discord capture stopped")
-	}
+	return teardown
 }
