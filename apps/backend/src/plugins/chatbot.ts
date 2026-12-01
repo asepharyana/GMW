@@ -771,6 +771,55 @@ function readCountArg(value: unknown, fallback: number, max: number): number {
 	return Math.min(Math.max(1, Math.round(parsed)), max)
 }
 
+/**
+ * Plausible account handles that appear inside the messages mentioning a name.
+ *
+ * The case this exists for: searching "udin" finds no account, but the chat
+ * contains `github.com/akhmadkhoirudin`. That handle contains the query and is
+ * very likely the account the nickname refers to — yet nothing pointed the
+ * model at it, so it answered "no such account" and stopped.
+ *
+ * Three sources, all cheap and local:
+ *  - `@handle` and `<@id>` mention syntax
+ *  - the path segment of a link (`github.com/<handle>`)
+ *  - any bare token containing the query as a substring
+ *
+ * Tokens that are only the query itself are dropped: the model already searched
+ * those, and re-offering them wastes a step.
+ */
+function candidateHandles(mentions: unknown[], query: string): string[] {
+	const needle = query.toLocaleLowerCase().replace(/\s+/g, "")
+	if (needle.length < 2) return []
+	const found = new Set<string>()
+	const add = (raw: string) => {
+		const handle = raw.trim().replace(/^[@<>!]+|[>]+$/g, "")
+		if (handle.length < 3 || handle.length > 40) return
+		if (!/^[a-z0-9._-]+$/i.test(handle)) return
+		const lower = handle.toLocaleLowerCase()
+		// Only handles that actually relate to the query.
+		if (!lower.includes(needle) && !needle.includes(lower)) return
+		if (lower === needle) return
+		found.add(handle)
+	}
+	for (const row of mentions) {
+		if (row === null || typeof row !== "object") continue
+		const content = (row as { content?: unknown }).content
+		if (typeof content !== "string") continue
+		for (const match of content.matchAll(/@([a-z0-9._]{3,40})/gi)) {
+			if (match[1]) add(match[1])
+		}
+		for (const match of content.matchAll(
+			/https?:\/\/[^\s/]+\/([a-z0-9._-]{3,40})/gi,
+		)) {
+			if (match[1]) add(match[1])
+		}
+		for (const token of content.split(/[^a-z0-9._-]+/i)) {
+			add(token)
+		}
+	}
+	return [...found].slice(0, 5)
+}
+
 /** Return a username query for direct "who is this person?" questions. */
 export function extractUserLookupQuery(message: string): string | null {
 	const match = message.match(
@@ -1827,8 +1876,20 @@ function toolCatalog(): string {
 
 const chatbot_serviceLogger = createChildLogger("chatbot.service")
 
-/** Model calls per answer. Each step may run one round of tools. */
-const MAX_TOOL_ROUNDS = 6
+/**
+ * Model calls per answer. Each step may run one round of tools.
+ *
+ * Raised from 6 when the person-lookup probe stopped short-circuiting the
+ * loop. A real multi-hop now looks like: check the name → check the variants
+ * the mentions suggest → read the account's messages → answer. Six steps was
+ * sized for a loop that in practice never took more than one, so the first
+ * genuine multi-hop would have hit the ceiling and answered with
+ * "coba persempit pertanyaannya" instead of the answer it had nearly reached.
+ *
+ * Bounded on purpose: each step is a paid model call, and a model that keeps
+ * exploring is as bad as one that answers too early.
+ */
+const MAX_TOOL_ROUNDS = 10
 
 /** The LLM endpoint this use-case talks to, supplied by the composition root. */
 export interface AiLlmSettings {
@@ -1953,6 +2014,9 @@ ATURAN PENTING — JANGAN PAKAI KONTEKS STATIS:
 - Kamu TIDAK punya hafalan soal angka server. JANGAN tebak atau karang angka.
 - Untuk SEMUA pertanyaan soal data server, WAJIB panggil tool yang sesuai. Jawab HANYA dari hasil tool.
 - Untuk pertanyaan "siapa [nama]" atau pencarian orang, cari username dengan search_users. search_messages hanya mencari ISI pesan dan hasil kosongnya tidak membuktikan nama anggota tidak ada.
+- Kalau ada blok <probe>, itu hasil pemeriksaan awal — BUKAN jawaban final. Pakai sebagai titik mulai, lalu lanjutkan sendiri kalau belum cukup.
+- Kalau search_users untuk sebuah nama kosong, JANGAN langsung bilang tidak ada. Coba dulu: potongan nama, tanpa spasi, ejaan lain, dan handle yang muncul di pesan (mis. dari link github atau @mention). Baru setelah itu bilang tidak ditemukan — dan sebutkan varian apa saja yang sudah dicoba.
+- Kalau kamu menyebut sebuah akun sebagai jawaban, dasarkan pada hasil search_users untuk handle itu, bukan pada sebutan di isi pesan.
 - Jika search_users kosong tetapi search_messages menemukan sebutan nama, jelaskan bahwa nama itu disebut di pesan namun identitas akun belum terverifikasi. Jangan samakan penulis pesan dengan orang yang disebut.
 - Jika kedua pencarian kosong, katakan bahwa tidak ada kecocokan di username maupun isi pesan yang tersimpan. Jangan menyimpulkan orang itu bukan anggota server atau membuat cerita tentang identitasnya.
 - Jika ada satu kecocokan, gunakan username yang ditemukan dan konteks get_user_messages bila perlu. Jika ada beberapa kecocokan, minta pengguna memilih; jangan gabungkan identitas mereka.
@@ -2007,22 +2071,20 @@ Gaya ngobrol:
 			const scopeHint = scope.guildId
 				? ` (scope: guild ${scope.guildId}${scope.channelId ? `, channel ${scope.channelId}` : ""})`
 				: ""
+			// The probe runs before the transcript is assembled so its result can
+			// ride in the SAME user message as the question. Appending it as a
+			// second user turn would repeat the question and read as a new one.
+			const hint = await this.probeUserLookup(userMessage, scope)
+			const userTurn = hint
+				? `${userMessage}${scopeHint}\n\n<probe>\n${hint}\n</probe>`
+				: `${userMessage}${scopeHint}`
 			const messages: ModelMessage[] = [
 				...history.map((turn) => ({
 					role: turn.role,
 					content: turn.content,
 				})),
-				{ role: "user", content: `${userMessage}${scopeHint}` },
+				{ role: "user", content: userTurn },
 			]
-			// A direct "siapa X?" is resolved before the model is asked, because
-			// leaving it to tool choice let the model use `search_messages` (body
-			// only) and then turn an empty content search into a false claim that
-			// the person is not a member. The evidence is seeded into the
-			// transcript as a completed tool round, so the model only has to write
-			// the answer.
-			const seeded = await this.seedUserLookup(userMessage, scope)
-			if (typeof seeded === "string") return seeded
-			if (seeded) messages.push(...seeded)
 			// streamText, not generateText. The router in front of the model
 			// answers with SSE even when asked for a non-streamed body, so a
 			// generateText call reads `data: {...}` as JSON and dies with
@@ -2145,42 +2207,64 @@ Gaya ngobrol:
 		return { ...toolCall, input: JSON.stringify(parsed) }
 	}
 	/**
-	 * Run the pre-model lookup for a "siapa X?" question.
+	 * Probe the database before the model runs, and hand it the result as a HINT.
 	 *
-	 * Returns a finished answer when the lookup settles the question, a seeded
-	 * tool round when there is evidence for the model to write up, or null when
-	 * the question is not a person lookup at all.
+	 * This used to return a *completed* assistant/tool round. That closed the
+	 * transcript: the model was called exactly once and only had to narrate two
+	 * canned searches. For "siapa udin?" it produced a confident "tidak ada akun
+	 * udin" while never checking the handle the mentions actually pointed at
+	 * (`akhmadkhoirudin`), so the answer was shallow and partly wrong.
+	 *
+	 * The probe is still worth running — two indexed queries, and it stops the
+	 * model from declaring "bukan member" off an empty content search, which is
+	 * the regression that motivated it. But its output is now advisory. The model
+	 * keeps every tool and its full step budget, and is told which follow-ups are
+	 * still open, so a person lookup becomes the multi-hop it should be: probe →
+	 * check variants → read the account's messages → answer.
+	 *
+	 * Returns null when the message is not a person lookup, or when the probe
+	 * itself failed — in both cases the model simply starts from scratch.
 	 */
-	private async seedUserLookup(
+	private async probeUserLookup(
 		userMessage: string,
 		scope: { guildId?: string; channelId?: string },
-	): Promise<ModelMessage[] | string | null> {
+	): Promise<string | null> {
 		const query = extractUserLookupQuery(userMessage)
 		if (!query) return null
 		const lookupArgs = { query, guildId: scope.guildId }
 		const lookupResult = await this.toolExecutor("search_users", lookupArgs)
 		const users = parseUserSearchRows(lookupResult)
-		if (!users) {
-			chatbot_serviceLogger.warn(
-				{ queryLength: query.length },
-				"Username lookup returned an invalid result",
-			)
-			return "Pencarian anggota belum berhasil dijalankan. Coba lagi sebentar ya."
-		}
-		const calls: Array<{
-			id: string
-			name: string
-			args: Record<string, unknown>
-			result: string
-		}> = [
-			{
-				id: "initial_user_search",
-				name: "search_users",
-				args: lookupArgs,
-				result: lookupResult,
-			},
+		// A failed probe is not evidence of anything; stay silent rather than
+		// seeding the model with a broken result it might narrate.
+		if (!users) return null
+
+		const lines: string[] = [
+			`Pemeriksaan awal untuk "${query}" (INI BUKAN KESIMPULAN — lanjutkan sendiri):`,
 		]
-		if (users.length === 0) {
+
+		if (users.length === 1) {
+			const only = users[0] as { user_id: string; username: string }
+			const exact =
+				only.username.toLocaleLowerCase() === query.toLocaleLowerCase()
+			lines.push(
+				`- search_users menemukan 1 kandidat: ${only.username} (id ${only.user_id}).`,
+			)
+			lines.push(
+				exact
+					? "- Username-nya sama persis dengan yang dicari, jadi ini hampir pasti orangnya. Tetap ambil get_user_messages sebelum menjelaskan perilakunya."
+					: "- Username-nya TIDAK sama persis, jadi ini baru kandidat. Verifikasi dulu sebelum menyebut identitasnya.",
+			)
+		} else if (users.length > 1) {
+			lines.push(
+				`- search_users menemukan ${users.length} kandidat: ${users
+					.map((u) => u.username)
+					.join(", ")}.`,
+			)
+			lines.push(
+				"- Ada lebih dari satu kandidat. Jangan gabungkan identitas mereka; minta pengguna memilih atau cek pesan masing-masing.",
+			)
+		} else {
+			lines.push(`- search_users("${query}") → tidak ada akun yang cocok.`)
 			const messageArgs = {
 				queries: uniqueSearchTerms([query, ...query.split(/\s+/)]),
 				guildId: scope.guildId,
@@ -2192,56 +2276,29 @@ Gaya ngobrol:
 				messageArgs,
 			)
 			const mentions = parseJsonArray(messageResult)
-			if (!mentions) {
-				chatbot_serviceLogger.warn(
-					{ queryLength: query.length },
-					"Name mention search returned an invalid result",
+			if (mentions && mentions.length > 0) {
+				lines.push(
+					`- search_messages menemukan ${mentions.length} pesan yang menyebut nama itu. Sebutan di isi pesan BUKAN bukti identitas akun.`,
 				)
-				return "Pencarian nama belum berhasil dijalankan. Coba lagi sebentar ya."
+				const candidates = candidateHandles(mentions, query)
+				if (candidates.length > 0) {
+					lines.push(
+						`- Handle yang muncul di pesan dan belum kamu cek: ${candidates.join(", ")}. Panggil search_users untuk masing-masing sebelum menyimpulkan.`,
+					)
+				}
+			} else if (mentions) {
+				lines.push("- search_messages juga tidak menemukan sebutan nama itu.")
 			}
-			if (mentions.length === 0) {
-				return `Belum ada kecocokan untuk “${query}” di username maupun isi pesan yang tersimpan. Ini belum cukup untuk memastikan apakah orangnya anggota server; kalau ada username atau ID Discord lain, kirim saja.`
-			}
-			calls.push({
-				id: "initial_name_mentions",
-				name: "search_messages",
-				args: messageArgs,
-				result: messageResult,
-			})
-		} else if (users.length === 1) {
-			const messagesArgs = {
-				userId: users[0].user_id,
-				guildId: scope.guildId,
-				channelId: scope.channelId,
-				limit: 5,
-			}
-			calls.push({
-				id: "initial_user_messages",
-				name: "get_user_messages",
-				args: messagesArgs,
-				result: await this.toolExecutor("get_user_messages", messagesArgs),
-			})
+			lines.push(
+				"- JANGAN simpulkan orangnya tidak ada hanya dari probe ini. Coba variasi username (potongan nama, tanpa spasi, ejaan lain) dulu.",
+			)
 		}
-		return [
-			{
-				role: "assistant",
-				content: calls.map((call) => ({
-					type: "tool-call" as const,
-					toolCallId: call.id,
-					toolName: call.name,
-					input: call.args,
-				})),
-			},
-			{
-				role: "tool",
-				content: calls.map((call) => ({
-					type: "tool-result" as const,
-					toolCallId: call.id,
-					toolName: call.name,
-					output: { type: "text" as const, value: call.result },
-				})),
-			},
-		]
+
+		lines.push(
+			"",
+			"Kamu masih punya seluruh tool dan sisa langkah. Kalau probe ini belum menjawab, panggil tool sendiri sampai cukup bukti.",
+		)
+		return lines.join("\n")
 	}
 	/**
 	 * Read a tool call's arguments object.

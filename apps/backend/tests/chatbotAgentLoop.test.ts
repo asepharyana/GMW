@@ -145,59 +145,112 @@ describe("chatbot agentic tool loop", () => {
 		expect(args.system).toContain('guild id="guild-1"')
 	})
 
-	test("searches usernames first for direct who-is questions", async () => {
+	test("a person lookup keeps the loop open and passes the probe as a hint", async () => {
+		// The bug this locks: seeding a COMPLETED tool round meant the model was
+		// called once and only narrated two canned searches. It answered "no
+		// such account" for a nickname whose real handle was sitting in the
+		// mentions. The probe must now be advisory, and the model must still be
+		// free to call tools.
 		streamText.mockReturnValueOnce(
-			answerStep("Tama adalah username yang ditemukan."),
+			answerStep("Ketemu: akhmadkhoirudin adalah akun yang dimaksud."),
 		)
+		const toolExecutor = vi
+			.fn<typeof executeTool>()
+			.mockResolvedValueOnce("[]") // search_users("udin") → none
+			.mockResolvedValueOnce(
+				JSON.stringify([
+					{
+						username: "rtretry",
+						content: "github.com/akhmadkhoirudin mas udin",
+					},
+				]),
+			)
+
+		const answer = await service(toolExecutor).processMessage(
+			"Siapa udin?",
+			undefined,
+			"actor",
+		)
+
+		expect(answer).toBe("Ketemu: akhmadkhoirudin adalah akun yang dimaksud.")
+
+		const messages = messagesOf(0)
+		// ONE user turn, carrying both the question and the probe. A second user
+		// message would read as a new question.
+		const userTurns = messages.filter((m) => m.role === "user")
+		expect(userTurns).toHaveLength(1)
+		const content = String(userTurns[0]?.content)
+		expect(content).toContain("Siapa udin?")
+		expect(content).toContain("<probe>")
+		// The probe must name the handle the mentions point at, or the model has
+		// no reason to ever try it.
+		expect(content).toContain("akhmadkhoirudin")
+		// And it must NOT be pre-completed: no seeded assistant/tool round.
+		expect(messages.some((m) => m.role === "tool")).toBe(false)
+		expect(messages.some((m) => m.role === "assistant")).toBe(false)
+
+		// Tools are still offered, so the model can follow the hint itself.
+		const args = streamText.mock.calls[0]?.[0] as {
+			tools: Record<string, unknown>
+			stopWhen: unknown
+		}
+		expect(Object.keys(args.tools)).toContain("search_users")
+		expect(args.stopWhen).toBeDefined()
+	})
+
+	test("the probe tells the model which handles are still unchecked", async () => {
+		streamText.mockReturnValueOnce(answerStep("ok"))
+		const toolExecutor = vi
+			.fn<typeof executeTool>()
+			.mockResolvedValueOnce("[]")
+			.mockResolvedValueOnce(
+				JSON.stringify([
+					{ username: "a", content: "kenal @budin_aja gak?" },
+					{ username: "b", content: "github.com/akhmadkhoirudin" },
+				]),
+			)
+
+		await service(toolExecutor).processMessage(
+			"Siapa udin?",
+			undefined,
+			"actor",
+		)
+
+		const content = String(
+			messagesOf(0).find((m) => m.role === "user")?.content,
+		)
+		expect(content).toContain("budin_aja")
+		expect(content).toContain("akhmadkhoirudin")
+		// A bare token equal to the query is not a useful suggestion.
+		expect(content).not.toContain("search_users untuk masing-masing: udin,")
+	})
+
+	test("a single exact match is reported as near-certain, not as proof", async () => {
+		streamText.mockReturnValueOnce(answerStep("ok"))
 		const toolExecutor = vi
 			.fn<typeof executeTool>()
 			.mockResolvedValueOnce(
 				JSON.stringify([
-					{
-						user_id: "member-1",
-						username: "Tama Aryadi",
-						message_count: 19,
-						last_seen: 1700000000000,
-					},
+					{ user_id: "u-9", username: "udin", message_count: 12, last_seen: 1 },
 				]),
 			)
-			.mockResolvedValueOnce(
-				JSON.stringify([{ content: "Pesan terakhir Tama" }]),
-			)
 
-		const answer = await service(toolExecutor).processMessage(
-			"Siapa Tama Aryadi?",
+		await service(toolExecutor).processMessage(
+			"Siapa udin?",
 			undefined,
 			"actor",
 		)
 
-		expect(answer).toBe("Tama adalah username yang ditemukan.")
-		expect(toolExecutor).toHaveBeenNthCalledWith(1, "search_users", {
-			query: "Tama Aryadi",
-			guildId: "guild-1",
-		})
-		expect(toolExecutor).toHaveBeenNthCalledWith(2, "get_user_messages", {
-			userId: "member-1",
-			guildId: "guild-1",
-			channelId: undefined,
-			limit: 5,
-		})
-		// The evidence reaches the model as a completed assistant/tool round,
-		// so the model only has to write the answer.
-		const messages = messagesOf(0)
-		const assistant = messages.find((m) => m.role === "assistant")
-		const toolResults = messages.filter((m) => m.role === "tool")
-		expect(Array.isArray(assistant?.content)).toBe(true)
-		const seededIds = (toolResults[0]?.content ?? []) as Array<{
-			toolCallId: string
-		}>
-		expect(seededIds.map((part) => part.toolCallId)).toEqual([
-			"initial_user_search",
-			"initial_user_messages",
-		])
+		const content = String(
+			messagesOf(0).find((m) => m.role === "user")?.content,
+		)
+		expect(content).toContain("sama persis")
+		// Even an exact match must not stop the model from reading messages.
+		expect(content).toContain("get_user_messages")
 	})
 
 	test("does not claim a person is absent when no archived username matches", async () => {
+		streamText.mockReturnValueOnce(answerStep("Belum ada kecocokan."))
 		const toolExecutor = vi
 			.fn<typeof executeTool>()
 			.mockResolvedValueOnce("[]")
@@ -209,55 +262,18 @@ describe("chatbot agentic tool loop", () => {
 			"actor",
 		)
 
-		expect(answer).toContain("Belum ada kecocokan")
-		expect(answer).toContain(
-			"belum cukup untuk memastikan apakah orangnya anggota server",
-		)
+		expect(answer).toBe("Belum ada kecocokan.")
 		expect(toolExecutor).toHaveBeenNthCalledWith(2, "search_messages", {
 			queries: ["Tama Aryadi", "Tama", "Aryadi"],
 			guildId: "guild-1",
 			channelId: undefined,
 			limit: 10,
 		})
-		// Settled without asking the model at all.
-		expect(streamText).not.toHaveBeenCalled()
-	})
-
-	test("uses message mentions as evidence without treating them as account identity", async () => {
-		streamText.mockReturnValueOnce(
-			answerStep("Nama itu disebut di beberapa pesan."),
+		// The model still gets the turn: the probe informs, it does not decide.
+		expect(streamText).toHaveBeenCalled()
+		const content = String(
+			messagesOf(0).find((m) => m.role === "user")?.content,
 		)
-		const toolExecutor = vi
-			.fn<typeof executeTool>()
-			.mockResolvedValueOnce("[]")
-			.mockResolvedValueOnce(
-				JSON.stringify([
-					{
-						username: "member-2",
-						content: "Tama Aryadi ikut rapat kemarin",
-					},
-				]),
-			)
-
-		const answer = await service(toolExecutor).processMessage(
-			"Siapa Tama Aryadi?",
-			undefined,
-			"actor",
-		)
-
-		expect(answer).toBe("Nama itu disebut di beberapa pesan.")
-		expect(toolExecutor).toHaveBeenNthCalledWith(
-			2,
-			"search_messages",
-			expect.objectContaining({ queries: ["Tama Aryadi", "Tama", "Aryadi"] }),
-		)
-		const toolResults = messagesOf(0).filter((m) => m.role === "tool")
-		const values = (
-			(toolResults[0]?.content ?? []) as Array<{
-				output: { value: string }
-			}>
-		).map((part) => part.output.value)
-		expect(values[0]).toBe("[]")
-		expect(values[1]).toContain("Tama Aryadi")
+		expect(content).toContain("JANGAN simpulkan orangnya tidak ada")
 	})
 })
