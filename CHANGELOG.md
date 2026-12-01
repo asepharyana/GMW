@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/MythEclipse/GMW/compare/v1.7.13...v1.8.0) (2026-12-01)
+
+
+### Features
+
+* **chatbot:** give the assistant the tables it was never allowed to see ([91026f7](https://github.com/MythEclipse/GMW/commit/91026f7e07a913f44aecf17bc685f73138dbfecb))
+
 ## [1.7.13](https://github.com/MythEclipse/GMW/compare/v1.7.12...v1.7.13) (2026-12-01)
 
 ## [1.7.12](https://github.com/MythEclipse/GMW/compare/v1.7.11...v1.7.12) (2026-12-01)
