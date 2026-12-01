@@ -1,3 +1,10 @@
+## [1.7.10](https://github.com/MythEclipse/GMW/compare/v1.7.9...v1.7.10) (2026-12-01)
+
+
+### Bug Fixes
+
+* **lifecycle:** drain timers and bound sockets on shutdown ([eeb111d](https://github.com/MythEclipse/GMW/commit/eeb111db381c9a84e1fc514805e22e444c01706c))
+
 ## [1.7.9](https://github.com/MythEclipse/GMW/compare/v1.7.8...v1.7.9) (2026-11-30)
 
 ## [1.7.8](https://github.com/MythEclipse/GMW/compare/v1.7.7...v1.7.8) (2026-11-27)
