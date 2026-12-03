@@ -1,3 +1,10 @@
+# [1.9.0](https://github.com/MythEclipse/GMW/compare/v1.8.4...v1.9.0) (2026-12-03)
+
+
+### Features
+
+* **chatbot:** give the assistant a Live2D character ([fe588ee](https://github.com/MythEclipse/GMW/commit/fe588eeced76a87e0c787cadb6b5e523651ad228))
+
 ## [1.8.4](https://github.com/MythEclipse/GMW/compare/v1.8.3...v1.8.4) (2026-12-03)
 
 
