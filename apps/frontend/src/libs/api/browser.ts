@@ -74,11 +74,11 @@ export const browserApi = {
 				guildId?: string
 				channelId?: string
 			}
-			userId?: string
+			userId: string
 		}) => client().chatbot.chat(input),
-		history: (input: { limit?: number; userId?: string }) =>
+		history: (input: { limit?: number; userId: string }) =>
 			client().chatbot.history(input),
-		clearHistory: (input: { userId?: string }) =>
+		clearHistory: (input: { userId: string }) =>
 			client().chatbot.clearHistory(input),
 	},
 	config: {

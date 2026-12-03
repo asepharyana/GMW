@@ -31,14 +31,16 @@ export function Chatbot() {
 	const [open, setOpen] = useState(false)
 	const [messages, setMessages] = useState<IChatMessage[]>([])
 	const [draft, setDraft] = useState("")
+	const [clearError, setClearError] = useState<string | null>(null)
 	const userId = useChatbotUserId()
 	const isMobile = useIsMobile()
 	const scrollRef = useRef<HTMLDivElement>(null)
 
 	const send = useAction(async (text: string) => {
+		if (!userId) throw new Error("The chatbot is still starting. Try again.")
 		const response = (await browserApi.chatbot.chat({
 			message: text,
-			userId: userId ?? undefined,
+			userId,
 		})) as { response: string; timestamp: string }
 
 		return response.response
@@ -106,7 +108,7 @@ export function Chatbot() {
 
 	const submit = useCallback(async () => {
 		const text = draft.trim()
-		if (!text || send.isPending) return
+		if (!userId || !text || send.isPending) return
 
 		const userMessage: IChatMessage = {
 			id: `local-${Date.now()}`,
@@ -123,14 +125,20 @@ export function Chatbot() {
 				{ id: `local-${Date.now()}-a`, role: "bot", text: answer },
 			])
 		}
-	}, [draft, send])
+	}, [draft, send, userId])
 
 	const clear = useCallback(async () => {
 		if (!userId) return
 		try {
 			await browserApi.chatbot.clearHistory({ userId })
-		} finally {
 			setMessages([])
+			setClearError(null)
+		} catch (error) {
+			setClearError(
+				error instanceof Error
+					? error.message
+					: "Could not clear conversation.",
+			)
 		}
 	}, [userId])
 
@@ -230,6 +238,14 @@ export function Chatbot() {
 						{send.error.message}
 					</p>
 				)}
+				{clearError && (
+					<p
+						role="alert"
+						className="rounded-md border border-vermilion/30 bg-vermilion/10 px-2 py-1.5 text-xs text-vermilion"
+					>
+						{clearError}
+					</p>
+				)}
 			</div>
 
 			<form
@@ -256,7 +272,7 @@ export function Chatbot() {
 				<Button
 					type="submit"
 					size="icon-sm"
-					disabled={send.isPending || draft.trim().length === 0}
+					disabled={!userId || send.isPending || draft.trim().length === 0}
 					aria-label="Send"
 					className="min-h-11 min-w-11 sm:min-h-7 sm:min-w-7"
 				>

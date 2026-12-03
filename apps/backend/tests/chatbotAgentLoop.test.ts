@@ -119,6 +119,49 @@ describe("chatbot agentic tool loop", () => {
 		})
 	})
 
+	test("request scope overrides guild and channel IDs supplied by the model", async () => {
+		streamText.mockReturnValueOnce(answerStep("ok"))
+		const toolExecutor = vi
+			.fn<typeof executeTool>()
+			.mockResolvedValue(JSON.stringify({ ok: true }))
+
+		await service(toolExecutor).processMessage(
+			"cek aktivitas",
+			{ guildId: "scoped-guild", channelId: "scoped-channel" },
+			"actor",
+		)
+
+		const args = streamText.mock.calls[0]?.[0] as {
+			tools: Record<string, { execute: (input: unknown) => Promise<unknown> }>
+		}
+		await args.tools.get_recent_activity?.execute({
+			guildId: "other-guild",
+			channelId: "other-channel",
+		})
+
+		expect(toolExecutor).toHaveBeenCalledWith("get_recent_activity", {
+			guildId: "scoped-guild",
+			channelId: "scoped-channel",
+		})
+	})
+
+	test("fallback only treats whole greeting words as greetings", async () => {
+		const repository = {
+			getChatHistory: vi.fn(async () => []),
+		} as unknown as ChatbotRepository
+		const offline = new ChatbotService(repository, {
+			baseUrl: "http://localhost/v1",
+			model: "test-model",
+		})
+
+		await expect(
+			offline.processMessage("Apa pesan terakhir?", undefined, "actor"),
+		).resolves.toBe("Maaf, lagi ada masalah koneksi. Coba tanya lagi nanti!")
+		await expect(
+			offline.processMessage("Hi!", undefined, "actor"),
+		).resolves.toBe("Halo! 👋 Lagi offline bentar, coba chat lagi nanti ya.")
+	})
+
 	test("reports the step budget instead of a connection error", async () => {
 		// Still wanting tools with no text means the budget ran out, which is a
 		// scope problem and must not be reported as "masalah koneksi".

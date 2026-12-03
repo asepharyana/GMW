@@ -412,10 +412,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 	try {
 		const parsed = configSchema.parse(env)
 
-		// MUTATION_TOKEN gates every write procedure. Failing closed in production
-		// is deliberate: an operator who forgets to set it should get a refusal to
-		// boot, not a silently public write endpoint. Development and test keep the
-		// empty default so `pnpm dev` and the hermetic unit suite work unchanged.
+		// MUTATION_TOKEN gates privileged write procedures. Failing closed in
+		// production is deliberate: an operator who forgets to set it should get a
+		// refusal to boot, not a silently public shared-state write endpoint.
+		// Development and test keep the empty default so `pnpm dev` and the
+		// hermetic unit suite work unchanged.
 		//
 		// Checked here rather than in the middleware so the failure names the
 		// missing variable instead of surfacing as a 403 nobody can explain.
@@ -425,7 +426,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 		) {
 			throw new ConfigError(
 				"MUTATION_TOKEN is required in production and must be at least 16 characters.\n" +
-					"Every write procedure (uiState.update, chatbot.clearHistory) is unauthenticated without it.\n" +
+					"Privileged writes (currently uiState.update) are unauthenticated without it.\n" +
 					"Generate one with: openssl rand -hex 32",
 			)
 		}

@@ -21,7 +21,10 @@ function fixture(headers = new Headers()) {
 			})),
 		},
 		moderation: { getTrends: vi.fn(async () => ["trend"]) },
-		chatbot: { clearChatHistory: vi.fn(async () => {}) },
+		chatbot: {
+			clearChatHistory: vi.fn(async () => {}),
+			getChatHistory: vi.fn(async () => []),
+		},
 		uiState: { updateState: vi.fn(async (state: unknown) => state) },
 	}
 	const useCases = services as unknown as UseCases
@@ -137,14 +140,18 @@ describe("feature plugin composition", () => {
 		)
 	})
 
-	it("keeps both guarded mutations protected after router extraction", async () => {
+	it("guards privileged writes and clears the selected chatbot actor history", async () => {
 		const { client, services } = fixture()
 		await expect(client.uiState.update({ theme: "dark" })).rejects.toThrow()
 		await expect(
-			client.chatbot.clearHistory({ userId: "actor" }),
-		).rejects.toThrow()
+			client.chatbot.clearHistory({
+				userId: "b73f7d7c-7e5e-4cc3-a46f-a534d7f422ae",
+			}),
+		).resolves.toEqual({ ok: true })
 		expect(services.uiState.updateState).not.toHaveBeenCalled()
-		expect(services.chatbot.clearChatHistory).not.toHaveBeenCalled()
+		expect(services.chatbot.clearChatHistory).toHaveBeenCalledWith(
+			"b73f7d7c-7e5e-4cc3-a46f-a534d7f422ae",
+		)
 
 		const authorized = fixture(
 			new Headers({ "x-mutation-token": config.MUTATION_TOKEN }),
@@ -152,12 +159,18 @@ describe("feature plugin composition", () => {
 		await expect(
 			authorized.client.uiState.update({ theme: "dark" }),
 		).resolves.toEqual({ theme: "dark" })
+	})
+
+	it("requires a per-browser chatbot actor and never falls back to shared history", async () => {
+		const { client } = fixture()
 		await expect(
-			authorized.client.chatbot.clearHistory({ userId: "actor" }),
-		).resolves.toEqual({ ok: true })
-		expect(authorized.services.chatbot.clearChatHistory).toHaveBeenCalledWith(
-			"actor",
-		)
+			client.chatbot.history({ userId: "not-an-actor" }),
+		).rejects.toThrow()
+		await expect(client.chatbot.history({} as never)).rejects.toThrow()
+		await expect(client.chatbot.clearHistory({} as never)).rejects.toThrow()
+		await expect(
+			client.chatbot.chat({ message: "hi" } as never),
+		).rejects.toThrow()
 	})
 
 	it("serves feature procedures through the existing HTTP RPC path", async () => {

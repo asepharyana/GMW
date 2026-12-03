@@ -47,7 +47,6 @@ import {
 	verdictsTable,
 } from "../core/database/schema.js"
 import { createChildLogger } from "../core/logger/index.js"
-import { mutationProcedure } from "../core/orpc/mutation-guard.js"
 import { definePlugin } from "../core/plugins.js"
 import { parseLenientJsonValue } from "../core/utils/lenientJson.js"
 
@@ -146,6 +145,13 @@ export const chatRequestSchema = z.object({
 	message: z.string().min(1, "Message is required"),
 	context: contextSchema.optional(),
 })
+
+/** Per-browser conversation actor IDs are opaque capabilities, not account IDs. */
+const chatbotActorIdSchema = z.union([
+	z.string().uuid(),
+	// Preserve IDs created by older browsers without crypto.randomUUID().
+	z.string().regex(/^anon-[a-z0-9]{1,32}$/i),
+])
 
 // Tool definitions
 
@@ -2160,10 +2166,10 @@ Gaya ngobrol:
 					),
 					execute: async (args) => {
 						const scoped: Record<string, unknown> = { ...args }
-						if (scope.guildId && scoped.guildId == null) {
+						if (scope.guildId) {
 							scoped.guildId = scope.guildId
 						}
-						if (scope.channelId && scoped.channelId == null) {
+						if (scope.channelId) {
 							scoped.channelId = scope.channelId
 						}
 						try {
@@ -2341,14 +2347,10 @@ Gaya ngobrol:
 		return {}
 	}
 	private fallbackResponse(input: string): string {
-		const lower = input.toLowerCase()
 		if (
-			lower.includes("halo") ||
-			lower.includes("hai") ||
-			lower.includes("hi") ||
-			lower.includes("pagi") ||
-			lower.includes("siang") ||
-			lower.includes("malam")
+			/(^|[^\p{L}\p{N}_])(?:halo|hai|hi|pagi|siang|malam)(?=$|[^\p{L}\p{N}_])/iu.test(
+				input,
+			)
 		) {
 			return "Halo! 👋 Lagi offline bentar, coba chat lagi nanti ya."
 		}
@@ -2363,20 +2365,19 @@ export function createChatbotRouter(chatbotService: ChatbotService) {
 		chat: os
 			.input(
 				chatRequestSchema.extend({
-					// Per-device actor id; the old REST layer used an X-User-Id header.
-					// Anonymous sessions use a stable "anonymous" id.
-					userId: z.string().optional(),
+					// Per-browser actor id. Requiring it prevents accidental sharing
+					// through the old global "anonymous" fallback.
+					userId: chatbotActorIdSchema,
 				}),
 			)
 			.handler(async ({ input }) => {
-				const userId = input.userId ?? "anonymous"
 				const response = await chatbotService.processMessage(
 					input.message,
 					input.context,
-					userId,
+					input.userId,
 				)
 				await chatbotService.saveConversation({
-					userId,
+					userId: input.userId,
 					userMessage: input.message,
 					botResponse: response,
 					context: input.context,
@@ -2388,19 +2389,24 @@ export function createChatbotRouter(chatbotService: ChatbotService) {
 			.input(
 				z.object({
 					limit: z.coerce.number().int().positive().max(100).default(50),
-					userId: z.string().optional(),
+					userId: chatbotActorIdSchema,
 				}),
 			)
 			.handler(async ({ input }) => {
-				const userId = input.userId ?? "anonymous"
-				const history = await chatbotService.getChatHistory(userId, input.limit)
+				const history = await chatbotService.getChatHistory(
+					input.userId,
+					input.limit,
+				)
 				return { history, total: history.length }
 			}),
-		clearHistory: mutationProcedure
-			.input(z.object({ userId: z.string().optional() }))
+		// The transcript is an anonymous, per-browser feature: its opaque actor
+		// id already scopes chat writes and history reads. Do not route this through
+		// the privileged shared-state mutation token, which is never shipped to the
+		// browser. Requiring the actor id also avoids deleting a shared fallback row.
+		clearHistory: os
+			.input(z.object({ userId: chatbotActorIdSchema }))
 			.handler(async ({ input }) => {
-				const userId = input.userId ?? "anonymous"
-				await chatbotService.clearChatHistory(userId)
+				await chatbotService.clearChatHistory(input.userId)
 				return { ok: true }
 			}),
 	}

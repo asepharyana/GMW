@@ -31,28 +31,27 @@ export interface MutationContext {
 }
 
 /**
- * The only gate on write procedures.
+ * The gate for privileged write procedures (currently `uiState.update`).
  *
  * WHY A SHARED SECRET AND NOT A USER MODEL: the dashboard has no users and no
- * session. Adding one is a product decision, not a security patch. Every read
- * procedure stays public — that is the existing, intentional posture, and this
- * change does not touch it. What it does is stop the two procedures that WRITE
- * to the database from being reachable by anyone who can reach the port.
+ * session. Adding one is a product decision, not a security patch. Read
+ * procedures and the anonymous chatbot transcript stay public by design; the
+ * chatbot scopes its transcript operations to an opaque per-browser actor id.
+ * This guard protects privileged shared-state writes from unauthenticated
+ * callers.
  *
  * WHY A HEADER AND NOT A QUERY PARAMETER: a token in a query string lands in
  * access logs, browser history, and Referer headers. A header does not.
  *
- * FAIL-CLOSED: when MUTATION_TOKEN is unset, every write is rejected. Treating
- * "unset" as "no auth required" is the exact bug this replaces, so it is not an
- * option. In production loadConfig() refuses to boot without a token, so the
- * unset case only arises in development.
+ * FAIL-CLOSED: when MUTATION_TOKEN is unset, every guarded write is rejected.
+ * Treating "unset" as "no auth required" is the exact bug this replaces, so it
+ * is not an option. In production loadConfig() refuses to boot without a token,
+ * so the unset case only arises in development.
  *
  * The browser client cannot satisfy this gate: it would have to hold the token
- * in the bundle, where anyone can read it. That is acceptable because nothing in
- * the dashboard calls a write procedure (verified 2026-10-06 — `uiState.update`
- * and `chatbot.clearHistory` have no frontend consumer). If a UI ever needs
- * one, the right shape is a real user model behind a session, not a token
- * shipped to the browser.
+ * in the bundle, where anyone can read it. If a UI needs a privileged write,
+ * the right shape is a real user model behind a session, not a token shipped to
+ * the browser.
  */
 export const mutationProcedure = os.use(async ({ next, context }) => {
 	// `os` is typed with an empty context, so the headers are read through the
