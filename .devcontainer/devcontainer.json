@@ -1,13 +1,6 @@
 {
   "name": "bete",
   "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
-  "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:3.0.1": {
-      "version": "latest",
-      "moby": true,
-      "dockerDashComposeVersion": "v2"
-    }
-  },
   "forwardPorts": [4017, 5173],
   "portsAttributes": {
     "4017": {
@@ -19,13 +12,10 @@
       "onAutoForward": "notify"
     }
   },
-  "postCreateCommand": "bun install",
+  "postCreateCommand": "pnpm install",
   "customizations": {
     "vscode": {
-      "extensions": [
-        "biomejs.biome",
-        "ms-azuretools.vscode-docker"
-      ]
+      "extensions": ["biomejs.biome"]
     }
   }
 }

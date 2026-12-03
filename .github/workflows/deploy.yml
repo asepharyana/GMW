@@ -1,5 +1,23 @@
 name: Build & Deploy
 
+# The deploy path, end to end:
+#
+#   push to main
+#     -> test job (gates against a live Postgres)
+#     -> scripts/deploy-direct.sh ON the VPS: clone the commit, pnpm install,
+#        build both apps, install the systemd units, switch /opt/gmw/current,
+#        restart gmw-backend + gmw-frontend, health-check through Caddy
+#     -> verify job: unit states + HTTP probes
+#
+# TLS and routing are Caddy's job and live in the `asepharyana/infra` repo
+# (`infra/caddy/Caddyfile.prod`, deployed by that repo's own workflow):
+#
+#   browser -> Cloudflare -> Caddy :443 -> 127.0.0.1:4001 (backend) | :4017 (SPA)
+#
+# Nothing here builds or pushes a container image. There is no docker-compose,
+# no nginx unit and no GHCR artifact in this repo: an image would be a second
+# artifact no deploy step ever reads, and the proxy it used to bundle no longer
+# exists.
 on:
   push:
     branches: [main]
@@ -140,11 +158,10 @@ jobs:
 
       - name: Deploy via scripts/deploy-direct.sh
         # The heavy lifting lives in scripts/deploy-direct.sh, which runs ON
-        # the VPS: it clones the commit, runs pnpm install,
-        # tsc build per app, prunes devDeps, installs wrappers +
-        # systemd units, switches /opt/gmw/current, restarts,
-        # and runs a stability-aware health check (systemctl + HTTP probes).
-        # No nginx: Caddy routes directly to the two services.
+        # the VPS: it clones the commit, runs pnpm install, builds each app,
+        # prunes devDeps, installs the wrappers + systemd units, switches
+        # /opt/gmw/current, restarts the two units and runs a stability-aware
+        # health check (systemctl + HTTP probes through Caddy).
         #
         # The script is SCP'd from THIS checkout, not run from
         # /opt/gmw/current/scripts/. Running it from the active release would
@@ -152,6 +169,10 @@ jobs:
         # take effect, because the copy that would apply it is itself the
         # stale one. This step shipped that exact failure (exit 127, old
         # script without the bun PATH fix).
+        #
+        # Caddy is deliberately NOT touched here. Its config is host-wide and
+        # owned by the `asepharyana/infra` repo; a per-app deploy rewriting it
+        # would race every other app on that host.
         #
         # NOTE: service env (DATABASE_URL, AI_LLM_API_KEY, …) comes from
         # the Bitwarden Secrets Manager backend via /usr/local/bin/bws-exec,
@@ -179,11 +200,13 @@ jobs:
       - name: Verify services
         run: |
           ssh "$VPS_USER@$VPS_HOST" \
-            "for u in gmw-backend gmw-frontend; do \
+            "echo '--- units ---'; \
+             for u in gmw-backend gmw-frontend; do \
                state=\$(sudo systemctl is-active \$u 2>/dev/null || echo inactive); \
                echo \"  \$u -> \$state\"; \
              done; \
-             echo '--- retired ---'; \
+             echo '--- proxy (owned by the infra repo) ---'; \
+             echo \"  caddy -> \$(sudo systemctl is-active caddy 2>/dev/null || echo inactive)\"; \
              echo \"  gmw-proxy -> \$(sudo systemctl is-active gmw-proxy 2>/dev/null || echo 'not installed (correct)')\"; \
              echo '--- HTTP ---'; \
              for url in http://127.0.0.1:4001/api/health http://127.0.0.1:4017/ https://gmw.asepharyana.my.id/api/health https://gmw.asepharyana.my.id/moderation; do \

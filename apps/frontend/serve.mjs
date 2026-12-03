@@ -4,14 +4,14 @@
  * Static file server for the GMW dashboard SPA (Vite build output).
  *
  * Replaces `node .next/standalone/server.js`. The `gmw-frontend` systemd
- * unit ExecStarts this file on :4017 behind the gmw-proxy nginx
- * (`GMW_FRONTEND_PORT` overrides the port).
+ * unit ExecStarts this file on :4017 behind Caddy (`GMW_FRONTEND_PORT`
+ * overrides the port).
  *
  * Node builtins only — no dependencies — so the shipped runtime is just
  * `dist/` plus the node binary, and there is nothing to install at
  * deploy time.
  *
- * Two behaviours nginx cannot provide on its own:
+ * Two behaviours a plain static file handler cannot provide:
  *
  *  1. SPA fallback — any path that is not a real file (a deep link like
  *     /moderation, or a trailing-slash bookmark /moderation/ left over

@@ -86,9 +86,9 @@ tasks:
       - 'dist'
     # `fix-imports.mjs` is not optional. `moduleResolution: bundler` makes tsc
     # emit extension-less relative specifiers and leave `@/` untouched, which
-    # Node's native ESM loader rejects outright (ERR_MODULE_NOT_FOUND). The
-    # Dockerfile historically ran bare `tsc` and skipped this step, which is why
-    # it could not faithfully build the backend.
+    # Node's native ESM loader rejects outright (ERR_MODULE_NOT_FOUND). A bare
+    # `tsc` build skips this step, which is why the deploy script runs the full
+    # `pnpm run build` task rather than invoking tsc itself.
     script: 'tsc && node scripts/fix-imports.mjs'
 
   # The characterization + P1a harnesses. They need a REAL database, so they

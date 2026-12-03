@@ -65,7 +65,10 @@ because nothing in it is unexplained.
   threshold, allow/exclude category and channel/user lists, and evidence rules
   instead: an `error` verdict is never eligible, and a message whose sender
   suppressed embeds is never deleted at any confidence.
-- Deployment is CI-driven on push to `main`, behind nginx on `4009`.
+- Deployment is CI-driven on push to `main`: GitHub Actions runs the gates, then
+  `scripts/deploy-direct.sh` on the VPS builds the commit and restarts the
+  `gmw-backend` / `gmw-frontend` systemd units. Caddy terminates TLS in front of
+  both. No container, no separate proxy process.
 
 ## Capabilities and Constraints
 

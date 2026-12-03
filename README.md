@@ -202,10 +202,20 @@ apps/
     src/routes/                    TanStack Router routes (the three dashboard pages)
     src/libs/navigation.ts         single source of truth for nav + command palette
 infra/
-  systemd/  nginx/  docker/        deploy definitions
+  systemd/                         the two units the deploy installs
 scripts/                           deploy, reset, migration helpers
 .github/workflows/                 ci.yml (PRs) and deploy.yml (push to main)
 ```
+
+Deployment has exactly three moving parts, and none of them is a container:
+
+    browser -> Cloudflare -> Caddy :443 (TLS) -> :4001 backend | :4017 serve.mjs
+                                  systemd units: gmw-backend, gmw-frontend
+
+There is no Docker, no docker-compose, no nginx and no registry image in this
+repo. `infra/` holds the systemd units only; the Caddy site block lives in the
+`asepharyana/infra` repo (`infra/caddy/Caddyfile.prod`) because Caddy serves
+every app on that host, not just this one.
 
 Dependency rules: `app → plugins → core`. Core imports no plugin or application
 module; plugins never import application composition. Cross-feature contracts
@@ -288,10 +298,10 @@ Ports — note the mismatch before you debug a blank dashboard:
 
 | Where | Port |
 |---|---|
-| backend HTTP/WS (`WEBSERVER_PORT`) | **4001** in every deployed environment (nginx upstream, `docker-compose.yml`, CI health check, and the Vite dev proxy). The zod schema's default is `3001`, so a local run must set `WEBSERVER_PORT=4001` or the Vite proxy will be talking to nothing |
+| backend HTTP/WS (`WEBSERVER_PORT`) | **4001** in every deployed environment (Caddy upstream, the systemd unit's health check, and the Vite dev proxy). The zod schema's default is `3001`, so a local run must set `WEBSERVER_PORT=4001` or the Vite proxy will be talking to nothing |
 | Vite dev server | `5173`, proxying `/trpc` and `/ws` to `GMW_DEV_BACKEND_PORT` (default `4001`) |
 | frontend preview | `4017` |
-| nginx (`infra/nginx/nginx.conf`) | `4009` — the public entry: `/api`, `/ws` and `/trpc` go to the backend on 4001, everything else to the frontend on 4017 |
+| Caddy | `443` is the public entry: `/api/*`, `/ws`, `/trpc/*` go to the backend on 4001, everything else to the frontend on 4017. The site block is in the `asepharyana/infra` repo, not here |
 | metrics (`METRICS_PORT`) | `9090` |
 
 ---
@@ -350,10 +360,16 @@ Service definitions live in `infra/systemd/`:
 |---|---|
 | `gmw-backend` | HTTP/oRPC/WS + Discord capture + moderation worker; env from Bitwarden via `bws-exec gmw` |
 | `gmw-frontend` | the built SPA |
-| `gmw-proxy` | nginx, port 4009 |
 
-Production config is declarative: the runtime env file is written by CI from
-secrets. Do not hand-edit env on the server — the next deploy overwrites it.
+There is no proxy unit. Caddy on the host terminates TLS and routes
+`/api/*`, `/ws`, `/trpc/*` to `127.0.0.1:4001` and everything else to
+`127.0.0.1:4017`. Its site block is tracked in the `asepharyana/infra` repo at
+`infra/caddy/Caddyfile.prod` and deployed by that repo's own workflow — editing
+it here would change nothing.
+
+Runtime secrets are not on disk: `bws-exec gmw` fetches the app's env from
+Bitwarden Secrets Manager at every start. Do not hand-edit env on the server —
+rotating a value means editing the secret and restarting the unit.
 
 A deploy **never touches runtime data**. It builds, switches the release symlink,
 restarts the units, and leaves every row in place; migrations run on boot and skip
@@ -430,7 +446,7 @@ Do not undo these without an argument that addresses why they were introduced:
 8. **A deploy never touches runtime data.** Wiping is `scripts/reset-data.sh`,
    run by hand, and it restarts the backend itself.
 
-## Releases and container images
+## Releases
 
 Every push to `main` is analysed by [semantic-release](https://semantic-release.gitbook.io/).
 The commit prefix decides the version bump — nobody types a version number:
@@ -442,49 +458,11 @@ The commit prefix decides the version bump — nobody types a version number:
 | `BREAKING CHANGE:` in the footer | major bump |
 | `chore`, `ci`, `docs`, `refactor`, `test`, `build` | patch bump, or no release at all |
 
-A release publishes a tag, a GitHub Release and the changelog. The same workflow
-then builds and pushes one container image per service to GHCR at exactly that
-version, so an image tag always matches a git tag:
-
-This repo publishes 2 image(s):
-
-| Package | Image |
-|---|---|
-| `gmw-backend` | `ghcr.io/asepharyana/GMW:gmw-backend:<version>` |
-| `gmw-proxy` | `ghcr.io/asepharyana/GMW:gmw-proxy:<version>` |
-
-
-Pull one without touching the registry UI:
-
-```bash
-docker pull ghcr.io/asepharyana/<repo>:<service>:<version>
-```
-
-### Adding or removing an image
-
-Do not edit `.github/workflows/release.yml` to change which images are built.
-The list lives in `.github/docker-images.json`:
-
-```json
-{ "images": [
-  { "package": "<service>", "context": ".", "file": "Dockerfile" }
-] }
-```
-
-- `package` becomes the GHCR path component, so it must be lowercase
-  `[a-z0-9._-]`. It does not have to match the repo name.
-- `context` is the build context directory, `file` the Dockerfile within it.
-- `build_args` is an object of `KEY=value` pairs; the pipeline flattens it before
-  the matrix, so both the object and a pre-joined `"A=1\nB=2"` string work.
-- `"enabled": false` keeps an entry documented but skips building it. **An empty
-  or fully disabled list fails the run** rather than publishing nothing.
-
-Every enabled entry must have a `Dockerfile` **and** a `.dockerignore` in its
-context, and both must be tracked by git — CI cannot see an untracked file, and a
-missing `.dockerignore` silently ships `node_modules/` and `.git` inside the image.
-
-`latest` tracks the newest stable release. Prereleases (`1.2.0-rc.1`) are
-tagged but never promote `latest`.
+A release publishes a git tag, a GitHub Release and the changelog, and that is
+all it does. **No container images are built.** Deployment runs from the git
+checkout on the VPS (`scripts/deploy-direct.sh` clones the commit, installs,
+builds, switches `/opt/gmw/current` and restarts the units), so an image would be
+a second artifact that nothing deploys from.
 
 ### If a release fails
 
@@ -495,5 +473,5 @@ gh run list --workflow=release.yml --limit 5
 gh run view <run-id> --log-failed
 ```
 
-A run that only built images and published no tag is normal for a `chore` push:
-there was nothing to release, so no version was derived and no image was tagged.
+A run that published no tag is normal for a `chore` push: there was nothing to
+release, so no version was derived.

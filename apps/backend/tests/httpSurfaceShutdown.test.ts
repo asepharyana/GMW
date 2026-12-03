@@ -44,7 +44,7 @@ describe("stopHttpSurface", () => {
 		await new Promise<void>((resolve) => server.listen(0, resolve))
 		const { port } = server.address() as AddressInfo
 
-		// The shape nginx presents: an idle keep-alive socket between requests.
+		// The shape Caddy presents: an idle keep-alive socket between requests.
 		const agent = new http.Agent({ keepAlive: true })
 		await new Promise<void>((resolve, reject) => {
 			const req = http.get({ port, path: "/", agent }, (res) => {

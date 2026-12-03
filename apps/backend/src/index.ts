@@ -17,8 +17,8 @@
  * database, a Redis bus, and nine hand-duplicated `shared/` files that had
  * already drifted — the gateway's `pool.ts` had `attachPoolHandlers`, the
  * backend's did not, so a routine pg reconnect killed the HTTP process and
- * nothing killed the gateway. Three systemd units, two wrappers, two
- * `Dockerfile`s and a Redis round trip existed only to carry that duplication.
+ * nothing killed the gateway. Three systemd units, two wrappers and a Redis round
+ * trip existed only to carry that duplication.
  *
  * ## What runs here
  *

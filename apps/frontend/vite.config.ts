@@ -105,7 +105,8 @@ export default defineConfig({
 		port: 5173,
 		proxy: {
 			// Dev-only convenience so `bun run dev` talks to a real backend without
-			// a rebuild. Production goes through nginx; these are never shipped.
+			// a rebuild. Production is served by Caddy from the built SPA; these
+			// are never shipped.
 			//
 			// The port is overridable because a hardcoded target silently defeats
 			// verification: a side-by-side backend on another port is easy to start,

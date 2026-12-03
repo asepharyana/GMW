@@ -10,10 +10,9 @@ set -euo pipefail
 #   /opt/gmw/bin/*             — thin wrappers that cd into current and exec node
 #   /etc/systemd/system/gmw-*.service
 #
-# There is NO proxy unit any more. nginx used to sit on :4009 in front of the
-# backend and the SPA; Caddy now does that routing directly (see the
-# imphnen/gmw block in the infra repo's Caddyfile.prod). One less process, and
-# one less way for the backend to be reached without TLS.
+# There is no proxy unit and no container. Caddy on the host terminates TLS and
+# routes /api/*, /ws, /trpc/* to :4001 and everything else to :4017 (see the
+# `asepharyana/infra` repo's Caddyfile.prod — host-wide config, not this repo's).
 #
 # Usage:
 #   bash scripts/deploy-direct.sh [branch|sha]
@@ -240,16 +239,14 @@ sudo chown -h gmw:gmw "$CURRENT_LINK"
 log "Enabling and restarting services"
 sudo systemctl enable gmw-backend gmw-frontend
 sudo systemctl restart gmw-backend gmw-frontend
-# Retire the nginx proxy unit. Caddy now routes straight to the two services, so
-# this must not come back on the next deploy — disable --now is idempotent and
-# exits non-zero on a host that never had it.
-sudo systemctl disable --now gmw-proxy 2>/dev/null || true
-sudo rm -f /etc/systemd/system/gmw-proxy.service
-# Stop the two units the merge retired, if a previous deploy installed them.
-# `disable --now` is idempotent: it exits non-zero when the unit is unknown,
-# which is the normal case on a fresh host.
-sudo systemctl disable --now gmw-discord-gateway gmw-discord-gateway-worker 2>/dev/null || true
-sudo rm -f /etc/systemd/system/gmw-discord-gateway.service /etc/systemd/system/gmw-discord-gateway-worker.service
+# Retire units earlier deploys installed and this one no longer ships: the nginx
+# proxy (:4009), and the two Discord units merged into gmw-backend. `disable --now`
+# is idempotent — it exits non-zero when the unit is unknown, which is the normal
+# case on a fresh host — so this is safe on every run and cannot resurrect them.
+sudo systemctl disable --now gmw-proxy gmw-discord-gateway gmw-discord-gateway-worker 2>/dev/null || true
+sudo rm -f /etc/systemd/system/gmw-proxy.service \
+           /etc/systemd/system/gmw-discord-gateway.service \
+           /etc/systemd/system/gmw-discord-gateway-worker.service
 sudo systemctl daemon-reload
 
 # ---------------------------------------------------------------------------

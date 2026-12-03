@@ -39,7 +39,7 @@ export function createHttpApp(useCases: UseCases): Hono {
 	// No global body parser: Hono parses JSON per-route and oRPC's handler reads
 	// the request stream itself.
 	//
-	// No `compress()` — nginx already sets `gzip on` with `gzip_min_length 256`.
+	// No `compress()` — Caddy already sets `encode zstd gzip` on this site.
 	// No `cors()` — it was absent under Express too, Vite proxies same-origin in
 	// dev, and the dashboard has no auth, so adding it would widen exposure.
 

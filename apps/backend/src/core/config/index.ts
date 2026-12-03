@@ -115,7 +115,8 @@ export const configSchema = z
 			.default("info"),
 		// The HTTP/WS surface the dashboard and oRPC clients connect to.
 		//
-		// Port 4001 is what nginx proxies and what CI's health check probes.
+		// Port 4001 is what Caddy proxies and what the deploy health check
+		// probes.
 		//
 		// The HOST is load-bearing, not cosmetic. `serve()` with no hostname
 		// binds 0.0.0.0, so the backend was reachable directly on the public IP
@@ -137,11 +138,12 @@ export const configSchema = z
 		// unauthenticated `POST /trpc/uiState.update` lets anyone reaching the
 		// port write arbitrary keys into the database.
 		//
-		// What bounds the exposure is the LOOPBACK BIND above, not a proxy: the
-		// old comment here claimed "nginx restricts the surface", which was
+		// What bounds the exposure is the LOOPBACK BIND above, not a proxy: an
+		// older comment here claimed "nginx restricts the surface", which was
 		// never true. nginx sat in front on :4009 while the backend listened on
-		// 0.0.0.0:4001, so anyone who knew the port skipped it entirely. The
-		// token below is the second layer, not the first.
+		// 0.0.0.0:4001, so anyone who knew the port skipped it entirely. Both
+		// are gone now — Caddy is the only door, and it only reaches loopback.
+		// The token below is the second layer, not the first.
 		//
 		// So writes are gated on a shared secret rather than a user model, which is
 		// the smallest change that actually closes the hole. Empty means "no writes
