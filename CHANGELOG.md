@@ -1,3 +1,10 @@
+## [1.8.3](https://github.com/MythEclipse/GMW/compare/v1.8.2...v1.8.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **dashboard:** aggregate leaderboards in SQL — the flat scan OOM'd the backend ([bf5e6ad](https://github.com/MythEclipse/GMW/commit/bf5e6ad0699175e01e30d9a61c94c6e4a9dc0a0d))
+
 ## [1.8.2](https://github.com/MythEclipse/GMW/compare/v1.8.1...v1.8.2) (2026-12-03)
 
 ## [1.8.1](https://github.com/MythEclipse/GMW/compare/v1.8.0...v1.8.1) (2026-12-01)
