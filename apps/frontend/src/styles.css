@@ -1026,6 +1026,123 @@
 .animate-breathe { animation: breathe 2.5s ease-in-out infinite; }
 .animate-pulse-ring { animation: pulse-ring 2s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
 
+/* == Chatbot panel =========================================================
+ * The stage the Live2D character stands on, plus the transcript surfaces.
+ *
+ * The stage is deliberately NOT a card: the character is cut out of a
+ * transparent WebGL canvas, so what you see is a face on the panel's own glass
+ * with a rule under it. Boxing it would put a rectangle around a cutout.
+ */
+.chatbot-stage {
+  position: relative;
+  border-bottom: 2px solid var(--rule-strong);
+  background:
+    radial-gradient(
+      ellipse 80% 70% at 50% 20%,
+      var(--accent-signal-bg),
+      transparent 70%
+    ),
+    var(--panel-bg-subtle);
+}
+
+.live2d-stage {
+  position: relative;
+  height: var(--live2d-height, 8.5rem);
+  overflow: hidden;
+  /* The canvas is appended by the component; without this it would sit on its
+   * own baseline and leave a gap under the character. */
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  /* The model is a full-body portrait, so any stage height cuts it somewhere.
+   * A hard horizontal slice through the torso reads as a clipped image; this
+   * fades the last 2.5rem into the panel so the cut reads as a deliberate
+   * vignette. The canvas is a child, so the mask applies to it. */
+  mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+}
+
+.live2d-stage[data-status="failed"] {
+  mask-image: none;
+}
+
+.live2d-stage > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* The renderer draws at device pixel ratio; the CSS size is the box. */
+  object-fit: contain;
+}
+
+.live2d-note {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0.5rem;
+  text-align: center;
+  font-size: var(--text-micro);
+  /* `--text-faint` measures 4.47:1 on `--panel-bg-subtle` in dark — just under
+   * 4.5, and this is the only line telling the reader why the character is
+   * missing. `--text-muted` clears it at 5.11. */
+  color: var(--text-muted);
+}
+
+.chatbot-stage-bar {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+/* The launcher's dot: a small lime square, the same mark the desk uses for
+ * "this is live". A portrait would need the model mounted while closed. */
+.chatbot-launcher-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex: none;
+  border-radius: 2px;
+  background: var(--lime);
+  box-shadow: 0 0 0 3px var(--accent-signal-glow);
+}
+
+.chatbot-empty { min-height: 0; }
+
+.chatbot-opener {
+  border: 1px solid var(--panel-border);
+  border-radius: 2px;
+  background: transparent;
+  text-align: left;
+}
+
+.chatbot-opener:hover {
+  border-color: var(--panel-border-hover);
+  background: var(--panel-bg-subtle);
+}
+
+.chatbot-turn {
+  border-left: 2px solid var(--panel-border);
+  padding-left: 0.625rem;
+}
+
+/* The assistant speaks with the accent edge — the same lime the desk uses for
+ * "this is the live thing". The reader's own words get the neutral rule and an
+ * indent, so the transcript reads as a conversation and not a table. */
+.chatbot-turn-bot { border-left-color: var(--accent-signal); }
+.chatbot-turn-user { border-left-color: var(--rule-strong); }
+
+.chatbot-error {
+  border-left: 2px solid var(--color-danger);
+  padding-left: 0.625rem;
+  font-size: var(--text-micro-lg);
+  color: var(--color-danger);
+}
+
+.chatbot-compose {
+  border-top: 1px solid var(--panel-border);
+}
+
+
 @media (prefers-reduced-motion: reduce) {
   /* Regenerated from the classes that ACTUALLY exist above. GSAP's own guard
      lives in libs/motion.tsx. */

@@ -1,6 +1,10 @@
 import { cn } from "cn"
-import { Bot, Send, Trash2, X } from "lucide-react"
+import { Send, Trash2, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
+import {
+	Live2DAvatar,
+	type Live2DMood,
+} from "#/components/features/chatbot-live2d"
 import { Markdown } from "#/components/features/markdown"
 import { Button } from "#/components/ui/button"
 import { Textarea } from "#/components/ui/textarea"
@@ -16,12 +20,43 @@ interface IChatMessage {
 	text: string
 }
 
+export const ASSISTANT_NAME = "Kai"
+
+const MOOD_LABEL: Record<Live2DMood, string> = {
+	idle: "Online",
+	// NOT "Mendengarkan": there is no microphone, and the label would promise
+	// voice input. This state is "you are writing a message".
+	typing: "Siap",
+	thinking: "Mencari",
+	error: "Koneksi bermasalah",
+}
+
 /**
- * Floating moderator assistant.
+ * The three questions the assistant can actually answer, offered as openers.
+ *
+ * A blank panel with a one-line hint asks the reader to invent a question about
+ * a system they just arrived at. These are the tool surface restated as
+ * sentences: search, a member's record, a channel's character.
+ */
+const OPENERS = [
+	"Apa yang baru dihapus hari ini?",
+	"Siapa yang paling sering kena hapus?",
+	"Channel mana yang paling ramai?",
+] as const
+
+/**
+ * Floating moderator assistant, with a Live2D character.
  *
  * The backend exposes a tool-calling chatbot over oRPC (search messages, read
  * a user profile, read channel culture, get server stats). Each turn is stored
  * server-side against a per-browser actor id, so history survives a reload.
+ *
+ * WHY A CHARACTER: the panel was a header, a grey transcript and an input — the
+ * same box as every support widget, and nothing on it said which of the three
+ * states it was in. `Live2DAvatar` reports state instead of decorating: it
+ * listens while you type, thinks while the tool loop runs, and looks unwell when
+ * the turn fails. It is a real Cubism model, loaded lazily on first open — see
+ * `chatbot-live2d.tsx` for the licence, the load order and the framing.
  *
  * MOBILE NOTE: the launcher is `bottom-safe-launcher`, which lifts it above the
  * mobile dock. The previous version sat at `bottom-5` with a higher z-index and
@@ -45,6 +80,17 @@ export function Chatbot() {
 
 		return response.response
 	})
+
+	// One mood for the character, derived from what the panel is doing. Order
+	// matters: a failure outranks a pending turn, because the pending state ends
+	// and the error does not.
+	const mood: Live2DMood = send.error
+		? "error"
+		: send.isPending
+			? "thinking"
+			: draft.trim().length > 0
+				? "typing"
+				: "idle"
 
 	// Load history when the panel is first opened, not on mount: most visitors
 	// never open it and the request is wasted for them.
@@ -133,6 +179,7 @@ export function Chatbot() {
 			await browserApi.chatbot.clearHistory({ userId })
 			setMessages([])
 			setClearError(null)
+			send.reset()
 		} catch (error) {
 			setClearError(
 				error instanceof Error
@@ -140,23 +187,27 @@ export function Chatbot() {
 					: "Could not clear conversation.",
 			)
 		}
-	}, [userId])
+	}, [userId, send])
 
 	if (!open) {
 		return (
 			<button
 				type="button"
 				onClick={() => setOpen(true)}
-				aria-label="Open moderation assistant"
+				aria-label={`Open ${ASSISTANT_NAME}, the moderation assistant`}
 				className={cn(
-					"glass bottom-safe-launcher fixed right-4 z-40 flex size-11",
-					"items-center justify-center rounded-full shadow-lg",
-					"transition-transform hover:scale-105",
+					"glass bottom-safe-launcher fixed right-4 z-40 flex items-center gap-2",
+					"h-11 rounded-full pr-4 pl-2",
+					"shadow-lg transition-transform hover:scale-105",
 					"focus-visible:outline-2 focus-visible:outline-offset-2",
 					"focus-visible:outline-signal",
 				)}
 			>
-				<Bot className="size-4" aria-hidden />
+				{/* A live dot rather than a portrait: the launcher is closed, so the
+				    model is not mounted and there is nothing to show but the fact that
+				    the assistant is there and reachable. */}
+				<span className="chatbot-launcher-dot" aria-hidden />
+				<span className="text-xs font-medium text-ink">{ASSISTANT_NAME}</span>
 			</button>
 		)
 	}
@@ -164,41 +215,51 @@ export function Chatbot() {
 	return (
 		<div
 			className={cn(
-				"glass fixed right-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl",
-				"bottom-safe-launcher max-h-[min(32rem,70dvh)]",
+				"glass fixed right-4 z-50 flex w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl",
+				"bottom-safe-launcher max-h-[min(36rem,80dvh)]",
 			)}
 			role="dialog"
-			aria-label="Moderation assistant"
+			aria-label={`${ASSISTANT_NAME}, the moderation assistant`}
 		>
-			<header className="flex items-center gap-2 border-b border-hairline px-3 py-2.5">
-				<Bot className="size-4 text-signal" aria-hidden />
-				<span className="text-sm font-medium text-ink">Assistant</span>
-				<div className="ml-auto flex items-center gap-1">
-					{/* 44px below `sm`, the primitive's own `size-6` above it. The panel
-					    is fixed-position and covers the full width on a phone, so these
-					    two controls are the only way out of it — the same touch
-					    treatment topbar, mode-toggle and the pickers already apply. */}
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						onClick={clear}
-						aria-label="Clear conversation"
-						disabled={messages.length === 0}
-						className="min-h-11 min-w-11 sm:min-h-6 sm:min-w-6"
-					>
-						<Trash2 aria-hidden />
-					</Button>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						onClick={() => setOpen(false)}
-						aria-label="Close assistant"
-						className="min-h-11 min-w-11 sm:min-h-6 sm:min-w-6"
-					>
-						<X aria-hidden />
-					</Button>
+			{/* The stage is the character's home. It sits above the transcript and
+			    carries the name and the state, so the panel opens on a face rather
+			    than on a row of chrome. */}
+			<div className="chatbot-stage">
+				<Live2DAvatar mood={mood} />
+				<div className="chatbot-stage-bar">
+					<div className="min-w-0">
+						<p className="text-sm leading-tight font-medium text-ink">
+							{ASSISTANT_NAME}
+						</p>
+						<p className="field-label leading-tight">{MOOD_LABEL[mood]}</p>
+					</div>
+					<div className="ml-auto flex items-center gap-1">
+						{/* 44px below `sm`, the primitive's own `size-6` above it. The panel
+						    is fixed-position and covers the full width on a phone, so these
+						    two controls are the only way out of it — the same touch
+						    treatment topbar, mode-toggle and the pickers already apply. */}
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							onClick={clear}
+							aria-label="Clear conversation"
+							disabled={messages.length === 0}
+							className="min-h-11 min-w-11 sm:min-h-6 sm:min-w-6"
+						>
+							<Trash2 aria-hidden />
+						</Button>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							onClick={() => setOpen(false)}
+							aria-label="Close assistant"
+							className="min-h-11 min-w-11 sm:min-h-6 sm:min-w-6"
+						>
+							<X aria-hidden />
+						</Button>
+					</div>
 				</div>
-			</header>
+			</div>
 
 			<div
 				ref={scrollRef}
@@ -206,19 +267,38 @@ export function Chatbot() {
 				aria-live="polite"
 			>
 				{messages.length === 0 && (
-					<p className="py-6 text-center text-xs text-ink-muted">
-						Ask about a user, a channel, or what has been flagged recently.
-					</p>
+					<div className="chatbot-empty flex flex-col gap-2 py-1 text-left">
+						<p className="text-xs text-ink-muted">
+							Riwayat pesan, profil member, karakter channel, atau statistik
+							server.
+						</p>
+						<ul className="flex w-full flex-col gap-1.5">
+							{OPENERS.map((opener) => (
+								<li key={opener}>
+									<button
+										type="button"
+										onClick={() => setDraft(opener)}
+										className={cn(
+											"chatbot-opener w-full px-2.5 py-2 text-left text-xs text-ink-soft",
+											"min-h-11 transition-colors hover:text-ink",
+										)}
+									>
+										{opener}
+									</button>
+								</li>
+							))}
+						</ul>
+					</div>
 				)}
 
 				{messages.map((message) => (
 					<div
 						key={message.id}
 						className={cn(
-							"rounded-lg border px-3 py-2",
+							"chatbot-turn",
 							message.role === "user"
-								? "ml-8 border-hairline bg-surface-2"
-								: "mr-4 border-hairline bg-surface",
+								? "chatbot-turn-user ml-8"
+								: "chatbot-turn-bot mr-4",
 						)}
 					>
 						{message.role === "bot" ? (
@@ -231,25 +311,28 @@ export function Chatbot() {
 					</div>
 				))}
 
-				{send.isPending && <p className="text-xs text-ink-faint">Thinking…</p>}
+				{/* The pending state is the character thinking, with the word beside
+				    it. A bare "Thinking…" line left the panel looking stalled. */}
+				{send.isPending && (
+					<p className="text-xs text-ink-faint">
+						{ASSISTANT_NAME} sedang mencari…
+					</p>
+				)}
 
 				{send.error && (
-					<p className="rounded-md border border-vermilion/30 bg-vermilion/10 px-2 py-1.5 text-xs text-vermilion">
+					<p className="chatbot-error" role="alert">
 						{send.error.message}
 					</p>
 				)}
 				{clearError && (
-					<p
-						role="alert"
-						className="rounded-md border border-vermilion/30 bg-vermilion/10 px-2 py-1.5 text-xs text-vermilion"
-					>
+					<p className="chatbot-error" role="alert">
 						{clearError}
 					</p>
 				)}
 			</div>
 
 			<form
-				className="flex items-end gap-2 border-t border-hairline px-3 py-2.5"
+				className="chatbot-compose flex items-end gap-2 px-3 py-2.5"
 				onSubmit={(event) => {
 					event.preventDefault()
 					void submit()
@@ -264,7 +347,7 @@ export function Chatbot() {
 							void submit()
 						}
 					}}
-					placeholder="Ask about moderation…"
+					placeholder={`Tanya ${ASSISTANT_NAME}…`}
 					rows={1}
 					aria-label="Message"
 					className="min-h-9 resize-none"
