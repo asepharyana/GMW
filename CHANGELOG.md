@@ -1,3 +1,10 @@
+## [1.8.4](https://github.com/MythEclipse/GMW/compare/v1.8.3...v1.8.4) (2026-12-03)
+
+
+### Bug Fixes
+
+* **chatbot:** scope the transcript to its own actor, and stop the model choosing the scope ([df376a2](https://github.com/MythEclipse/GMW/commit/df376a203731feec1e5f4e01cb1f75086be6b84a))
+
 ## [1.8.3](https://github.com/MythEclipse/GMW/compare/v1.8.2...v1.8.3) (2026-12-03)
 
 
