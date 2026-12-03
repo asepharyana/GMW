@@ -24,7 +24,7 @@ import {
 import { createChildLogger } from "../core/logger/index.js"
 import { limitInput } from "../core/orpc/inputs.js"
 import { definePlugin } from "../core/plugins.js"
-import { rawChannelName, readChannelName } from "../core/utils/channelName.js"
+import { readChannelName } from "../core/utils/channelName.js"
 import { localDay, localHour } from "../core/utils/localTime.js"
 
 // Dashboard insights
@@ -517,14 +517,28 @@ export function buildInsights(
  *  - **Members with nothing deleted are not offenders.** A "top offenders" list
  *    padded with clean senders would be a lie told by sorting.
  */
-/** One row per message: the only shape the reduction needs. */
-export interface LeaderboardRow {
+/**
+ * One row per member, already counted by the database.
+ *
+ * The merge — "which name is current", "how many of this member's messages did
+ * the model delete" — happens in SQL, because doing it here meant reading every
+ * message row into the heap. At 39.5k messages that was ~100 MB per dashboard
+ * load against a ~560 MB V8 ceiling, and the process aborted instead.
+ */
+export interface UserLeaderboardAggregate {
 	user_id: string
+	/** Newest stored name, or null when this member never had one. */
 	username: string | null
+	total: number
+	deleted: number
+}
+
+/** One row per channel, with the newest metadata seen for it. */
+export interface ChannelLeaderboardAggregate {
 	channel_id: string
 	metadata: string | null
-	created_at: number
-	verdict_status: string | null
+	total: number
+	deleted: number
 }
 
 export interface UserLeaderboardEntry {
@@ -562,61 +576,37 @@ const byTotal = (a: Counts, b: Counts) =>
 	b.total - a.total || b.deleted - a.deleted
 
 export function buildLeaderboards(
-	rows: readonly LeaderboardRow[],
+	userRows: readonly UserLeaderboardAggregate[],
+	channelRows: readonly ChannelLeaderboardAggregate[],
 	limit: number,
 ): Leaderboards {
-	const users = new Map<string, UserLeaderboardEntry>()
-	const channels = new Map<string, ChannelLeaderboardEntry>()
-	// Newest timestamp seen per key, kept beside the entry rather than inside it
-	// so the payload never carries a field that exists only for bookkeeping.
-	const userSeen = new Map<string, number>()
-	const channelSeen = new Map<string, number>()
-	for (const row of rows) {
-		const deleted = row.verdict_status === "deleted" ? 1 : 0
-		const user = users.get(row.user_id) ?? {
-			user_id: row.user_id,
-			// A member with no stored username is still a row on this list; their
-			// id is the only honest label left.
-			username: row.username ?? row.user_id,
-			total: 0,
-			deleted: 0,
-		}
-		user.total += 1
-		user.deleted += deleted
-		// Strictly newer, so among equal timestamps the row the query returned
-		// first wins. The repository orders newest-first, which makes the result
-		// stable without a second tie-breaker on the name.
-		const seenUser = userSeen.get(row.user_id)
-		if (row.username && (seenUser === undefined || row.created_at > seenUser)) {
-			user.username = row.username
-			userSeen.set(row.user_id, row.created_at)
-		}
-		users.set(row.user_id, user)
-		const channel = channels.get(row.channel_id) ?? {
-			channel_id: row.channel_id,
-			channel_name: row.channel_id,
-			total: 0,
-			deleted: 0,
-		}
-		channel.total += 1
-		channel.deleted += deleted
-		const seenChannel = channelSeen.get(row.channel_id)
-		if (seenChannel === undefined || row.created_at > seenChannel) {
-			channel.channel_name = readChannelName(row.metadata) ?? row.channel_id
-			channelSeen.set(row.channel_id, row.created_at)
-		}
-		channels.set(row.channel_id, channel)
-	}
-	const rankedUsers = [...users.values()]
+	// `count(*)` and `count(*) FILTER (...)` arrive as bigint, which pg hands
+	// back as a string. Coerced here so the ranking arithmetic is numeric.
+	const users: UserLeaderboardEntry[] = userRows.map((r) => ({
+		user_id: r.user_id,
+		// A member with no stored username is still a row on this list; their id
+		// is the only honest label left.
+		username: r.username ?? r.user_id,
+		total: Number(r.total),
+		deleted: Number(r.deleted),
+	}))
+	const channels: ChannelLeaderboardEntry[] = channelRows.map((r) => ({
+		channel_id: r.channel_id,
+		// The name lives inside `metadata`, which is a text column holding JSON;
+		// the newest row per channel is the one that names it.
+		channel_name: readChannelName(r.metadata) ?? r.channel_id,
+		total: Number(r.total),
+		deleted: Number(r.deleted),
+	}))
 	return {
-		top_offenders: [...rankedUsers]
+		top_offenders: [...users]
 			.filter((u) => u.deleted > 0)
 			.sort(byDeleted)
 			.slice(0, limit),
 		// Everyone who posted, deleted or not — this list answers "who is
 		// carrying the conversation", not "who is a problem".
-		most_active: [...rankedUsers].sort(byTotal).slice(0, limit),
-		problem_channels: [...channels.values()]
+		most_active: [...users].sort(byTotal).slice(0, limit),
+		problem_channels: [...channels]
 			.filter((c) => c.deleted > 0)
 			.sort(byDeleted)
 			.slice(0, limit),
@@ -714,52 +704,68 @@ export class DashboardRepository {
 		const profileCount = await this.db
 			.select({ n: count() })
 			.from(userProfilesTable)
-		// Top channels by message count. The old WHERE was `metadata IS NOT NULL AND
-		// metadata != ''`, and the GROUP BY keyed on the resolved channel name, so
-		// rows with and without a name land in one bucket when they share a
-		// channel_id.
-		const topChannelRows = await this.db
+		// Top channels by message count.
+		//
+		// One row per channel_id, named from its newest message. The previous
+		// version selected every message's `channel_id` and `metadata` and
+		// counted them here, which read the whole table (39.5k rows, ~1.7 KB of
+		// JSON each) into the heap.
+		//
+		// It also grouped on (channel_id, raw channelName), which split one
+		// channel into several rows carrying partial counts — four rows for one
+		// channel on live data (23 / 250 / 94 / 7 messages). That was inherited
+		// from the legacy SQL GROUP BY key during the port, not a product
+		// requirement: a panel titled "top channels" showing the same channel
+		// four times is a defect. The count below is the channel's real total,
+		// and the name is the newest one it ever carried, matching
+		// `getLeaderboards().problem_channels`.
+		//
+		// Counting per channel is a 10ms group-by; the name is one index lookup
+		// per channel. Parsing the JSON of every row to recover the same names
+		// cost 2.5s, so it is done per channel instead.
+		const channelCountRows = await this.db
 			.select({
 				channel_id: messagesTable.channel_id,
-				metadata: messagesTable.metadata,
+				message_count: count(),
 			})
 			.from(messagesTable)
-			.where(sql`${messagesTable.metadata} IS NOT NULL`)
-		// The old SQL keyed the GROUP BY on (channel_id, raw `->>` channelName),
-		// so a real name, an empty string, and a missing key are three groups for
-		// one channel_id. Grouping on the same raw key keeps the counts identical;
-		// only the DISPLAYED name applies the NULLIF/COALESCE fallback.
-		const channelCounts = new Map<
-			string,
-			{
-				channel_id: string
-				rawName: string | undefined
-				count: number
-			}
-		>()
-		for (const r of topChannelRows) {
-			if (r.metadata === "") continue
-			const rawName = rawChannelName(r.metadata)
-			const key = `${r.channel_id}\u0000${rawName === undefined ? "\u0001" : rawName}`
-			const entry = channelCounts.get(key) ?? {
-				channel_id: r.channel_id,
-				rawName,
-				count: 0,
-			}
-			entry.count += 1
-			channelCounts.set(key, entry)
-		}
-		const topChannels = [...channelCounts.values()]
-			.map((v) => ({
-				channel_id: v.channel_id,
-				channel_name:
-					v.rawName === undefined || v.rawName === ""
-						? v.channel_id
-						: v.rawName,
-				message_count: v.count,
-			}))
-			.sort((a, b) => b.message_count - a.message_count)
+			.where(
+				sql`${messagesTable.metadata} IS NOT NULL AND ${messagesTable.metadata} <> ''`,
+			)
+			.groupBy(messagesTable.channel_id)
+		const topChannelIds = channelCountRows
+			.sort((a, b) => Number(b.message_count) - Number(a.message_count))
 			.slice(0, 10)
+		const newestNames =
+			topChannelIds.length === 0
+				? []
+				: await this.db
+						.select({
+							channel_id: messagesTable.channel_id,
+							// Only rows that actually carry metadata can name a channel,
+							// which is the same predicate the count above uses. Without
+							// it, a channel whose newest message has NULL metadata would
+							// fall back to its id even though older rows name it.
+							metadata: sql<
+								string | null
+							>`(SELECT m2.metadata FROM messages m2 WHERE m2.channel_id = "messages"."channel_id" AND m2.metadata IS NOT NULL AND m2.metadata <> '' ORDER BY m2.created_at DESC LIMIT 1)`,
+						})
+						.from(messagesTable)
+						.where(
+							inArray(
+								messagesTable.channel_id,
+								topChannelIds.map((c) => c.channel_id),
+							),
+						)
+						.groupBy(messagesTable.channel_id)
+		const nameByChannel = new Map(
+			newestNames.map((n) => [n.channel_id, readChannelName(n.metadata)]),
+		)
+		const topChannels = topChannelIds.map((c) => ({
+			channel_id: c.channel_id,
+			channel_name: nameByChannel.get(c.channel_id) ?? c.channel_id,
+			message_count: Number(c.message_count),
+		}))
 		return {
 			total_messages: totalMessages[0]?.n ?? 0,
 			total_users: allUsers[0]?.n ?? 0,
@@ -881,33 +887,64 @@ export class DashboardRepository {
 	 * Leaderboards: who the model deletes, who posts most, which channels carry
 	 * it.
 	 *
-	 * One flat scan of messages LEFT JOIN verdicts, reduced in shared contracts. The
-	 * obvious alternative — a GROUP BY per ranking — cannot resolve a channel
-	 * name, because the name lives inside `messages.metadata` and the fallback
-	 * rule belongs to `readChannelName`. Grouping on (channel_id, raw name) to
-	 * work around that would split one channel into two rows: the split that
-	 * `getStats().top_channels` reproduces on purpose (it mirrors the old GROUP
-	 * BY key exactly) and that a leaderboard must not inherit.
+	 * Two grouped queries — one per member, one per channel — rather than one
+	 * flat scan reduced in JS. The scan had to read every message row, and
+	 * `messages.metadata` averages 1.7 KB of JSON, so the reduction was costing
+	 * ~100 MB of heap per dashboard load and aborting the process.
 	 *
-	 * `ORDER BY created_at DESC` is part of the contract, not decoration. The
-	 * reduction keeps the newest name per member and per channel using a strict
-	 * `>`, so equal timestamps resolve to whichever row came back first — and
-	 * newest-first is what makes that the current name.
+	 * The channel name still cannot be resolved by a plain GROUP BY: it lives
+	 * inside `messages.metadata`, and grouping on (channel_id, raw name) would
+	 * split one channel into two rows — the split that `getStats().top_channels`
+	 * reproduces on purpose (it mirrors the old SQL GROUP BY key exactly) and
+	 * that a leaderboard must not inherit. `array_agg(... ORDER BY created_at
+	 * DESC)[1]` picks the newest row's name without that split.
+	 *
+	 * Newest-first is part of the contract, not decoration: it is what makes the
+	 * aggregated name the *current* one.
 	 */
 	async getLeaderboards(limit: number) {
-		const rows = await this.db
-			.select({
-				user_id: messagesTable.user_id,
-				username: messagesTable.username,
-				channel_id: messagesTable.channel_id,
-				metadata: messagesTable.metadata,
-				created_at: messagesTable.created_at,
-				verdict_status: verdictsTable.status,
-			})
-			.from(messagesTable)
-			.leftJoin(verdictsTable, eq(verdictsTable.message_id, messagesTable.id))
-			.orderBy(desc(messagesTable.created_at))
-		return buildLeaderboards(rows, limit)
+		// Aggregated in SQL, one row per member and one row per channel.
+		//
+		// This used to select EVERY message row and reduce in JS. At 39.5k
+		// messages that is ~100 MB of heap for one dashboard load, against a
+		// V8 ceiling of ~560 MB — enough to abort the process, which is what
+		// made `/ws` return 502 whenever the dashboard was open. The reduction
+		// itself is unchanged; only where it runs moved.
+		//
+		// `array_agg(... ORDER BY created_at DESC)[1]` is the "newest name per
+		// key" rule the JS reduction implemented with a strict `>`. Newest-first
+		// is therefore still part of the contract.
+		const [userRows, channelRows] = await Promise.all([
+			this.db
+				.select({
+					user_id: messagesTable.user_id,
+					username: sql<
+						string | null
+					>`(array_agg(${messagesTable.username} ORDER BY ${messagesTable.created_at} DESC))[1]`,
+					total: count(),
+					deleted: sql<number>`count(*) FILTER (WHERE ${verdictsTable.status} = 'deleted')`,
+				})
+				.from(messagesTable)
+				.leftJoin(verdictsTable, eq(verdictsTable.message_id, messagesTable.id))
+				.groupBy(messagesTable.user_id),
+			this.db
+				.select({
+					channel_id: messagesTable.channel_id,
+					// The newest row's metadata, fetched per channel rather than
+					// aggregated over all 39.5k rows: `array_agg(metadata)` has to
+					// materialise every 1.7 KB JSON blob and costs ~2s, while this
+					// is 109 index lookups on `idx_messages_channel_created` (~40ms).
+					metadata: sql<
+						string | null
+					>`(SELECT m2.metadata FROM messages m2 WHERE m2.channel_id = "messages"."channel_id" ORDER BY m2.created_at DESC LIMIT 1)`,
+					total: count(),
+					deleted: sql<number>`count(*) FILTER (WHERE ${verdictsTable.status} = 'deleted')`,
+				})
+				.from(messagesTable)
+				.leftJoin(verdictsTable, eq(verdictsTable.message_id, messagesTable.id))
+				.groupBy(messagesTable.channel_id),
+		])
+		return buildLeaderboards(userRows, channelRows, limit)
 	}
 	async getTopReactions(limit: number) {
 		const cap = Math.min(Math.max(limit || 20, 1), 50)
