@@ -1,3 +1,10 @@
+## [1.9.1](https://github.com/MythEclipse/GMW/compare/v1.9.0...v1.9.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **moderation:** prevent image cache collisions and missing shared descriptions ([0e369f4](https://github.com/MythEclipse/GMW/commit/0e369f4b89bf5f657b7bec4c4085287cf420d095))
+
 # [1.9.0](https://github.com/MythEclipse/GMW/compare/v1.8.4...v1.9.0) (2026-12-03)
 
 
