@@ -27,7 +27,7 @@ describe("mediaFingerprint", () => {
 		)
 	})
 
-	it("produces identical fingerprints for the same file across different Discord channels", () => {
+	it("keeps distinct uploads separate despite matching filename and size", () => {
 		const channel1Url =
 			"https://cdn.discordapp.com/attachments/11111/22222/photo.png?ex=6789&hm=aaa"
 		const channel2Url =
@@ -36,29 +36,29 @@ describe("mediaFingerprint", () => {
 		const fp1 = computeAttachmentFingerprint("photo.png", 102400, channel1Url)
 		const fp2 = computeAttachmentFingerprint("photo.png", 102400, channel2Url)
 
-		expect(fp1).toBe("meta:photo.png:102400")
-		expect(fp2).toBe("meta:photo.png:102400")
-		expect(fp1).toBe(fp2)
+		expect(fp1).toContain("v2:url:")
+		expect(fp2).toContain("v2:url:")
+		expect(fp1).not.toBe(fp2)
 	})
 
 	it("falls back to cleaned URL when filename or size is missing", () => {
 		const url = "https://cdn.discordapp.com/attachments/1/2/pic.png?ex=1"
 		expect(computeAttachmentFingerprint(null, null, url)).toBe(
-			"url:https://cdn.discordapp.com/attachments/1/2/pic.png",
+			"v2:url:https://cdn.discordapp.com/attachments/1/2/pic.png",
 		)
 	})
 
-	it("extracts sticker and emoji IDs into dedicated fingerprints", () => {
+	it("preserves sticker and emoji renditions", () => {
 		expect(
 			computeStickerFingerprint(
 				"https://cdn.discordapp.com/stickers/987654321.png?size=160",
 			),
-		).toBe("sticker:987654321")
+		).toBe("v2:url:https://cdn.discordapp.com/stickers/987654321.png?size=160")
 		expect(
 			computeEmojiFingerprint(
 				"https://cdn.discordapp.com/emojis/123456789.png?v=1",
 			),
-		).toBe("emoji:123456789")
+		).toBe("v2:url:https://cdn.discordapp.com/emojis/123456789.png?v=1")
 	})
 
 	it("extracts media items and de-duplicates identical items in the same message", () => {
@@ -71,7 +71,7 @@ describe("mediaFingerprint", () => {
 			},
 			// Duplicate attachment in same message
 			{
-				discord_url: "https://cdn.discordapp.com/attachments/1/3/a.png",
+				discord_url: "https://cdn.discordapp.com/attachments/1/2/a.png?ex=2",
 				filename: "a.png",
 				size: 5000,
 				type: "image/png",
@@ -89,7 +89,7 @@ describe("mediaFingerprint", () => {
 		expect(items).toHaveLength(1)
 		expect(items[0]).toEqual({
 			url: "https://cdn.discordapp.com/attachments/1/2/a.png",
-			fingerprint: "meta:a.png:5000",
+			fingerprint: "v2:url:https://cdn.discordapp.com/attachments/1/2/a.png",
 		})
 	})
 
@@ -117,4 +117,14 @@ describe("mediaFingerprint", () => {
 		expect(key1).not.toBe(key3)
 		expect(batchDedupeKey(msg1, [])).toBeNull()
 	})
+})
+
+it("preserves query selectors and path casing", () => {
+	const fp = (url: string) =>
+		computeAttachmentFingerprint("image.png", 500, url)
+	expect(fp("https://x/image.png?id=1")).not.toBe(
+		fp("https://x/image.png?id=2"),
+	)
+	expect(fp("https://x/A.png")).not.toBe(fp("https://x/a.png"))
+	expect(computeAttachmentFingerprint("image.png", 500, null)).toBeNull()
 })

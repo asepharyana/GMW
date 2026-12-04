@@ -1434,39 +1434,42 @@ export function normalizeFilename(raw: string): string {
 }
 
 export function cleanMediaUrl(rawUrl: string): string {
-	return rawUrl.split("?")[0].split("#")[0].trim().toLowerCase()
+	try {
+		const url = new URL(rawUrl.trim())
+		url.hash = ""
+		// Only Discord's expiring signatures are safe to ignore. Other query
+		// parameters (and path casing) can identify different image content.
+		if (
+			url.hostname === "cdn.discordapp.com" ||
+			url.hostname === "media.discordapp.net"
+		) {
+			for (const key of ["ex", "is", "hm"]) url.searchParams.delete(key)
+		}
+		return url.toString()
+	} catch {
+		return rawUrl.trim()
+	}
 }
 
 export function computeAttachmentFingerprint(
-	filename: string | null | undefined,
-	size: number | null | undefined,
+	_filename: string | null | undefined,
+	_size: number | null | undefined,
 	url: string | null | undefined,
 ): string | null {
-	if (filename && typeof size === "number" && size > 0) {
-		const cleanName = normalizeFilename(filename)
-		if (cleanName.length > 0) {
-			return `meta:${cleanName}:${size}`
-		}
-	}
+	// Filename + byte length is not a content hash. Distinct uploads often
+	// share both, so using them can copy descriptions AND deletion verdicts.
 	if (!url) return null
 	const cleanUrl = cleanMediaUrl(url)
-	return cleanUrl.length > 0 ? `url:${cleanUrl}` : null
+	// Versioning also bypasses persisted descriptions from the unsafe keys.
+	return cleanUrl.length > 0 ? `v2:url:${cleanUrl}` : null
 }
 
 export function computeStickerFingerprint(url: string): string {
-	const stickerMatch = /cdn\.discordapp\.com\/stickers\/(\d+)/.exec(url)
-	if (stickerMatch?.[1]) {
-		return `sticker:${stickerMatch[1]}`
-	}
-	return `url:${cleanMediaUrl(url)}`
+	return `v2:url:${cleanMediaUrl(url)}`
 }
 
 export function computeEmojiFingerprint(url: string): string {
-	const emojiMatch = /cdn\.discordapp\.com\/emojis\/(\d+)/.exec(url)
-	if (emojiMatch?.[1]) {
-		return `emoji:${emojiMatch[1]}`
-	}
-	return `url:${cleanMediaUrl(url)}`
+	return `v2:url:${cleanMediaUrl(url)}`
 }
 
 export function extractMediaItems(
@@ -2245,9 +2248,9 @@ export function stickerAndEmojiUrls(metadata: string | null): string[] {
 /**
  * Describe a set of images, skipping ones already described.
  *
- * `cache` is per worker process and keyed on the Discord CDN URL, which is
- * content-addressed for practical purposes: the same sticker or a re-posted
- * image resolves to the same URL, and its description cannot change under it.
+ * Cache keys identify the exact media URL, ignoring only Discord's expiring
+ * signatures. Separate uploads are analyzed separately: metadata is not proof
+ * that their image bytes match.
  *
  * It exists because the fan-out is per MESSAGE, not per image. A bot that
  * re-posts one sticker every few seconds, or a pack a guild uses all day,
@@ -2276,34 +2279,39 @@ async function describeMediaItems(
 		const uniqueList = Array.from(uniqueByFp.values())
 		const newEntries: VisionCacheEntry[] = []
 		await Promise.all(
-			uniqueList.map((item) =>
-				cacheService.coalesce(item.fingerprint, async () => {
-					const doubleCheck = cacheService.get(item.fingerprint)
-					if (doubleCheck) {
-						cached.set(item.fingerprint, doubleCheck)
-						return doubleCheck
-					}
-					const description = await vision.complete({
-						system: VISION_SYSTEM_PROMPT,
-						user: "Deskripsikan 1 gambar berikut.",
-						images: [{ url: item.url }],
-						timeoutMs,
-					})
-					const text = description.trim()
-					if (text.length > 0) {
-						const perImage = splitVisionDescriptions(text, 1)
-						const line = perImage[0] ?? text
-						const rendered = `\n[Media description: ${line}]\n`
-						cached.set(item.fingerprint, rendered)
-						newEntries.push({
-							fingerprint: item.fingerprint,
-							description: rendered,
+			uniqueList.map(async (item) => {
+				const rendered = await cacheService.coalesce(
+					item.fingerprint,
+					async () => {
+						const doubleCheck = cacheService.get(item.fingerprint)
+						if (doubleCheck) {
+							cached.set(item.fingerprint, doubleCheck)
+							return doubleCheck
+						}
+						const description = await vision.complete({
+							system: VISION_SYSTEM_PROMPT,
+							user: "Deskripsikan 1 gambar berikut.",
+							images: [{ url: item.url }],
+							timeoutMs,
 						})
-						return rendered
-					}
-					return ""
-				}),
-			),
+						const text = description.trim()
+						if (text.length > 0) {
+							const perImage = splitVisionDescriptions(text, 1)
+							const line = perImage[0] ?? text
+							const rendered = `\n[Media description: ${line}]\n`
+							cached.set(item.fingerprint, rendered)
+							newEntries.push({
+								fingerprint: item.fingerprint,
+								description: rendered,
+							})
+							return rendered
+						}
+						return ""
+					},
+				)
+				// Every waiter needs the shared result in its own local map.
+				if (rendered) cached.set(item.fingerprint, rendered)
+			}),
 		)
 		if (newEntries.length > 0) {
 			await cacheService.setMany(newEntries)
