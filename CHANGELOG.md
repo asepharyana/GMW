@@ -1,3 +1,10 @@
+# [1.13.0](https://github.com/MythEclipse/GMW/compare/v1.12.0...v1.13.0) (2026-12-06)
+
+
+### Features
+
+* **moderation:** enhance moderation rules and output handling for clarity and consistency ([f73b16c](https://github.com/MythEclipse/GMW/commit/f73b16cf6c4130dd1f723022334603a8c77f8594))
+
 # [1.12.0](https://github.com/MythEclipse/GMW/compare/v1.11.0...v1.12.0) (2026-12-06)
 
 
