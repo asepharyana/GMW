@@ -1,3 +1,10 @@
+# [1.11.0](https://github.com/MythEclipse/GMW/compare/v1.10.2...v1.11.0) (2026-12-06)
+
+
+### Features
+
+* **chatbot:** update response guidelines and structure for better clarity and usability ([384e76e](https://github.com/MythEclipse/GMW/commit/384e76e6c54e5d0bc034f8d28cf5e76c79da523e))
+
 ## [1.10.2](https://github.com/MythEclipse/GMW/compare/v1.10.1...v1.10.2) (2026-12-06)
 
 
