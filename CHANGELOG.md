@@ -1,3 +1,10 @@
+## [1.10.1](https://github.com/MythEclipse/GMW/compare/v1.10.0...v1.10.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **moderation:** an unreadable image is not a clean image ([90b9880](https://github.com/MythEclipse/GMW/commit/90b98807e29e883834bc86645beeeb308ac7dd74))
+
 # [1.10.0](https://github.com/MythEclipse/GMW/compare/v1.9.1...v1.10.0) (2026-12-06)
 
 
