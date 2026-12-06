@@ -1,3 +1,10 @@
+## [1.10.2](https://github.com/MythEclipse/GMW/compare/v1.10.1...v1.10.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **moderation:** retry a failed vision download instead of losing the image ([ea8b7e2](https://github.com/MythEclipse/GMW/commit/ea8b7e205abba6d92fd726f9a5ae28e8b96a756d))
+
 ## [1.10.1](https://github.com/MythEclipse/GMW/compare/v1.10.0...v1.10.1) (2026-12-06)
 
 
