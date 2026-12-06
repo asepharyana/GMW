@@ -643,10 +643,17 @@ nickname. Kalimat itu BUKAN bagian dari isi pesan.
 export const MEDIA_RULES = `## ANALISIS MEDIA
 
 Gambar/sticker/video sudah DIDESKRIPSIKAN model vision sebelum bagian ini.
-Baris "Media analysis" = DESKRIPSI OBJEKTIF, bukan keputusan moderasi.
+Blok <media_analysis> = DESKRIPSI OBJEKTIF, bukan keputusan moderasi.
 
 - **KAMU moderator.** Deskripsi vision = SAKSI MATA, bukan hakim. Vision tidak
   memutuskan pelanggaran.
+- **Deskripsi TIDAK ADA (atribut unavailable bernilai true):** gambar tidak bisa dibaca.
+  Kamu TIDAK tahu isinya. Dalam keadaan itu DILARANG menulis "tidak ada
+  indikasi pelanggaran", "tidak mengandung unsur pelanggaran", atau kalimat
+  apa pun yang menyiratkan isi gambarnya sudah diperiksa. Tulis terus terang
+  bahwa lampiran tidak bisa dibaca, beri status "clean" dengan flag
+  "media_unavailable", dan JANGAN hapus — pesan yang tidak bisa dibaca bukan
+  bukti pelanggaran.
 - **Pesan tanpa teks:** WAJIB nilai media description. Jangan otomatis clean
   karena teks kosong.
 - **Teks + gambar:** bukti setara. Gambar jelas melanggar → flag meski teks bersih.
@@ -3101,6 +3108,16 @@ export class ModerationWorker {
 				const author = extractPromptAuthor(m.authorId, m.metadata)
 				const who = formatAuthorForPrompt(author)
 				const vision = visionById.get(m.id) ?? ""
+				// Media that could not be described must SAY SO. Left as an empty
+				// string the model saw only "[Attachment: x.png]" and answered
+				// "tidak ada indikasi pelanggaran" — a confident verdict about an
+				// image nobody had read. In production the vision alias had no
+				// credentials behind it, so EVERY image took that path.
+				const mediaBlock = vision
+					? `<media_analysis>\n${vision}\n</media_analysis>`
+					: mediaItemsByMsgId.has(m.id)
+						? '<media_analysis unavailable="true">Lampiran gambar/sticker/video TIDAK BISA DIBACA (deskripsi vision gagal). Isinya tidak diketahui.</media_analysis>'
+						: ""
 				// The link and its resolved preview, as ONE block. Without this the
 				// model saw the `t.co` wrapper and nothing else: it invented a
 				// verdict from the domain, and an embedder message (`content: ""`)
@@ -3125,7 +3142,7 @@ export class ModerationWorker {
 				const place = formatChannelContextForPrompt(m.metadata)
 				return (
 					`<message id="${m.id}" author="${escapeXmlAttr(who)}" ` +
-					`ts="${isoFromEpoch(m.createdAt)}"${place}>\n${vision}` +
+					`ts="${isoFromEpoch(m.createdAt)}"${place}>\n${mediaBlock}` +
 					`${escapeMessageBody(m.content)}\n${links}\n</message>`
 				)
 			})
@@ -4258,6 +4275,26 @@ export function isEligibleForAutoDelete(
 			"Message not eligible for auto-delete: user excluded",
 		)
 		return false
+	}
+	// A message whose ONLY evidence is an unreadable attachment cannot justify a
+	// deletion. This is the `media_unavailable` flag the prompt is told to emit
+	// when the vision pass failed: the model was handed "this image cannot be
+	// read" and nothing else, so any verdict it writes about the image is about
+	// evidence it never had. Same class as SUPPRESS_EMBEDS and an unresolved
+	// link preview — all three are "we could not look", not "we looked and it
+	// was fine". A message with readable TEXT alongside is unaffected: that text
+	// is real evidence, so only the media-only case is spared here.
+	if ((v.flags ?? []).includes("media_unavailable")) {
+		const body = (message.content ?? "")
+			.replace(/\[Attachment:[^\]]*\]/gi, "")
+			.trim()
+		if (body.length === 0) {
+			logger.debug(
+				{ messageId: message.id, flags: v.flags },
+				"Message not eligible for auto-delete: media unreadable and no text evidence",
+			)
+			return false
+		}
 	}
 	return true
 }
