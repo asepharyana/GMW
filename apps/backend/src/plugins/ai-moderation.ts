@@ -2274,6 +2274,54 @@ export function stickerAndEmojiUrls(metadata: string | null): string[] {
 }
 
 /**
+ * Describe ONE image, retrying once on failure.
+ *
+ * The provider SDK downloads the image itself, and a Discord CDN URL fails
+ * transiently often enough to matter: a single `fetch failed` on one
+ * attachment cost a real message its description in production, and an
+ * undescribed image was then judged as if it were clean. The URL is signed and
+ * short-lived, so retrying the same URL a moment later is the right move.
+ *
+ * Only ONE retry: a genuinely dead URL (expired signature, deleted message)
+ * must not hold the batch open, and the caller still degrades to the explicit
+ * `unavailable` marker.
+ */
+async function describeWithRetry(
+	vision: LlmGateway,
+	item: MediaItem,
+	timeoutMs: number,
+): Promise<string> {
+	const req: LlmRequest = {
+		system: VISION_SYSTEM_PROMPT,
+		user: "Deskripsikan 1 gambar berikut.",
+		images: [{ url: item.url }],
+		timeoutMs,
+	}
+	try {
+		return await vision.complete(req)
+	} catch (first) {
+		workerLog.warn(
+			{ url: item.url, error: String(first) },
+			"vision description failed — retrying once",
+		)
+		await new Promise((r) => setTimeout(r, 750))
+	}
+	try {
+		return await vision.complete(req)
+	} catch (second) {
+		// Give up on THIS image only. Before this, one dead URL rejected the
+		// whole batch and every other image in the message lost its
+		// description too. An empty string here makes the caller render the
+		// explicit `unavailable` marker for this attachment and nothing more.
+		workerLog.warn(
+			{ url: item.url, error: String(second) },
+			"vision description failed twice — image left undescribed",
+		)
+		return ""
+	}
+}
+
+/**
  * Describe a set of images, skipping ones already described.
  *
  * Cache keys identify the exact media URL, ignoring only Discord's expiring
@@ -2316,12 +2364,7 @@ async function describeMediaItems(
 							cached.set(item.fingerprint, doubleCheck)
 							return doubleCheck
 						}
-						const description = await vision.complete({
-							system: VISION_SYSTEM_PROMPT,
-							user: "Deskripsikan 1 gambar berikut.",
-							images: [{ url: item.url }],
-							timeoutMs,
-						})
+						const description = await describeWithRetry(vision, item, timeoutMs)
 						const text = description.trim()
 						if (text.length > 0) {
 							const perImage = splitVisionDescriptions(text, 1)
@@ -2460,6 +2503,21 @@ export async function generateVisionDescriptionForTest(
 	visionTimeoutMs = 120000,
 ): Promise<string> {
 	return generateVisionDescription(pool, message, visionTimeoutMs, vision)
+}
+
+/**
+ * Test seam for the per-image description path.
+ *
+ * Exposes `describeMediaItems` with the gateway and cache injected, so the
+ * retry behaviour is testable without a database or a real model.
+ */
+export async function describeMediaForTest(
+	vision: LlmGateway,
+	items: readonly MediaItem[],
+	timeoutMs: number,
+	cacheService: MediaVisionCacheService,
+): Promise<string> {
+	return describeMediaItems(vision, items, timeoutMs, cacheService)
 }
 
 /** One message from the recent past, as the prompt's history block. */
