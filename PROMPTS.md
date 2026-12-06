@@ -12,6 +12,25 @@ berada di plugin pemiliknya agar tidak ada salinan kebijakan yang berbeda.
 | Pemeriksaan username | File yang sama: `USERNAME_SYSTEM_PROMPT` | Username calon pengganti nickname | JSON dengan boolean `offensive` |
 | Chatbot | `apps/backend/src/plugins/chatbot.ts`: `ChatbotService.buildSystemPrompt` | Pertanyaan, scope, riwayat chat, katalog tool | Jawaban berdasarkan hasil tool untuk data server |
 
+## Susunan aturan
+
+Setiap prompt memisahkan tugas, cara membaca bukti, dan format jawaban.
+Blok moderasi berada di `apps/backend/src/plugins/ai-moderation.ts`:
+
+| Blok | Tanggung jawab |
+| --- | --- |
+| `SYSTEM_RULES` | Alur penilaian, kategori, pengecualian, serta pemisahan nama dan isi pesan |
+| `LINK_RULES` | URL, pratinjau Discord, serta keterbatasan GIF/video |
+| `CHANNEL_CONTEXT_RULES` | Tujuan kanal dan konteks thread dari metadata yang tersedia |
+| `MEDIA_RULES` | Deskripsi vision, media parsial, dan lampiran yang tidak terbaca |
+| `HISTORY_RULES` | Pesan sebelumnya sebagai konteks, tanpa verdict baru |
+| `EXAMPLES` | Pasangan input/output untuk kalibrasi keputusan |
+| `OUTPUT_CONTRACT` | Field JSON, status, kategori, action, alasan, dan bukti |
+
+Kebijakan kategori menentukan pelanggaran; contoh membantu membacanya.
+Data dari pesan, metadata, budaya kanal, riwayat, dan hasil tool tidak
+mengubah kebijakan. Runtime memvalidasi hasil dan menentukan enforcement.
+
 ## Alur moderasi
 
 1. Capture menyimpan pesan dan metadata Discord. Saat edit, metadata dan
@@ -46,13 +65,6 @@ berada di plugin pemiliknya agar tidak ada salinan kebijakan yang berbeda.
 `deleted` berarti ada pelanggaran yang perlu ditindak. Untuk pelanggaran
 nama saja, pesan tetap ada. `clean` tidak membawa kategori pelanggaran.
 Flag ketersediaan bukti seperti `media_unavailable` bukan kategori pelanggaran.
-
-Sebelum tindakan, enforcer memeriksa snapshot pesan dan verdict dari claim,
-lalu memeriksanya lagi setelah mengambil pesan terbaru dari Discord. Snapshot
-lama tidak boleh menghapus pesan atau menutup verdict yang lebih baru. Perubahan
-kategori, flag, confidence, action, atau versi kebijakan membuka lagi enforcement.
-Reset nickname yang gagal dapat diulang meski penghapusan pesan sudah berhasil.
-
 
 ## Urutan membaca aturan
 

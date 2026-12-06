@@ -1,9 +1,16 @@
 import { expect, test } from "vitest"
 import {
 	actionForCategories,
+	buildSystemPrompt,
+	CHANNEL_CONTEXT_RULES,
 	EXAMPLES,
+	HISTORY_RULES,
+	LINK_RULES,
+	MEDIA_RULES,
+	OUTPUT_CONTRACT,
 	POLICY_VERSION,
 	parseVerdicts,
+	SYSTEM_RULES,
 } from "../src/plugins/ai-moderation.js"
 
 test("every policy example has a complete, evidence-grounded parser-compatible result", () => {
@@ -34,3 +41,30 @@ test("every policy example has a complete, evidence-grounded parser-compatible r
 		expect(parsed.verdicts[0].status).toBe(result.status)
 	}
 })
+
+for (const mode of ["text", "mixed"] as const) {
+	for (const history of [false, true]) {
+		for (const channelCulture of [undefined, "Kanal diskusi pemrograman."]) {
+			test(`prompt assembly: ${mode}, history=${history}, culture=${Boolean(channelCulture)}`, () => {
+				const prompt = buildSystemPrompt({ mode, history, channelCulture })
+				const blocks = [SYSTEM_RULES, LINK_RULES, CHANNEL_CONTEXT_RULES]
+				if (mode === "mixed") blocks.push(MEDIA_RULES)
+				if (history) blocks.push(HISTORY_RULES)
+				blocks.push(EXAMPLES)
+				let previous = -1
+				for (const block of blocks) {
+					const position = prompt.indexOf(block)
+					expect(position).toBeGreaterThan(previous)
+					expect(prompt.indexOf(block, position + block.length)).toBe(-1)
+					previous = position
+				}
+				expect(prompt.includes(MEDIA_RULES)).toBe(mode === "mixed")
+				expect(prompt.includes(HISTORY_RULES)).toBe(history)
+				if (channelCulture) {
+					expect(prompt.indexOf(channelCulture)).toBeGreaterThan(previous)
+				}
+				expect(prompt.endsWith(OUTPUT_CONTRACT)).toBe(true)
+			})
+		}
+	}
+}

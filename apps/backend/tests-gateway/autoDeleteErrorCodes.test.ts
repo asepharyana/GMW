@@ -13,7 +13,7 @@ import { isAlreadyDeletedError } from "../src/plugins/ai-moderation.js"
  */
 describe("isAlreadyDeletedError", () => {
 	it("treats Discord's numeric unknown-message codes as already gone", () => {
-		for (const code of [10008, 10003, 50001, 404]) {
+		for (const code of [10008, 10003, 404]) {
 			expect(isAlreadyDeletedError({ code })).toBe(true)
 			expect(isAlreadyDeletedError({ code: String(code) })).toBe(true)
 		}
@@ -40,6 +40,8 @@ describe("isAlreadyDeletedError", () => {
 	it("does not swallow real failures", () => {
 		// 50013 Missing Permissions is a genuine failure: the account should be
 		// fixed, not silently reported as a successful delete.
+		expect(isAlreadyDeletedError({ code: 50001 })).toBe(false)
+		expect(isAlreadyDeletedError({ code: "50001" })).toBe(false)
 		expect(isAlreadyDeletedError({ code: 50013 })).toBe(false)
 		expect(isAlreadyDeletedError({ code: "50013" })).toBe(false)
 		expect(isAlreadyDeletedError({ code: 30003 })).toBe(false)

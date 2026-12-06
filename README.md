@@ -13,7 +13,7 @@ the HTTP dashboard, the Discord capture, and the moderation worker — runs in
 │                                                                               │
 │  Discord ──► capture ──► messages (ai_status = 'pending')                      │
 │              │                                                                │
-│              │        worker: claim_messages() lease ──► prompt + policy.ts    │
+│              │        worker: claim_messages() lease ──► prompt + policy       │
 │              │                                        │                       │
 │              │                                        ▼                       │
 │              │                              LLM (OpenAI-compatible)           │
@@ -165,8 +165,9 @@ assert the *captured prompt* actually carries the evidence:
 When adding a new evidence source, follow the shape the link fix established:
 capture into `metadata`, add a `format*ForPrompt` helper next to the other
 capture→prompt helpers, **select the column in the claim query**, interpolate
-it, and add a rule block to `policy.ts` — then assert on the *prompt*, because
-a unit test on the formatter alone passes while the feature stays inert.
+it, and add a rule block to `apps/backend/src/plugins/ai-moderation.ts` — then
+assert on the *prompt*, because a unit test on the formatter alone passes while
+the feature stays inert.
 
 ---
 

@@ -520,6 +520,32 @@ export function getEmbedMetadata(
 	}))
 }
 
+/** Compare semantic preview evidence; color, timestamp and dimensions are cosmetic. */
+function embedEvidenceSignature(embeds: readonly EmbedEvidence[]): string {
+	return JSON.stringify(
+		embeds.map((embed) => ({
+			type: embed.type ?? null,
+			title: embed.title ?? null,
+			description: embed.description ?? null,
+			url: embed.url ?? null,
+			image: embed.image ?? null,
+			thumbnail: embed.thumbnail ?? null,
+			provider: embed.provider
+				? { name: embed.provider.name ?? null, url: embed.provider.url ?? null }
+				: null,
+			author: embed.author
+				? { name: embed.author.name ?? null, url: embed.author.url ?? null }
+				: null,
+			footer: embed.footer?.text ?? null,
+			fields: (embed.fields ?? []).map((field) => ({
+				name: field.name,
+				value: field.value,
+			})),
+			video: embed.video?.url ?? null,
+		})),
+	)
+}
+
 type ReferencedMessageContent = {
 	content: string
 	username: string
@@ -1501,7 +1527,10 @@ export class MessagesCrud {
 					.onConflictDoNothing(),
 		)
 	}
-	async upsertMessageForCapture(message: MessageRecord): Promise<boolean> {
+	async upsertMessageForCapture(
+		message: MessageRecord,
+		attachments: readonly AttachmentRecord[] = [],
+	): Promise<boolean> {
 		this.logger.debug(
 			{ messageId: message.id },
 			"upsertMessageForCapture entry",
@@ -1515,11 +1544,20 @@ export class MessagesCrud {
 					...message,
 					ai_status: "pending" as const,
 				}
-				const rows = await this.db
-					.insert(messagesTable)
-					.values(messageWithAIStatus as MessageInsert)
-					.onConflictDoNothing()
-					.returning({ id: messagesTable.id })
+				const rows = await this.db.transaction(async (tx) => {
+					const inserted = await tx
+						.insert(messagesTable)
+						.values(messageWithAIStatus as MessageInsert)
+						.onConflictDoNothing()
+						.returning({ id: messagesTable.id })
+					if (inserted.length > 0 && attachments.length > 0) {
+						await tx
+							.insert(attachmentsTable)
+							.values([...attachments])
+							.onConflictDoNothing()
+					}
+					return inserted
+				})
 				// Stage 1 of the trace. `inserted` distinguishes a genuinely new message
 				// from a re-delivery (edits, gateway reconnects replaying history), which
 				// is the difference between "queued for analysis" and "already known" —
@@ -2526,8 +2564,11 @@ export class MessagesDb {
 	insertMessage(message: MessageRecord): Promise<void> {
 		return this.crud.insertMessage(message)
 	}
-	upsertMessageForCapture(message: MessageRecord): Promise<boolean> {
-		return this.crud.upsertMessageForCapture(message)
+	upsertMessageForCapture(
+		message: MessageRecord,
+		attachments: readonly AttachmentRecord[] = [],
+	): Promise<boolean> {
+		return this.crud.upsertMessageForCapture(message, attachments)
 	}
 	updateMessageAsEdited(
 		messageId: string,
@@ -3036,8 +3077,11 @@ export class MessageStore {
 	insertMessage(message: MessageRecord): Promise<void> {
 		return this.messages.insertMessage(message)
 	}
-	upsertMessageForCapture(message: MessageRecord): Promise<boolean> {
-		return this.messages.upsertMessageForCapture(message)
+	upsertMessageForCapture(
+		message: MessageRecord,
+		attachments: readonly AttachmentRecord[] = [],
+	): Promise<boolean> {
+		return this.messages.upsertMessageForCapture(message, attachments)
 	}
 	updateMessageAsEdited(
 		messageId: string,
@@ -3472,7 +3516,14 @@ export async function captureMessage(
 	const isBacklog = options.source === "backlog"
 	const location = getMessageLocation(message)
 	const messageRecord = buildMessageRecord(message, type)
-	const inserted = await messageStore.upsertMessageForCapture(messageRecord)
+	const attachmentRecords = Array.from(message.attachments.values()).map(
+		(attachment) => buildAttachmentRecord(message, location, attachment),
+	)
+	// No pending message is visible until its complete attachment set commits.
+	const inserted = await messageStore.upsertMessageForCapture(
+		messageRecord,
+		attachmentRecords,
+	)
 	if (!inserted) {
 		return
 	}
@@ -3489,7 +3540,6 @@ export async function captureMessage(
 				contentType: attachment.contentType,
 				url: attachment.url,
 			})
-			await messageStore.insertAttachment(attachmentRecord)
 			if (!isBacklog) {
 				attachmentUploadTasks.push(
 					processAttachmentUpload(
@@ -3572,15 +3622,8 @@ export function registerMessageCapture(client: Client): void {
 				const msg = newMessage as Message
 				const newContent = getDisplayContent(msg)
 				const existingContent = existing.edited_content ?? existing.content
-				// Discord fires `messageUpdate` for embed RESOLUTION (a link preview
-				// arriving after the message) as well as for real edits. The old check
-				// compared only the display text, so it correctly ignored resolution
-				// but ALSO ignored every edit that does not change the text — and an
-				// attachment, embed, poll or reply target is exactly such an edit.
-				// Those changes reached the moderator as stale metadata, or not at all.
-				//
-				// So: compare the text AND the media-bearing parts of the payload. A
-				// pure embed-resolution update changes neither, and is still skipped.
+				// Re-analyse changed evidence, including a changed title/description
+				// inside an existing embed. Cosmetic updates remain no-ops.
 				const newAttachments = Array.from(msg.attachments.values())
 					.map((a) => `${a.id}:${a.size}:${a.name}`)
 					.sort()
@@ -3591,9 +3634,10 @@ export function registerMessageCapture(client: Client): void {
 					.map((a) => `${a.id}:${a.size}:${a.name}`)
 					.sort()
 					.join(",")
-				const newEmbedCount = msg.embeds?.length ?? 0
-				const existingEmbedCount =
-					parseRichMessageMetadata(existing.metadata)?.embeds.length ?? 0
+				const newEmbeds = embedEvidenceSignature(getEmbedMetadata(msg))
+				const existingEmbeds = embedEvidenceSignature(
+					parseRichMessageMetadata(existing.metadata)?.embeds ?? [],
+				)
 				const newPoll = msg.poll ? "poll" : ""
 				const existingPoll = parseRichMessageMetadata(existing.metadata)?.poll
 					? "poll"
@@ -3602,13 +3646,13 @@ export function registerMessageCapture(client: Client): void {
 				const existingRef = existing.reference_message_id ?? ""
 				const mediaUnchanged =
 					newAttachments === existingAttachments &&
-					newEmbedCount === existingEmbedCount &&
+					newEmbeds === existingEmbeds &&
 					newPoll === existingPoll &&
 					newRef === existingRef
 				if (newContent === existingContent && mediaUnchanged) {
 					logger.debug(
 						{ messageId: newMessage.id },
-						"messageUpdate skipped: content and media unchanged (embed resolution or no-op)",
+						"messageUpdate skipped: content and evidence unchanged (cosmetic update or no-op)",
 					)
 					return
 				}
