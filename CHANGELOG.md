@@ -1,3 +1,10 @@
+# [1.10.0](https://github.com/MythEclipse/GMW/compare/v1.9.1...v1.10.0) (2026-12-06)
+
+
+### Features
+
+* **moderation:** delete hard swear words even without a target ([e5a81a8](https://github.com/MythEclipse/GMW/commit/e5a81a87c3e7ec59c9e404bb84f57448e7620b05))
+
 ## [1.9.1](https://github.com/MythEclipse/GMW/compare/v1.9.0...v1.9.1) (2026-12-04)
 
 
