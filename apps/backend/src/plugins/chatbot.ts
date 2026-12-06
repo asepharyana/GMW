@@ -20,6 +20,7 @@ import {
 	countDistinct,
 	desc,
 	eq,
+	gt,
 	gte,
 	ilike,
 	inArray,
@@ -27,6 +28,7 @@ import {
 	lt,
 	max,
 	or,
+	sql,
 	sum,
 } from "drizzle-orm"
 import { z } from "zod"
@@ -770,11 +772,16 @@ export function searchPatterns(terms: string[]): string[] {
  * request for 20 rows returned 5 and the model reported a truncated answer as
  * if it were complete.
  */
-function readCountArg(value: unknown, fallback: number, max: number): number {
+function readCountArg(
+	value: unknown,
+	fallback: number,
+	max: number,
+	min = 1,
+): number {
 	const parsed =
 		typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10)
 	if (!Number.isFinite(parsed)) return fallback
-	return Math.min(Math.max(1, Math.round(parsed)), max)
+	return Math.min(Math.max(min, Math.round(parsed)), max)
 }
 
 /**
@@ -911,10 +918,13 @@ export async function executeTool(
 			case "get_channel_culture":
 				return await channelCulture(
 					typeof args.channelId === "string" ? args.channelId : undefined,
+					guildId,
 				)
 			case "get_message_detail":
 				return await messageDetail(
-					typeof args.messageId === "string" ? args.messageId : undefined,
+					readIdArg(args.messageId ?? args.message_id),
+					guildId,
+					channelId,
 				)
 			case "get_message_reviews":
 				return await messageReviews(
@@ -940,8 +950,10 @@ export async function executeTool(
 			case "get_message_context":
 				return await messageContext(
 					readIdArg(args.messageId ?? args.message_id),
-					readCountArg(args.before, 5, 15),
-					readCountArg(args.after, 5, 15),
+					readCountArg(args.before, 5, 15, 0),
+					readCountArg(args.after, 5, 15, 0),
+					guildId,
+					channelId,
 				)
 			case "get_deleted_messages":
 				return await deletedMessages(
@@ -966,10 +978,16 @@ export async function executeTool(
 					limit,
 				)
 			case "get_message_edits":
-				return await messageEdits(readIdArg(args.messageId ?? args.message_id))
+				return await messageEdits(
+					readIdArg(args.messageId ?? args.message_id),
+					guildId,
+					channelId,
+				)
 			case "get_message_reactions":
 				return await messageReactions(
 					readIdArg(args.messageId ?? args.message_id),
+					guildId,
+					channelId,
 				)
 			case "get_top_reacted":
 				return await topReacted(
@@ -988,6 +1006,8 @@ export async function executeTool(
 				return await threadMessages(
 					readIdArg(args.threadId ?? args.thread_id),
 					limit,
+					guildId,
+					channelId,
 				)
 			case "get_analysis_health":
 				return await analysisHealth(readCountArg(args.days, 7, 30))
@@ -1012,7 +1032,13 @@ export async function executeTool(
 function scopeMessages(guildId?: string, channelId?: string): SQL[] {
 	const conditions: SQL[] = []
 	if (guildId) conditions.push(eq(messagesTable.guild_id, guildId))
-	if (channelId) conditions.push(eq(messagesTable.channel_id, channelId))
+	if (channelId)
+		conditions.push(
+			or(
+				eq(messagesTable.channel_id, channelId),
+				eq(messagesTable.thread_id, channelId),
+			)!,
+		)
 	return conditions
 }
 
@@ -1265,7 +1291,10 @@ async function userReputation(
 	})
 }
 
-async function channelCulture(channelId?: string): Promise<string> {
+async function channelCulture(
+	channelId?: string,
+	guildId?: string,
+): Promise<string> {
 	const db = getDatabase()
 	if (!channelId) return JSON.stringify({ error: "channelId wajib" })
 	const rows = await db
@@ -1275,12 +1304,21 @@ async function channelCulture(channelId?: string): Promise<string> {
 			last_analyzed_at: channelCulturesTable.last_analyzed_at,
 		})
 		.from(channelCulturesTable)
-		.where(eq(channelCulturesTable.channel_id, channelId))
+		.where(
+			and(
+				eq(channelCulturesTable.channel_id, channelId),
+				guildId ? eq(channelCulturesTable.guild_id, guildId) : undefined,
+			),
+		)
 		.limit(1)
 	return JSON.stringify(rows[0] ?? { error: "culture tidak ditemukan" })
 }
 
-async function messageDetail(messageId?: string): Promise<string> {
+async function messageDetail(
+	messageId?: string,
+	guildId?: string,
+	channelId?: string,
+): Promise<string> {
 	const db = getDatabase()
 	if (!messageId) return JSON.stringify({ error: "messageId wajib" })
 	const rows = await db
@@ -1290,7 +1328,7 @@ async function messageDetail(messageId?: string): Promise<string> {
 			channel_id: messagesTable.channel_id,
 			user_id: messagesTable.user_id,
 			username: messagesTable.username,
-			content: messagesTable.content,
+			content: sql<string>`COALESCE(${messagesTable.edited_content}, ${messagesTable.content})`,
 			created_at: messagesTable.created_at,
 			ai_status: messagesTable.ai_status,
 			ai_moderation_flags: messagesTable.ai_moderation_flags,
@@ -1300,7 +1338,12 @@ async function messageDetail(messageId?: string): Promise<string> {
 			ai_confidence: messagesTable.ai_confidence,
 		})
 		.from(messagesTable)
-		.where(eq(messagesTable.id, messageId))
+		.where(
+			and(
+				eq(messagesTable.id, messageId),
+				...scopeMessages(guildId, channelId),
+			),
+		)
 		.limit(1)
 	return JSON.stringify(rows[0] ?? { error: "pesan tidak ditemukan" })
 }
@@ -1443,58 +1486,81 @@ async function messageContext(
 	messageId?: string,
 	before = 5,
 	after = 5,
+	guildId?: string,
+	channelId?: string,
 ): Promise<string> {
 	if (!messageId) return JSON.stringify({ error: "messageId wajib" })
 	const db = getDatabase()
-	const anchorRows = await db
-		.select({
-			id: messagesTable.id,
-			channel_id: messagesTable.channel_id,
-			guild_id: messagesTable.guild_id,
-			created_at: messagesTable.created_at,
-		})
-		.from(messagesTable)
-		.where(eq(messagesTable.id, messageId))
-		.limit(1)
-	const anchor = anchorRows[0]
-	if (!anchor) return JSON.stringify({ error: "pesan tidak ditemukan" })
-
 	const columns = {
 		id: messagesTable.id,
 		username: messagesTable.username,
 		user_id: messagesTable.user_id,
-		content: messagesTable.content,
+		content: sql<string>`COALESCE(${messagesTable.edited_content}, ${messagesTable.content})`,
 		created_at: messagesTable.created_at,
 		ai_status: messagesTable.ai_status,
+		channel_id: messagesTable.channel_id,
+		guild_id: messagesTable.guild_id,
+		thread_id: messagesTable.thread_id,
 	}
+	const [anchor] = await db
+		.select(columns)
+		.from(messagesTable)
+		.where(
+			and(
+				eq(messagesTable.id, messageId),
+				...scopeMessages(guildId, channelId),
+			),
+		)
+		.limit(1)
+	if (!anchor) return JSON.stringify({ error: "pesan tidak ditemukan" })
+	const location = and(
+		eq(messagesTable.guild_id, anchor.guild_id),
+		eq(messagesTable.channel_id, anchor.channel_id),
+		sql`${messagesTable.thread_id} IS NOT DISTINCT FROM ${anchor.thread_id}`,
+	)
+	// Timestamp + id is a total order. Keep the anchor exactly once, even
+	// when several messages have the same timestamp or either window is zero.
 	const [previous, following] = await Promise.all([
 		db
 			.select(columns)
 			.from(messagesTable)
 			.where(
 				and(
-					eq(messagesTable.channel_id, anchor.channel_id),
-					lt(messagesTable.created_at, anchor.created_at),
+					location,
+					or(
+						lt(messagesTable.created_at, anchor.created_at),
+						and(
+							eq(messagesTable.created_at, anchor.created_at),
+							lt(messagesTable.id, anchor.id),
+						),
+					),
 				),
 			)
-			.orderBy(desc(messagesTable.created_at))
+			.orderBy(desc(messagesTable.created_at), desc(messagesTable.id))
 			.limit(before),
 		db
 			.select(columns)
 			.from(messagesTable)
 			.where(
 				and(
-					eq(messagesTable.channel_id, anchor.channel_id),
-					gte(messagesTable.created_at, anchor.created_at),
+					location,
+					or(
+						gt(messagesTable.created_at, anchor.created_at),
+						and(
+							eq(messagesTable.created_at, anchor.created_at),
+							gt(messagesTable.id, anchor.id),
+						),
+					),
 				),
 			)
-			.orderBy(asc(messagesTable.created_at))
-			.limit(after + 1),
+			.orderBy(asc(messagesTable.created_at), asc(messagesTable.id))
+			.limit(after),
 	])
-	// `gte` on the anchor's timestamp includes the anchor itself; keep it in the
-	// middle so the model sees it exactly once and in position.
-	const ordered = [...previous.reverse(), ...following]
-	return JSON.stringify({ channel_id: anchor.channel_id, messages: ordered })
+	return JSON.stringify({
+		channel_id: anchor.channel_id,
+		thread_id: anchor.thread_id,
+		messages: [...previous.reverse(), anchor, ...following],
+	})
 }
 
 /** Messages that were actually deleted, with the reason the verdict recorded. */
@@ -1668,7 +1734,11 @@ async function moderationActions(
 }
 
 /** The edit history of one message, oldest first. */
-async function messageEdits(messageId?: string): Promise<string> {
+async function messageEdits(
+	messageId?: string,
+	guildId?: string,
+	channelId?: string,
+): Promise<string> {
 	if (!messageId) return JSON.stringify({ error: "messageId wajib" })
 	const rows = await getDatabase()
 		.select({
@@ -1676,14 +1746,29 @@ async function messageEdits(messageId?: string): Promise<string> {
 			edited_at: messageEditsTable.edited_at,
 		})
 		.from(messageEditsTable)
-		.where(eq(messageEditsTable.message_id, messageId))
+		.where(
+			and(
+				eq(messageEditsTable.message_id, messageId),
+				inArray(
+					messageEditsTable.message_id,
+					getDatabase()
+						.select({ id: messagesTable.id })
+						.from(messagesTable)
+						.where(and(...scopeMessages(guildId, channelId))),
+				),
+			),
+		)
 		.orderBy(asc(messageEditsTable.edited_at))
 		.limit(20)
 	return JSON.stringify({ message_id: messageId, edits: rows })
 }
 
 /** Reactions on one message. */
-async function messageReactions(messageId?: string): Promise<string> {
+async function messageReactions(
+	messageId?: string,
+	guildId?: string,
+	channelId?: string,
+): Promise<string> {
 	if (!messageId) return JSON.stringify({ error: "messageId wajib" })
 	const rows = await getDatabase()
 		.select({
@@ -1694,7 +1779,18 @@ async function messageReactions(messageId?: string): Promise<string> {
 			created_at: reactionsTable.created_at,
 		})
 		.from(reactionsTable)
-		.where(eq(reactionsTable.message_id, messageId))
+		.where(
+			and(
+				eq(reactionsTable.message_id, messageId),
+				inArray(
+					reactionsTable.message_id,
+					getDatabase()
+						.select({ id: messagesTable.id })
+						.from(messagesTable)
+						.where(and(...scopeMessages(guildId, channelId))),
+				),
+			),
+		)
 		.orderBy(asc(reactionsTable.created_at))
 		.limit(50)
 	return JSON.stringify({ message_id: messageId, reactions: rows })
@@ -1794,7 +1890,12 @@ async function activityHeatmap(
 }
 
 /** Messages inside one thread, oldest first. */
-async function threadMessages(threadId?: string, limit = 20): Promise<string> {
+async function threadMessages(
+	threadId?: string,
+	limit = 20,
+	guildId?: string,
+	channelId?: string,
+): Promise<string> {
 	if (!threadId) return JSON.stringify({ error: "threadId wajib" })
 	const rows = await getDatabase()
 		.select({
@@ -1806,7 +1907,12 @@ async function threadMessages(threadId?: string, limit = 20): Promise<string> {
 			ai_status: messagesTable.ai_status,
 		})
 		.from(messagesTable)
-		.where(eq(messagesTable.thread_id, threadId))
+		.where(
+			and(
+				eq(messagesTable.thread_id, threadId),
+				...scopeMessages(guildId, channelId),
+			),
+		)
 		.orderBy(asc(messagesTable.created_at))
 		.limit(limit)
 	return JSON.stringify({ thread_id: threadId, messages: rows })

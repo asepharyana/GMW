@@ -2,7 +2,12 @@
 
 import { randomUUID } from "node:crypto"
 import { type LanguageModel, streamText } from "ai"
-import type { Client, Guild, PermissionString } from "discord.js-selfbot-v13"
+import type {
+	Client,
+	Guild,
+	Message,
+	PermissionString,
+} from "discord.js-selfbot-v13"
 import { sql } from "drizzle-orm"
 import { LRUCache } from "lru-cache"
 import pLimit from "p-limit"
@@ -32,6 +37,7 @@ import {
 	formatAuthorForPrompt,
 	formatChannelContextForPrompt,
 	formatLinkEvidenceForPrompt,
+	getDisplayContent,
 	hasSuppressedEmbeds,
 	isLinkOnlyPost,
 	messageStore,
@@ -3402,12 +3408,22 @@ export class ModerationWorker {
          auto_delete_state = CASE
            WHEN verdicts.status IS DISTINCT FROM EXCLUDED.status
              OR verdicts.score IS DISTINCT FROM EXCLUDED.score
+             OR verdicts.categories IS DISTINCT FROM EXCLUDED.categories
+             OR verdicts.flags IS DISTINCT FROM EXCLUDED.flags
+             OR verdicts.confidence IS DISTINCT FROM EXCLUDED.confidence
+             OR verdicts.action IS DISTINCT FROM EXCLUDED.action
+             OR verdicts.policy_version IS DISTINCT FROM EXCLUDED.policy_version
            THEN NULL
            ELSE verdicts.auto_delete_state
          END,
          auto_delete_claimed_at = CASE
            WHEN verdicts.status IS DISTINCT FROM EXCLUDED.status
              OR verdicts.score IS DISTINCT FROM EXCLUDED.score
+             OR verdicts.categories IS DISTINCT FROM EXCLUDED.categories
+             OR verdicts.flags IS DISTINCT FROM EXCLUDED.flags
+             OR verdicts.confidence IS DISTINCT FROM EXCLUDED.confidence
+             OR verdicts.action IS DISTINCT FROM EXCLUDED.action
+             OR verdicts.policy_version IS DISTINCT FROM EXCLUDED.policy_version
            THEN NULL
            ELSE verdicts.auto_delete_claimed_at
          END,
@@ -4513,9 +4529,14 @@ export interface AutoDeleteResult {
 	reason: string
 	/** Whether a failed Discord operation can succeed on a later attempt. */
 	retryable?: boolean
+	nicknameFailed?: boolean
 }
 
 export interface AutoDeleteInput extends MessageLike {
+	/** Snapshot of message + verdict at the atomic enforcement claim. */
+	enforcementVersion?: string
+	enforcementClaimedAt?: number | string
+	deleted_at?: number | string | null
 	username?: string | null
 	content?: string | null
 	edited_content?: string | null
@@ -4596,7 +4617,10 @@ export function isAlreadyDeletedError(error: unknown): boolean {
 
 function hasChannelMessagesApi(channel: unknown): channel is {
 	messages: {
-		fetch: (id: string) => Promise<{
+		fetch: (
+			id: string,
+			options?: { force?: boolean },
+		) => Promise<{
 			delete: () => Promise<unknown>
 		}>
 	}
@@ -4749,12 +4773,29 @@ async function isGlobalUsernameOffensiveAI(username: string): Promise<boolean> {
  * itself offensive it is replaced with a random one, so an offensive global
  * name cannot be used to slip past the filter.
  */
+type NicknameResetOutcome = {
+	outcome: "reset" | "exempt_role" | "cooldown" | "failed"
+	retryable?: boolean
+}
+
 export async function resetOffensiveNickname(
 	client: Client | undefined,
 	guildId: string,
 	userId: string,
 	messageId: string,
 ): Promise<boolean> {
+	return (
+		(await resetOffensiveNicknameOutcome(client, guildId, userId, messageId))
+			.outcome === "reset"
+	)
+}
+
+async function resetOffensiveNicknameOutcome(
+	client: Client | undefined,
+	guildId: string,
+	userId: string,
+	messageId: string,
+): Promise<NicknameResetOutcome> {
 	const cooldownKey = `${guildId}:${userId}`
 	try {
 		if (!client?.user?.id) {
@@ -4762,21 +4803,21 @@ export async function resetOffensiveNickname(
 				{ messageId, guildId, userId },
 				"Nick reset skipped: client missing",
 			)
-			return false
+			return { outcome: "failed", retryable: true }
 		}
 		if (userId === client.user.id) {
 			autoDeleteManagerLogger.debug(
 				{ userId },
 				"Nick reset skipped: operator's own account",
 			)
-			return false
+			return { outcome: "exempt_role" }
 		}
 		if (recentNicknameResets.has(cooldownKey)) {
 			autoDeleteManagerLogger.debug(
 				{ guildId, userId },
 				"Nick reset skipped: cooldown active",
 			)
-			return false
+			return { outcome: "cooldown" }
 		}
 		const guild = client.guilds.cache.get(guildId)
 		if (!guild) {
@@ -4784,7 +4825,7 @@ export async function resetOffensiveNickname(
 				{ messageId, guildId },
 				"Nick reset skipped: guild not found",
 			)
-			return false
+			return { outcome: "failed", retryable: true }
 		}
 		const member = await guild.members.fetch(userId)
 		// Discord rejects setNickname with Missing Permissions (50013) whenever the
@@ -4801,7 +4842,7 @@ export async function resetOffensiveNickname(
 				},
 				"Nick reset skipped: member not manageable",
 			)
-			return false
+			return { outcome: "exempt_role" }
 		}
 		await member.setNickname(null, "[auto] nickname melanggar aturan server")
 		// The member now shows their global username. If that is also offensive,
@@ -4824,7 +4865,7 @@ export async function resetOffensiveNickname(
 			{ messageId, guildId, userId },
 			"Offensive nickname reset to default username",
 		)
-		return true
+		return { outcome: "reset" }
 	} catch (error) {
 		autoDeleteManagerLogger.warn(
 			{
@@ -4836,7 +4877,7 @@ export async function resetOffensiveNickname(
 			},
 			"Nick reset failed",
 		)
-		return false
+		return { outcome: "failed", retryable: isRetryableEnforcementError(error) }
 	}
 }
 
@@ -4863,27 +4904,28 @@ async function applyNicknameReset(
 	message: AutoDeleteInput,
 	verdict: VerdictLike | null | undefined,
 	reason: string,
-): Promise<"reset" | "exempt_role" | "cooldown"> {
+): Promise<NicknameResetOutcome> {
 	if (holdsExemptRole(message)) {
 		autoDeleteManagerLogger.debug(
 			{ messageId: message.id, userId: message.user_id },
 			"Nick reset skipped: sender holds a role above this account (Discord 50013)",
 		)
-		return "exempt_role"
+		return { outcome: "exempt_role" }
 	}
 	if (isNicknameResetInCooldown(message.guild_id, message.user_id)) {
 		autoDeleteManagerLogger.debug(
 			{ messageId: message.id, userId: message.user_id },
 			"Nick reset skipped: cooldown active",
 		)
-		return "cooldown"
+		return { outcome: "cooldown" }
 	}
-	const resetOk = await resetOffensiveNickname(
+	const outcome = await resetOffensiveNicknameOutcome(
 		client,
 		message.guild_id,
 		message.user_id,
 		message.id,
 	)
+	const resetOk = outcome.outcome === "reset"
 	try {
 		await messageStore.createModerationAction({
 			message_id: message.id,
@@ -4908,7 +4950,28 @@ async function applyNicknameReset(
 			"Failed to persist nickname reset action log",
 		)
 	}
-	return "reset"
+	return outcome
+}
+
+/** Validate at the boundary, again after Discord fetches and before mutation. */
+async function isEnforcementSnapshotCurrent(
+	message: AutoDeleteInput,
+): Promise<boolean> {
+	if (!message.enforcementVersion) return true // Direct callers supply their own current verdict.
+	const result = await getDatabase().execute(sql`
+		SELECT m.id FROM messages m JOIN verdicts v ON v.message_id = m.id
+		WHERE m.id = ${message.id} AND v.status = 'deleted'
+		  AND v.auto_delete_state = 'claimed'
+		  AND v.auto_delete_claimed_at = ${message.enforcementClaimedAt}
+		  AND (m.ai_status = 'analyzed' OR (m.deleted_at IS NOT NULL AND
+		    v.categories && ARRAY['offensive_nickname', 'offensive_username']::text[]))
+		  AND md5(jsonb_build_array(m.content, m.edited_content, m.edited_at,
+		    m.metadata, v.updated_at, v.status, v.categories, v.flags, v.confidence, v.score, v.action, v.policy_version)::text) = ${message.enforcementVersion}
+	`)
+	const rows = Array.isArray(result)
+		? result
+		: (result as unknown as { rows: unknown[] }).rows
+	return (rows?.length ?? 0) === 1
 }
 
 /**
@@ -4941,6 +5004,14 @@ export async function attemptAutoDeleteFlaggedMessage(
 	// means a legacy row is also classified by its category — prod's 51
 	// `offensive_nickname` rows carry that category, so they resolve correctly
 	// even though their stored `action` came from the old code path.
+	if (!(await isEnforcementSnapshotCurrent(message))) {
+		return {
+			deleted: false,
+			skipped: true,
+			reason: "stale_verdict",
+			retryable: true,
+		}
+	}
 	const enforced = actionForVerdict(verdict)
 	// ── Nickname violation: reset the nick, keep the message ─────
 	// The violation is in the NAME, so enforcement acts on the name and the
@@ -4979,11 +5050,18 @@ export async function attemptAutoDeleteFlaggedMessage(
 			{ messageId: message.id, userId: message.user_id, outcome, enforced },
 			"Nickname violation: message kept, nickname reset attempted",
 		)
+		if (outcome.outcome === "failed")
+			return {
+				deleted: false,
+				skipped: false,
+				reason: "nickname_reset_failed",
+				retryable: outcome.retryable,
+			}
 		return {
 			deleted: false,
 			skipped: true,
 			reason:
-				outcome === "exempt_role"
+				outcome.outcome === "exempt_role"
 					? "nickname_reset_exempt_role"
 					: "nickname_only_violation",
 		}
@@ -5010,6 +5088,7 @@ export async function attemptAutoDeleteFlaggedMessage(
 	// or `error` verdict is therefore intended, not a leak: the insult term is in
 	// the name, and the cooldown in `applyNicknameReset` bounds the correction to
 	// one PATCH per member per window.
+	let nicknameFailure: NicknameResetOutcome | undefined
 	if (isNameImplicated(message, verdict)) {
 		const outcome = await applyNicknameReset(
 			client,
@@ -5017,11 +5096,20 @@ export async function attemptAutoDeleteFlaggedMessage(
 			verdict,
 			"nickname juga melanggar; nickname direset dan pesan dihapus",
 		)
+		if (outcome.outcome === "failed") nicknameFailure = outcome
 		autoDeleteManagerLogger.info(
 			{ messageId: message.id, userId: message.user_id, outcome },
 			"Content violation with a flagged name: nickname reset attempted, message still deleted",
 		)
 	}
+	if (message.deleted_at != null)
+		return {
+			deleted: true,
+			skipped: false,
+			reason: "already_deleted",
+			nicknameFailed: Boolean(nicknameFailure),
+			retryable: nicknameFailure?.retryable,
+		}
 	// ── Eligibility gate ─────────────────────────────────────────────
 	if (!isEligibleForAutoDelete(message, verdict)) {
 		autoDeleteManagerLogger.debug(
@@ -5120,7 +5208,34 @@ export async function attemptAutoDeleteFlaggedMessage(
 			return result
 		}
 		// ── Perform the deletion ───────────────────────────────────────
-		const discordMessage = await channel.messages.fetch(message.id)
+		const discordMessage = await channel.messages.fetch(message.id, {
+			force: true,
+		})
+		// The gateway edit event may still be in flight. Also compare Discord's
+		// fresh body so the database check cannot bless already changed text.
+		const fresh = discordMessage as unknown as Message
+		if (typeof fresh.content === "string") {
+			const latest =
+				fresh.content.trim() || !fresh.attachments
+					? fresh.content
+					: getDisplayContent(fresh)
+			if (latest !== (message.edited_content ?? message.content ?? "")) {
+				return {
+					deleted: false,
+					skipped: true,
+					reason: "stale_verdict",
+					retryable: true,
+				}
+			}
+		}
+		if (!(await isEnforcementSnapshotCurrent(message))) {
+			return {
+				deleted: false,
+				skipped: true,
+				reason: "stale_verdict",
+				retryable: true,
+			}
+		}
 		await discordMessage.delete()
 		autoDeleteManagerLogger.info(
 			{ messageId: message.id, channelId },
@@ -5149,6 +5264,8 @@ export async function attemptAutoDeleteFlaggedMessage(
 			deleted: true,
 			skipped: false,
 			reason: "deleted",
+			nicknameFailed: Boolean(nicknameFailure),
+			retryable: nicknameFailure?.retryable,
 		}
 		await logAutoDeleteAttempt(message, verdict, result)
 		return result
@@ -5167,6 +5284,8 @@ export async function attemptAutoDeleteFlaggedMessage(
 				deleted: true,
 				skipped: false,
 				reason: "already_deleted",
+				nicknameFailed: Boolean(nicknameFailure),
+				retryable: nicknameFailure?.retryable,
 			}
 			// The message is gone from Discord, so the row must say so — otherwise
 			// it is still counted as live and still looks analysable.
@@ -5218,6 +5337,8 @@ export function nextAutoDeleteState(
 	attempt: number,
 	maxAttempts: number,
 ): "pending" | "done" | "failed" {
+	if (result.nicknameFailed)
+		return result.retryable && attempt < maxAttempts ? "pending" : "failed"
 	if (result.deleted) return "done"
 	const retryable =
 		result.retryable ??
@@ -5269,6 +5390,10 @@ interface Row {
 	evidence: unknown
 	policy_version: string | null
 	auto_delete_state: string | null
+	auto_delete_claimed_at: number | string
+	verdict_updated_at: number | string
+	enforcement_version: string
+	deleted_at: number | string | null
 	guild_id: string
 	channel_id: string
 	user_id: string
@@ -5346,8 +5471,9 @@ export async function claimUnenforced(
       WHERE v.status = 'deleted'
         -- An edit re-queues the message but leaves the previous verdict stored.
         -- Wait for the worker to finish judging the current content.
-        AND m.ai_status = 'analyzed'
-        AND m.deleted_at IS NULL
+        AND (m.ai_status = 'analyzed' AND m.deleted_at IS NULL OR
+          m.deleted_at IS NOT NULL AND
+          v.categories && ARRAY['offensive_nickname','offensive_username']::text[])
         AND v.created_at <= ${notBefore}
         AND (v.${sql.raw("auto_delete_state")} IS NULL
              OR v.${sql.raw("auto_delete_state")} = 'pending')
@@ -5369,7 +5495,10 @@ export async function claimUnenforced(
     RETURNING v.message_id, v.status, v.reason, v.action, v.confidence, v.score,
               v.categories, v.flags, v.analysis, v.evidence, v.policy_version,
               m.guild_id, m.channel_id, m.user_id, m.thread_id, m.username,
-              m.content, m.edited_content, m.metadata
+              m.content, m.edited_content, m.metadata, m.deleted_at,
+              v.auto_delete_claimed_at, v.updated_at AS verdict_updated_at,
+              md5(jsonb_build_array(m.content, m.edited_content, m.edited_at,
+                m.metadata, v.updated_at, v.status, v.categories, v.flags, v.confidence, v.score, v.action, v.policy_version)::text) AS enforcement_version
   `)
 	return Array.isArray(res)
 		? (res as unknown as Row[])
@@ -5380,13 +5509,23 @@ export async function claimUnenforced(
 			).rows ?? [])
 }
 
-async function markState(messageId: string, state: string): Promise<void> {
+async function markState(
+	messageId: string,
+	state: string,
+	claim?: Row,
+): Promise<void> {
 	const db = getDatabase()
 	await db.execute(sql`
     UPDATE verdicts
     SET ${sql.raw("auto_delete_state")} = ${state},
         ${sql.raw("auto_delete_claimed_at")} = ${Date.now()}
     WHERE message_id = ${messageId}
+      ${
+				claim?.enforcement_version
+					? sql`AND updated_at = ${claim.verdict_updated_at}
+        AND auto_delete_claimed_at = ${claim.auto_delete_claimed_at}`
+					: sql``
+			}
   `)
 }
 
@@ -5469,6 +5608,9 @@ async function tick(client: Client): Promise<void> {
 					client,
 					{
 						id: row.message_id,
+						enforcementVersion: row.enforcement_version,
+						enforcementClaimedAt: row.auto_delete_claimed_at,
+						deleted_at: row.deleted_at,
 						guild_id: row.guild_id,
 						channel_id: row.channel_id,
 						user_id: row.user_id,
@@ -5491,7 +5633,7 @@ async function tick(client: Client): Promise<void> {
 					},
 					"Auto-delete threw unexpectedly",
 				)
-				await markState(row.message_id, "failed")
+				await markState(row.message_id, "failed", row)
 				continue
 			}
 			// Successful deletions and intentional skips finish. Transport errors
@@ -5501,7 +5643,7 @@ async function tick(client: Client): Promise<void> {
 			const nextState = nextAutoDeleteState(result, tries, MAX_ATTEMPTS)
 			if (nextState === "pending") attempts.set(row.message_id, tries)
 			else attempts.delete(row.message_id)
-			await markState(row.message_id, nextState)
+			await markState(row.message_id, nextState, row)
 			autoDeleteEnforcerLogger.info(
 				{
 					messageId: row.message_id,

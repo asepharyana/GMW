@@ -7,7 +7,17 @@ import type {
 	ThreadChannel,
 } from "discord.js-selfbot-v13"
 import type { SQL } from "drizzle-orm"
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm"
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNull,
+	notInArray,
+	or,
+	sql,
+} from "drizzle-orm"
 import type { NodePgDatabase } from "drizzle-orm/node-postgres"
 import { config } from "../core/config/index.js"
 import type {
@@ -1562,23 +1572,75 @@ export class MessagesCrud {
 			{ messageId },
 			"Failed to update message as edited",
 			async () => {
-				await this.db
-					.update(messagesTable)
-					.set({
-						edited_content: editedContent,
-						edited_at: editedAt,
-						type: "edited",
-						...(metadata !== undefined ? { metadata } : {}),
-						ai_status: "pending",
-						ai_moderation_flags: null,
-						ai_moderation_score: null,
-						ai_analysis: null,
-						ai_categories: null,
-						ai_confidence: null,
-						ai_analyzed_at: null,
-						ai_error: null,
-					})
-					.where(eq(messagesTable.id, messageId))
+				await this.db.transaction(async (tx) => {
+					const [message] = await tx
+						.select()
+						.from(messagesTable)
+						.where(eq(messagesTable.id, messageId))
+						.for("update")
+					if (!message) return
+					// Commit the current attachment set and requeue atomically. Retained
+					// attachments keep their upload state and uploaded URL.
+					if (metadata !== undefined) {
+						const raw = JSON.parse(metadata)
+						if (Array.isArray(raw?.attachments)) {
+							const attachments = getAttachmentsFromMetadata(metadata)
+							const ids = attachments.map((item) => item.id)
+							await tx
+								.delete(attachmentsTable)
+								.where(
+									and(
+										eq(attachmentsTable.message_id, messageId),
+										ids.length
+											? notInArray(attachmentsTable.id, ids)
+											: undefined,
+									),
+								)
+							for (const item of attachments) {
+								const current = {
+									filename: item.name,
+									size: item.size,
+									type: item.contentType ?? "application/octet-stream",
+									discord_url: item.url,
+								}
+								await tx
+									.insert(attachmentsTable)
+									.values({
+										id: item.id,
+										message_id: messageId,
+										guild_id: message.guild_id,
+										channel_id: message.channel_id,
+										thread_id: message.thread_id,
+										user_id: message.user_id,
+										created_at: editedAt,
+										...current,
+									})
+									.onConflictDoUpdate({
+										target: attachmentsTable.id,
+										set: current,
+										setWhere: eq(attachmentsTable.message_id, messageId),
+									})
+							}
+						}
+					}
+					await tx
+						.update(messagesTable)
+						.set({
+							edited_content: editedContent,
+							edited_at: editedAt,
+							type: "edited",
+							...(metadata !== undefined ? { metadata } : {}),
+							ai_status: "pending",
+							ai_moderation_flags: null,
+							ai_moderation_score: null,
+							ai_analysis: null,
+							ai_categories: null,
+							ai_confidence: null,
+							ai_analyzed_at: null,
+							ai_error: null,
+						})
+						.where(eq(messagesTable.id, messageId))
+				})
 			},
 		)
 	}

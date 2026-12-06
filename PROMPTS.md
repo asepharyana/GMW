@@ -14,7 +14,9 @@ berada di plugin pemiliknya agar tidak ada salinan kebijakan yang berbeda.
 
 ## Alur moderasi
 
-1. Capture menyimpan pesan dan metadata Discord.
+1. Capture menyimpan pesan dan metadata Discord. Saat edit, metadata dan
+   kumpulan lampiran aktif disinkronkan dalam satu transaksi; lampiran yang
+   dipertahankan tetap menyimpan hasil upload sebelumnya.
 2. Worker mengambil teks terbaru (`edited_content` bila ada) melalui lease,
    lalu menyiapkan bukti link dan media. Hanya deskripsi gambar yang memakai
    cache; verdict selalu dinilai per pesan bersama konteksnya sendiri.
@@ -35,10 +37,22 @@ berada di plugin pemiliknya agar tidak ada salinan kebijakan yang berbeda.
 7. Enforcement ditentukan dari status dan kategori, bukan pilihan `action`
    model. Kategori nama saja mereset nickname; kategori isi menghapus pesan;
    gabungan keduanya menghapus pesan dan mereset nickname, sesuai guard runtime.
+   Perubahan kategori, confidence, flag, action, atau versi kebijakan membuka
+   kembali enforcement meski status dan skor tetap sama. Snapshot pesan dan
+   verdict diperiksa saat claim dan sesaat sebelum tindakan; perubahan edit
+   membatalkan tindakan lama. Reset nickname yang gagal mendapat retry terpisah
+   dari keberhasilan penghapusan pesan.
 
 `deleted` berarti ada pelanggaran yang perlu ditindak. Untuk pelanggaran
 nama saja, pesan tetap ada. `clean` tidak membawa kategori pelanggaran.
 Flag ketersediaan bukti seperti `media_unavailable` bukan kategori pelanggaran.
+
+Sebelum tindakan, enforcer memeriksa snapshot pesan dan verdict dari claim,
+lalu memeriksanya lagi setelah mengambil pesan terbaru dari Discord. Snapshot
+lama tidak boleh menghapus pesan atau menutup verdict yang lebih baru. Perubahan
+kategori, flag, confidence, action, atau versi kebijakan membuka lagi enforcement.
+Reset nickname yang gagal dapat diulang meski penghapusan pesan sudah berhasil.
+
 
 ## Urutan membaca aturan
 
@@ -60,8 +74,11 @@ Flag ketersediaan bukti seperti `media_unavailable` bukan kategori pelanggaran.
 2. Susun prompt dengan katalog yang diturunkan dari definisi tool.
 3. Untuk pertanyaan data server, ambil bukti lewat tool. Pencarian orang dimulai
    dari `search_users`; sebutan nama dalam pesan tidak memverifikasi identitas.
-4. Lanjutkan pencarian bila perlu, hingga batas 10 putaran model.
-5. Jawab dari bukti yang tersedia. Bedakan hasil kosong, error, dan identitas
+4. Query berbasis ID tetap memeriksa scope guild/channel. Konteks percakapan
+   dibatasi ke thread yang sama (atau channel tanpa thread), diurutkan menurut
+   timestamp dan ID dengan pesan acuan muncul tepat sekali.
+5. Lanjutkan pencarian bila perlu, hingga batas 10 putaran model.
+6. Jawab dari bukti yang tersedia. Bedakan hasil kosong, error, dan identitas
    yang belum terverifikasi; jangan mengarang angka atau ID.
 
 ## Saat mengubah prompt

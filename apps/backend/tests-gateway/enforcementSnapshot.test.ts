@@ -1,0 +1,291 @@
+import type { Client } from "discord.js-selfbot-v13"
+import { drizzle } from "drizzle-orm/node-postgres"
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest"
+import * as schema from "../src/core/database/schema.js"
+import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
+
+const boundary = vi.hoisted(() => ({ db: null as unknown }))
+vi.mock("../src/core/database/drizzle.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../src/core/database/drizzle.js")>()),
+	getDatabase: () => boundary.db,
+}))
+const {
+	ModerationWorker,
+	claimUnenforced,
+	attemptAutoDeleteFlaggedMessage,
+	nextAutoDeleteState,
+	startAutoDeleteEnforcer,
+	stopAutoDeleteEnforcer,
+} = await import("../src/plugins/ai-moderation.js")
+const { MessagesCrud } = await import("../src/plugins/message-capture.js")
+let isolation: IsolatedPool | null = null
+let serial = 0
+beforeAll(async () => {
+	isolation = await tryCreateIsolatedPool("enforcement_snapshot")
+	if (!isolation) return
+	await isolation.pool.query(
+		"CREATE TABLE moderation_actions (LIKE public.moderation_actions INCLUDING ALL)",
+	)
+	boundary.db = drizzle(isolation.pool, { schema })
+})
+afterAll(async () => {
+	await isolation?.cleanup()
+})
+beforeEach(async () => {
+	if (isolation)
+		await isolation.pool.query(
+			"TRUNCATE messages, verdicts, analysis_attempts, attachments, moderation_actions",
+		)
+})
+
+async function judge(
+	categories = ["harassment"],
+	content = "dasar goblok lu",
+	metadata: unknown = null,
+) {
+	const pool = isolation!.pool
+	serial++
+	await pool.query(
+		`INSERT INTO messages(id,guild_id,channel_id,user_id,username,content,metadata,created_at,ai_status,ready_for_work_at)
+    VALUES('m','g','c',$1,'user',$2,$3,1,'pending',0)`,
+		["u" + serial, content, metadata ? JSON.stringify(metadata) : null],
+	)
+	const worker = new ModerationWorker(
+		pool,
+		{
+			complete: async () =>
+				JSON.stringify({
+					results: [
+						{
+							message_id: "m",
+							status: "deleted",
+							categories,
+							flags: categories,
+							confidence: 0.99,
+							score: 0.6,
+							analysis: "Pelanggaran pada bukti yang terlihat.",
+						},
+					],
+				}),
+		},
+		{ contextWindow: 0 },
+	)
+	await worker.runOnce()
+	return worker
+}
+function input(row: Awaited<ReturnType<typeof claimUnenforced>>[number]) {
+	return {
+		id: row.message_id,
+		guild_id: row.guild_id,
+		channel_id: row.channel_id,
+		user_id: row.user_id,
+		content: row.edited_content ?? row.content,
+		edited_content: row.edited_content,
+		metadata: row.metadata,
+		enforcementVersion: row.enforcement_version,
+		enforcementClaimedAt: row.auto_delete_claimed_at,
+		deleted_at: row.deleted_at,
+	}
+}
+function fakeClient(
+	content = "dasar goblok lu",
+	setNickname = vi.fn(async () => {}),
+) {
+	const remove = vi.fn(async () => {})
+	const fetch = vi.fn(async () => ({ content, delete: remove }))
+	const member = { manageable: true, setNickname, user: { username: "" } }
+	const guild = {
+		channels: {
+			cache: new Map([
+				[
+					"c",
+					{ permissionsFor: () => ({ has: () => true }), messages: { fetch } },
+				],
+			]),
+		},
+		members: { fetch: async () => member },
+	}
+	return {
+		client: {
+			user: { id: "self" },
+			guilds: { cache: new Map([["g", guild]]) },
+		} as unknown as Client,
+		remove,
+		fetch,
+	}
+}
+
+test("an edit after claim invalidates deletion before Discord is touched", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	await new MessagesCrud(boundary.db as never).updateMessageAsEdited(
+		"m",
+		"halo",
+		Date.now(),
+	)
+	const { client, remove, fetch } = fakeClient()
+	const result = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(result.reason).toBe("stale_verdict")
+	expect(fetch).not.toHaveBeenCalled()
+	expect(remove).not.toHaveBeenCalled()
+})
+
+test("an edit during the Discord fetch invalidates deletion at the final database check", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	const { client, remove, fetch } = fakeClient()
+	fetch.mockImplementationOnce(async () => {
+		await new MessagesCrud(boundary.db as never).updateMessageAsEdited(
+			"m",
+			"halo",
+			Date.now(),
+		)
+		return { content: "dasar goblok lu", delete: remove }
+	})
+	const result = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(result.reason).toBe("stale_verdict")
+	expect(remove).not.toHaveBeenCalled()
+})
+
+test("fresh Discord text protects an edit whose gateway event has not yet been stored", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	const { client, remove, fetch } = fakeClient("halo")
+	const result = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(result.reason).toBe("stale_verdict")
+	expect(fetch).toHaveBeenCalledWith("m", { force: true })
+	expect(remove).not.toHaveBeenCalled()
+})
+
+test("a changed verdict invalidates an already claimed snapshot", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	await isolation.pool.query(
+		"UPDATE verdicts SET status='clean',updated_at=updated_at+1 WHERE message_id='m'",
+	)
+	const { client, remove } = fakeClient()
+	expect(
+		(await attemptAutoDeleteFlaggedMessage(client, input(row), row)).reason,
+	).toBe("stale_verdict")
+	expect(remove).not.toHaveBeenCalled()
+})
+
+test("a category change reopens a settled verdict even when status and score stay unchanged", async (context) => {
+	if (!isolation) return context.skip()
+	await judge(["offensive_nickname"], "halo")
+	await isolation.pool.query(
+		"UPDATE verdicts SET auto_delete_state='done' WHERE message_id='m'",
+	)
+	await new MessagesCrud(boundary.db as never).updateMessageAsEdited(
+		"m",
+		"dasar goblok lu",
+		Date.now(),
+	)
+	const worker = new ModerationWorker(
+		isolation.pool,
+		{
+			complete: async () =>
+				JSON.stringify({
+					results: [
+						{
+							message_id: "m",
+							status: "deleted",
+							score: 0.6,
+							confidence: 0.99,
+							categories: ["harassment"],
+							flags: ["harassment"],
+							analysis: "Hinaan langsung.",
+						},
+					],
+				}),
+		},
+		{ contextWindow: 0 },
+	)
+	await worker.runOnce()
+	const rows = await claimUnenforced(1, boundary.db as never)
+	expect(rows).toHaveLength(1)
+	expect(rows[0].categories).toEqual(["harassment"])
+})
+
+test("a nickname network failure retries and later succeeds", async (context) => {
+	if (!isolation) return context.skip()
+	await judge(["offensive_nickname"], "halo", {
+		member: { nickname: "adit cuking", displayName: "adit cuking" },
+	})
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	const setNickname = vi
+		.fn()
+		.mockRejectedValueOnce(
+			Object.assign(new Error("network reset"), { code: "ECONNRESET" }),
+		)
+		.mockResolvedValue(undefined)
+	const { client } = fakeClient("halo", setNickname)
+	const first = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(first.reason).toBe("nickname_reset_failed")
+	expect(nextAutoDeleteState(first, 1, 5)).toBe("pending")
+	expect(nextAutoDeleteState(first, 5, 5)).toBe("failed")
+	const second = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(nextAutoDeleteState(second, 2, 5)).toBe("done")
+	expect(setNickname).toHaveBeenCalledTimes(2)
+})
+
+test("a failed nickname remains claimable after a combined violation's message is deleted", async (context) => {
+	if (!isolation) return context.skip()
+	await judge(["offensive_nickname", "harassment"], "dasar goblok lu", {
+		member: { nickname: "adit cuking", displayName: "adit cuking" },
+	})
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	const setNickname = vi
+		.fn()
+		.mockRejectedValueOnce(
+			Object.assign(new Error("network reset"), { code: "ECONNRESET" }),
+		)
+		.mockResolvedValue(undefined)
+	const { client, remove } = fakeClient("dasar goblok lu", setNickname)
+	const first = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(first.deleted).toBe(true)
+	expect(first.nicknameFailed).toBe(true)
+	expect(nextAutoDeleteState(first, 1, 5)).toBe("pending")
+	await isolation.pool.query("UPDATE verdicts SET auto_delete_state='pending'")
+	const [retry] = await claimUnenforced(1, boundary.db as never)
+	expect(retry.deleted_at).not.toBeNull()
+	const second = await attemptAutoDeleteFlaggedMessage(
+		client,
+		input(retry),
+		retry,
+	)
+	expect(nextAutoDeleteState(second, 2, 5)).toBe("done")
+	expect(setNickname).toHaveBeenCalledTimes(2)
+	expect(remove).toHaveBeenCalledTimes(1)
+})
+
+test("an old scheduler cannot settle a verdict that changed during Discord fetch", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const { client, remove, fetch } = fakeClient()
+	fetch.mockImplementationOnce(async () => {
+		await isolation!.pool.query(
+			"UPDATE verdicts SET categories=ARRAY['nsfw'], flags=ARRAY['nsfw'], updated_at=updated_at+1, auto_delete_state=NULL, auto_delete_claimed_at=NULL WHERE message_id='m'",
+		)
+		return { content: "dasar goblok lu", delete: remove }
+	})
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+	try {
+		startAutoDeleteEnforcer(client)
+		await vi.advanceTimersByTimeAsync(5000)
+		await stopAutoDeleteEnforcer()
+		const { rows } = await isolation.pool.query(
+			"SELECT auto_delete_state, categories FROM verdicts WHERE message_id='m'",
+		)
+		expect(rows[0].auto_delete_state).toBeNull()
+		expect(rows[0].categories).toEqual(["nsfw"])
+		expect(remove).not.toHaveBeenCalled()
+	} finally {
+		await stopAutoDeleteEnforcer()
+		vi.useRealTimers()
+	}
+})
