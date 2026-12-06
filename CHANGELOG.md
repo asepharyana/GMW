@@ -1,3 +1,10 @@
+# [1.12.0](https://github.com/MythEclipse/GMW/compare/v1.11.0...v1.12.0) (2026-12-06)
+
+
+### Features
+
+* **chatbot:** enhance message handling with guild and channel context ([008d430](https://github.com/MythEclipse/GMW/commit/008d4306b71c580243942c5b310cd019b143330a))
+
 # [1.11.0](https://github.com/MythEclipse/GMW/compare/v1.10.2...v1.11.0) (2026-12-06)
 
 
