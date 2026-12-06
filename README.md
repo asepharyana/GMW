@@ -77,6 +77,9 @@ single thread by its own id through the channel list. Use
 
 ## The moderation model
 
+See [Prompt, aturan, dan alur AI](PROMPTS.md) for the runtime prompt map,
+rule precedence, moderation pipeline, and chatbot flow.
+
 ### Two columns, two different questions
 
 | Column | Answers |

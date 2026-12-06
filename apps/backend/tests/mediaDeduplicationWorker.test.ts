@@ -145,72 +145,126 @@ describe("Media deduplication in ModerationWorker", () => {
 		},
 	)
 
-	it.each([true, false])(
-		"only reuses a verdict for the exact resource, ignoring legacy keys (exact=%s)",
-		async (exact) => {
-			const attachments = [
-				{
-					message_id: "m-later",
-					discord_url:
-						"https://cdn.discordapp.com/attachments/555/666/photo.png?ex=9",
-					filename: "photo.png",
-					size: 50000,
-					type: "image/png",
+	it("judges the same image again when another message contains different text", async () => {
+		const url = "https://cdn.example.test/shared.png"
+		const fakePool = makeFakePool(
+			["first", "later"].map((message_id) => ({
+				message_id,
+				discord_url: url,
+				filename: "shared.png",
+				size: 10,
+				type: "image/png",
+			})),
+		)
+		const vision = makeScriptedGateway('["Foto bunga."]')
+		let calls = 0
+		const llm = {
+			complete: async (req: LlmRequest) => {
+				calls++
+				const id = req.user.match(/<message id="([^"]+)"/)?.[1]
+				return JSON.stringify({
+					results: [
+						{
+							message_id: id,
+							status: calls === 1 ? "deleted" : "clean",
+							categories: calls === 1 ? ["harassment"] : [],
+							flags: calls === 1 ? ["harassment"] : [],
+							confidence: 0.9,
+							score: 0.6,
+							analysis:
+								calls === 1
+									? "Hinaan langsung pada pengguna."
+									: "Foto bunga di taman.",
+						},
+					],
+				})
+			},
+		}
+		const worker = new ModerationWorker(
+			fakePool,
+			llm,
+			{ contextWindow: 0 },
+			vision,
+		)
+		const base = {
+			guildId: "g",
+			channelId: "c",
+			authorId: "u",
+			threadId: null,
+			createdAt: Date.now(),
+			attempts: 1,
+			hasMedia: true,
+			metadata: null,
+			username: "u",
+		}
+		await (worker as any).analyze([
+			{ ...base, id: "first", content: "dasar goblok lu" },
+		])
+		const { result } = await (worker as any).analyze([
+			{ ...base, id: "later", authorId: "other", content: "Bunga pagi ini" },
+		])
+		expect(calls).toBe(2)
+		expect(vision.calls).toBe(1)
+		expect(result.verdicts[0].status).toBe("clean")
+	})
+
+	it("keeps identical messages in different channels as separate moderation inputs", async () => {
+		const attachments = ["sharing", "no-promo"].map((message_id) => ({
+			message_id,
+			discord_url: "https://cdn.example.test/community.png",
+			filename: "a.png",
+			size: 10,
+			type: "image/png",
+		}))
+		const llm = makeScriptedGateway(
+			JSON.stringify({
+				results: [
+					{
+						message_id: "sharing",
+						status: "clean",
+						categories: [],
+						analysis: "Tautan komunitas pada kanal berbagi.",
+					},
+					{
+						message_id: "no-promo",
+						status: "deleted",
+						categories: ["spam"],
+						analysis: "Promosi pada kanal tanpa promosi.",
+					},
+				],
+			}),
+		)
+		const vision = makeScriptedGateway('["Poster komunitas."]')
+		const worker = new ModerationWorker(
+			makeFakePool(attachments),
+			llm,
+			{ contextWindow: 0 },
+			vision,
+		)
+		const messages = attachments.map((a) => ({
+			id: a.message_id,
+			guildId: "g",
+			channelId: a.message_id,
+			authorId: "same-user",
+			content: "Gabung komunitas",
+			createdAt: Date.now(),
+			attempts: 1,
+			hasMedia: true,
+			metadata: JSON.stringify({
+				channel: {
+					name: a.message_id,
+					topic:
+						a.message_id === "sharing" ? "Berbagi komunitas" : "Tanpa promosi",
 				},
-			]
-
-			const fakePool = makeFakePool(attachments)
-			const fakeVision = makeScriptedGateway("Tangkapan layar kasino sabrewin")
-			const fakeLlm = makeScriptedGateway(JSON.stringify({ results: [] }))
-
-			const worker = new ModerationWorker(
-				fakePool,
-				fakeLlm,
-				DEFAULT_WORKER_CONFIG,
-				fakeVision,
-			)
-
-			// Pre-populate violation cache with the media signature from a previous deletion
-			const mediaSig = exact
-				? "v2:url:https://cdn.discordapp.com/attachments/555/666/photo.png"
-				: "meta:photo.png:50000"
-			;(worker as any).recentSpamViolations.set(mediaSig, {
-				flags: ["gambling"],
-				categories: ["gambling"],
-				reason: "Promosi kasino kripto sabrewin.com",
-				analysis: "Pesan menyertakan promosi kasino",
-				action: "delete_message",
-				authorId: "u-scammer",
-			})
-
-			const messages = [
-				{
-					id: "m-later",
-					guildId: "g1",
-					channelId: "c3",
-					threadId: null,
-					authorId: "u-scammer",
-					content: "Join sabrewin bonus!",
-					createdAt: "1794460010000",
-					attempts: 1,
-					username: "sam.",
-					metadata: null,
-					hasMedia: true,
-				},
-			]
-
-			const { result } = await (worker as any).analyze(messages)
-
-			// Moderation LLM is NEVER called: short-circuited!
-			expect(fakeLlm.calls).toBe(exact ? 0 : 1)
-			if (!exact) return
-
-			// Verdict is immediately deleted
-			expect(result.verdicts).toHaveLength(1)
-			expect(result.verdicts[0].status).toBe("deleted")
-			expect(result.verdicts[0].evidence).toContain(
-				`media_signature=${mediaSig}`,
-			)
-		},
-	)
+			}),
+		}))
+		const { result } = await (worker as any).analyze(messages)
+		expect(llm.requests[0].user).toContain('id="sharing"')
+		expect(llm.requests[0].user).toContain('id="no-promo"')
+		expect(result.verdicts.map((v: any) => v.status)).toEqual([
+			"clean",
+			"deleted",
+		])
+		expect(vision.calls).toBe(1)
+	})
 })

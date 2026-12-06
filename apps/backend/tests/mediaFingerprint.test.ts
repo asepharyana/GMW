@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import {
-	batchDedupeKey,
 	cleanMediaUrl,
 	computeAttachmentFingerprint,
 	computeEmojiFingerprint,
@@ -100,22 +99,6 @@ describe("mediaFingerprint", () => {
 		]
 		expect(mediaSignature(items)).toBe("meta:a.png:100|meta:b.png:200")
 		expect(mediaSignature([])).toBe("")
-	})
-
-	it("identifies identical broadcast messages for in-batch deduplication", () => {
-		const msg1 = { authorId: "u1", content: "Check this out!" }
-		const msg2 = { authorId: "u1", content: "  Check this out!  " }
-		const msg3 = { authorId: "u2", content: "Check this out!" }
-		const items = [{ url: "https://x/p.png", fingerprint: "meta:p.png:500" }]
-
-		const key1 = batchDedupeKey(msg1, items)
-		const key2 = batchDedupeKey(msg2, items)
-		const key3 = batchDedupeKey(msg3, items)
-
-		expect(key1).toBe("u1::check this out!::meta:p.png:500")
-		expect(key1).toBe(key2)
-		expect(key1).not.toBe(key3)
-		expect(batchDedupeKey(msg1, [])).toBeNull()
 	})
 })
 
