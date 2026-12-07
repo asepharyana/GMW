@@ -1,3 +1,10 @@
+## [1.14.3](https://github.com/MythEclipse/GMW/compare/v1.14.2...v1.14.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **moderation:** reset the name Discord actually shows, not just the username ([58aa23e](https://github.com/MythEclipse/GMW/commit/58aa23e9bcdb8e6fc5fb1c25c76c04ae6074ab3e))
+
 ## [1.14.2](https://github.com/MythEclipse/GMW/compare/v1.14.1...v1.14.2) (2026-12-07)
 
 ## [1.14.1](https://github.com/MythEclipse/GMW/compare/v1.14.0...v1.14.1) (2026-12-07)
