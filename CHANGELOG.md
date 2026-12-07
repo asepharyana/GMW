@@ -1,3 +1,10 @@
+## [1.15.2](https://github.com/MythEclipse/GMW/compare/v1.15.1...v1.15.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **memory:** raise the recall deadline above the measured latency ([ad8f3d2](https://github.com/MythEclipse/GMW/commit/ad8f3d2e15435b5f7ee5f2845c8d0a6bd6c33ee7))
+
 ## [1.15.1](https://github.com/MythEclipse/GMW/compare/v1.15.0...v1.15.1) (2026-12-07)
 
 
