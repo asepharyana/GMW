@@ -5226,6 +5226,50 @@ async function isGlobalUsernameOffensiveAI(username: string): Promise<boolean> {
 }
 
 /**
+ * Every name Discord could show for this member, in the order it shows them.
+ *
+ * A member with no server nickname is rendered by `globalName` (Discord's
+ * "display name") first, then `username`. `displayName` is the resolved value
+ * discord.js computes with the same precedence, and is included so a caller
+ * holding only that field still gets a check.
+ *
+ * De-duplicated and empties dropped: the same string in two fields would
+ * otherwise cost two model calls for one answer.
+ */
+export function displayNameFallbacks(member: {
+	user?: { globalName?: string | null; username?: string | null } | null
+	displayName?: string | null
+}): string[] {
+	const candidates = [
+		member.user?.globalName,
+		member.user?.username,
+		member.displayName,
+	].filter((n): n is string => typeof n === "string" && n.trim().length > 0)
+	return [...new Set(candidates.map((n) => n.trim()))]
+}
+
+/**
+ * The first name in `names` that `isOffensive` rejects, or null.
+ *
+ * Sequenced rather than parallel: these are fallbacks for the SAME member, so
+ * the first hit is enough and one answer saves the rest of the calls. Ordered by
+ * what Discord shows first, so the reported name is the one on screen.
+ *
+ * The predicate is a parameter so the ordering can be tested without a model.
+ * Its production default, `isGlobalUsernameOffensiveAI`, fails open — a broken
+ * model must not block a reset that has already happened.
+ */
+export async function firstOffensiveName(
+	names: readonly string[],
+	isOffensive: (name: string) => Promise<boolean> = isGlobalUsernameOffensiveAI,
+): Promise<string | null> {
+	for (const name of names) {
+		if (await isOffensive(name)) return name
+	}
+	return null
+}
+
+/**
  * Reset a member's server nickname to their global username
  * (`setNickname(null)` removes the custom nick). If the global username is
  * itself offensive it is replaced with a random one, so an offensive global
@@ -5303,19 +5347,38 @@ async function resetOffensiveNicknameOutcome(
 			return { outcome: "exempt_role" }
 		}
 		await member.setNickname(null, "[auto] nickname melanggar aturan server")
-		// The member now shows their global username. If that is also offensive,
-		// replace it so the filter cannot be circumvented that way.
+		// The member now shows their GLOBAL DISPLAY NAME, not their username.
+		// Discord's precedence for a member with no server nickname is:
+		//   globalName ("display name")  →  username  →  unknown
+		// and `globalName` is what everyone actually sees in chat.
+		//
+		// Checking only `username` is the production bug: user 448859881295052804
+		// has username "iqbalnetwork." but globalName "DICKYNSON.", so the reset
+		// cleared the server nick and the offensive word stayed on screen. It
+		// logged `reset_nickname` / "executed" six times for that member, and the
+		// name never changed once — the guard was reading the wrong field.
+		//
+		// So check EVERY name Discord could fall back to, not just one. If any of
+		// them is offensive, the member gets an explicit random nickname, which
+		// overrides both the cleared nick and the global name.
 		const refreshedMember = await guild.members.fetch(userId)
-		const globalUsername = refreshedMember.user?.username ?? ""
-		if (await isGlobalUsernameOffensiveAI(globalUsername)) {
+		const fallbackNames = displayNameFallbacks(refreshedMember)
+		const offendingFallback = await firstOffensiveName(fallbackNames)
+		if (offendingFallback) {
 			const randomName = generateRandomUsername()
 			await refreshedMember.setNickname(
 				randomName,
-				"[auto] global username juga melanggar, diganti random",
+				"[auto] nama tampilan global juga melanggar, diganti random",
 			)
 			autoDeleteManagerLogger.info(
-				{ messageId, guildId, userId, globalUsername, randomName },
-				"Global username also offensive — replaced with random username",
+				{
+					messageId,
+					guildId,
+					userId,
+					offendingName: offendingFallback,
+					randomName,
+				},
+				"Global display name also offensive — replaced with random username",
 			)
 		}
 		recentNicknameResets.set(cooldownKey, Date.now())
