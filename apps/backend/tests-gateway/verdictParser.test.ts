@@ -14,7 +14,7 @@ import {
 	normaliseAction,
 	parseVerdicts,
 	VERDICT_ACTIONS,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 describe("D10: a per-message defect must NOT fail the batch", () => {
 	// This is the 120x cost multiplier from the audit: one deferral sentence used

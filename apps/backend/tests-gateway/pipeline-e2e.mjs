@@ -9,7 +9,7 @@
  * Run:  node tests/pipeline-e2e.mjs      (needs scripts/dev-pg.sh start)
  */
 import pg from "pg"
-import { ModerationWorker } from "../src/plugins/ai-moderation.ts"
+import { ModerationWorker } from "../src/plugins/ai-moderation/index.ts"
 
 const DB =
 	process.env.TEST_DATABASE_URL ??

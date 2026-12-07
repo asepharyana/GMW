@@ -1,5 +1,5 @@
 import { cn } from "cn"
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import { MessageMedia } from "#/components/features/message-media"
 import { Badge, type TTone } from "#/components/ui/tone"
 import {
@@ -10,12 +10,7 @@ import {
 	verdictTone,
 } from "#/libs/ai-status"
 import { formatRelative, messageBody } from "#/libs/format"
-import {
-	pairLinksWithEmbeds,
-	readAttachments,
-	readEmbeds,
-	readStickers,
-} from "#/libs/message-metadata"
+import { readEmbeds, readMessageMedia } from "#/libs/message-metadata"
 import {
 	moderationAnalysis,
 	moderationTargets,
@@ -33,138 +28,56 @@ import type { IMessage, TVerdictStatus } from "#/libs/types"
  *
  * An unjudged message is visually neutral, never green.
  */
-/**
- * Render a message body, falling back to what the link-preview bot resolved.
- *
- * WHY THE FALLBACK EXISTS
- * `getDisplayContent()` runs at `messageCreate`, when Discord has not yet
- * produced the embed — so it returns `""` and the row is stored with an empty
- * `content`. The `messageUpdate` handler later writes the embed into
- * `metadata`, but it only ever rewrites `content` from the message's own text,
- * which is still empty. The card therefore rendered "Pesan kosong tanpa
- * konten apapun" for a post that plainly carried a Facebook photo, and the
- * model was asked to judge the same nothing.
- *
- * So when the body is empty, show the evidence that DOES exist: the resolved
- * embed's site, title and description, and the link itself. This is the same
- * pairing the prompt is given, so the dashboard and the model read the message
- * the same way.
- */
 function EmbeddedPreview({ message }: { message: IMessage }) {
-	const content = message.content.trim()
-	const pairs = useMemo(
-		() => pairLinksWithEmbeds(message.content, message.metadata),
-		[message.content, message.metadata],
-	)
+	const content = message.edited_content ?? message.content
+	const body = messageBody(content.trim())
+	const { attachments, stickers } = readMessageMedia(content, message.metadata)
 	const embeds = readEmbeds(message.metadata)
-	const attachments = readAttachments(message.metadata)
-	const stickers = readStickers(message.metadata)
-
-	// What the card must show when the author wrote nothing readable. A bare
-	// screenshot is the most common form this takes.
-	const hasMedia = attachments.length > 0 || stickers.length > 0
-
-	/*
-    `messageBody`, not the raw string. A moderator scanning the queue is
-    reading what someone WROTE, and Discord's own UI renders `**bold**`,
-    `[label](url)` and `<https://…>` as formatting — so showing the source
-    syntax makes the dashboard disagree with the app the message came from,
-    and pushes real content behind noise.
-
-    THE CHECK IS ON THE CLEANED BODY, NOT ON THE RAW `content`. That inversion
-    is the media-only-post bug, and the previous comment here got it backwards.
-    `getDisplayContent()` substitutes `[Attachment: file.png]` for a post whose
-    only payload is a picture, so `content` is NON-EMPTY even though the author
-    typed nothing. `messageBody()` strips that placeholder — correctly, it is a
-    gateway stand-in rather than author text — leaving `""`. Gating on the raw
-    string therefore took the body branch and rendered an empty paragraph for a
-    message that plainly carried a screenshot.
-
-    So: gate on what the READER would actually see. If the body cleans to
-    nothing, the media is the message. Cleanup never decides whether a message
-    exists, only whether there is text to show — and media and embeds render
-    alongside the body regardless, because a caption and its screenshot are one
-    message, not two.
-  */
-	const body = messageBody(content)
-
-	if (body.length > 0) {
-		return (
-			<>
+	return (
+		<>
+			{body && (
 				<p className="mt-2 text-base leading-relaxed break-words whitespace-pre-wrap text-ink">
 					{body}
 				</p>
-				{hasMedia && (
-					<MessageMedia attachments={attachments} stickers={stickers} />
-				)}
-			</>
-		)
-	}
-
-	// Media-only post, or one whose only text was the gateway's own placeholder.
-	// The picture IS the message — render it, and say nothing about the absence
-	// of a body.
-	if (hasMedia) {
-		return <MessageMedia attachments={attachments} stickers={stickers} />
-	}
-
-	// Nothing was posted, not even a link: a bare embed message.
-	if (pairs.length === 0 && embeds.length === 0) {
-		return (
-			<p className="mt-2 text-base break-words whitespace-pre-wrap text-ink-muted">
-				—
-			</p>
-		)
-	}
-
-	return (
-		<div className="mt-2 space-y-2">
-			<p className="text-micro text-ink-muted italic">
-				{pairs.length > 0
-					? "Link diposting tanpa teks — isi dari pratinjau bot:"
-					: "Pesan tanpa teks — isi dari embed:"}
-			</p>
-			{embeds.map((embed, index) => {
-				const pair = pairs[index]
-				return (
-					<div
-						key={`${embed.url ?? "embed"}-${index}`}
-						className="hud-card px-3 py-2.5"
-					>
-						{pair && (
-							<a
-								href={pair.resolvedUrl ?? pair.postedUrl}
-								target="_blank"
-								rel="noreferrer noopener"
-								className="block truncate font-mono text-micro text-ink-muted hover:text-ink hover:underline"
-							>
-								{pair.resolvedUrl ?? pair.postedUrl}
-							</a>
-						)}
-						{embed.provider?.name && (
-							<p className="field-label">{embed.provider.name}</p>
-						)}
-						{embed.title && (
-							<p className="text-sm font-medium break-words text-ink">
-								{embed.title}
-							</p>
-						)}
-						{embed.description && (
-							<p className="mt-0.5 text-xs break-words text-ink-muted line-clamp-4">
-								{embed.description}
-							</p>
-						)}
-						{embed.image && (
-							<img
-								src={embed.image}
-								alt=""
-								className="mt-1.5 max-h-48 rounded border border-hairline object-cover"
-							/>
-						)}
-					</div>
-				)
-			})}
-		</div>
+			)}
+			<MessageMedia attachments={attachments} stickers={stickers} />
+			{embeds.map(
+				(embed, index) =>
+					(embed.title || embed.description) && (
+						<div
+							key={`${embed.url ?? "embed"}-${index}`}
+							className="hud-card mt-2 px-3 py-2.5"
+						>
+							{embed.provider?.name && (
+								<p className="field-label">{embed.provider.name}</p>
+							)}
+							{embed.url && (
+								<a
+									href={embed.url}
+									target="_blank"
+									rel="noreferrer noopener"
+									className="block truncate font-mono text-micro text-ink-muted hover:underline"
+								>
+									{embed.url}
+								</a>
+							)}
+							{embed.title && (
+								<p className="text-sm font-medium break-words text-ink">
+									{embed.title}
+								</p>
+							)}
+							{embed.description && (
+								<p className="mt-0.5 text-xs break-words text-ink-muted line-clamp-4">
+									{embed.description}
+								</p>
+							)}
+						</div>
+					),
+			)}
+			{!body && !attachments.length && !stickers.length && !embeds.length && (
+				<p className="mt-2 text-ink-muted">—</p>
+			)}
+		</>
 	)
 }
 
@@ -268,7 +181,11 @@ export function MessageFeedCard({
 					)}
 
 					{(message.verdict_flags ?? [])
-						.filter((flag) => flag !== "analysis_separated")
+						.filter(
+							(flag) =>
+								flag !== "analysis_separated" &&
+								flag !== "linked_media_analyzed",
+						)
 						.slice(0, 3)
 						.map((flag) => (
 							<span key={flag} className="verdict-chip text-ink-muted">

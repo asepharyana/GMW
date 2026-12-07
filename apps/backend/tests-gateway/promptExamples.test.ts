@@ -11,7 +11,7 @@ import {
 	POLICY_VERSION,
 	parseVerdicts,
 	SYSTEM_RULES,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 test("every policy example has a complete, evidence-grounded parser-compatible result", () => {
 	const examples = EXAMPLES.split("INPUT: ").slice(1)

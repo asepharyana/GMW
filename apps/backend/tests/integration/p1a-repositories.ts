@@ -22,7 +22,7 @@ import {
 	termGlossaryCacheTable,
 	uiStateTable,
 } from "../../src/core/database/schema.js"
-import { ChatbotRepository } from "../../src/plugins/chatbot.js"
+import { ChatbotRepository } from "../../src/plugins/chatbot/index.js"
 import { HealthRepository } from "../../src/plugins/health.js"
 import {
 	UiStateRepository,

@@ -13,13 +13,13 @@
  */
 import { describe, expect, test } from "vitest"
 
-import { isEligibleForAutoDelete } from "../src/plugins/ai-moderation.js"
+import { isEligibleForAutoDelete } from "../src/plugins/ai-moderation/index.js"
 import {
 	formatLinkEvidenceForPrompt,
 	hasSuppressedEmbeds,
 	isLinkOnlyPost,
 	pairLinksWithEmbeds,
-} from "../src/plugins/message-capture.js"
+} from "../src/plugins/message-capture/index.js"
 
 /** Real payload shape captured from the `Embedded` bot in production. */
 const SUPPRESSED_BOT_METADATA = JSON.stringify({

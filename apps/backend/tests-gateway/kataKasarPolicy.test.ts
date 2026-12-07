@@ -19,7 +19,7 @@ import {
 	clearPromptCache,
 	EXAMPLES,
 	SYSTEM_RULES,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 const HARD_WORDS = [
 	"bangsat",

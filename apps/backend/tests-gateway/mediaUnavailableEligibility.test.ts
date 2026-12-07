@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, test } from "vitest"
-import { isEligibleForAutoDelete } from "../src/plugins/ai-moderation.js"
+import { isEligibleForAutoDelete } from "../src/plugins/ai-moderation/index.js"
 
 const msg = (over: Record<string, unknown> = {}) => ({
 	id: "1",
@@ -79,5 +79,31 @@ describe("media_unavailable is an evidence gate, not a verdict", () => {
 				verdict({ flags: [] }),
 			),
 		).toBe(true)
+	})
+})
+
+describe("direct media links use verified visual evidence", () => {
+	const content = "https://cdn.discordapp.com/attachments/1/2/image.gif"
+	test("allows a linked GIF violation after successful vision", () => {
+		expect(
+			isEligibleForAutoDelete(
+				msg({ content }),
+				verdict({ flags: ["linked_media_analyzed"] }),
+			),
+		).toBe(true)
+	})
+	test("keeps an unreadable GIF and an unresolved page protected", () => {
+		expect(
+			isEligibleForAutoDelete(
+				msg({ content }),
+				verdict({ flags: ["media_unavailable"] }),
+			),
+		).toBe(false)
+		expect(
+			isEligibleForAutoDelete(
+				msg({ content: "https://example.com/page" }),
+				verdict({ flags: ["linked_media_analyzed"] }),
+			),
+		).toBe(false)
 	})
 })

@@ -4,7 +4,7 @@ import { config } from "../core/config/index.js"
 import { createChildLogger } from "../core/logger/index.js"
 import { uploadToTele } from "../core/uploads/uploader.js"
 import { retryWithBackoff } from "../core/utils/index.js"
-import { messageStore } from "./message-capture.js"
+import { messageStore } from "./message-capture/index.js"
 
 // Attachment upload
 

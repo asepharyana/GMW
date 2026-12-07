@@ -26,8 +26,8 @@ import {
 	getDatabase,
 	initializeDatabase,
 } from "../../src/core/database/drizzle.js"
-import { executeTool } from "../../src/plugins/chatbot.js"
-import { DashboardRepository } from "../../src/plugins/dashboard.js"
+import { executeTool } from "../../src/plugins/chatbot/index.js"
+import { DashboardRepository } from "../../src/plugins/dashboard/index.js"
 import { MessagesRepository } from "../../src/plugins/messages.js"
 import { ModerationRepository } from "../../src/plugins/moderation.js"
 import { clearFixture, FIXTURE, seedFixture } from "./characterize-fixture.js"

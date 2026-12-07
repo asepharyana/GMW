@@ -100,12 +100,12 @@ authorises a deletion.
 
 ### Enforcement
 
-The enforcer (`startAutoDeleteEnforcer` in `plugins/ai-moderation.ts`) polls
-`verdicts` every 5s (bounded batch of 10), never the worker and never Redis, so
-the two halves stay decoupled: the gateway reads, the worker writes, neither
-waits on the other. A row is considered exactly
-once, recorded in a sentinel column on the verdict itself so the decision
-survives a restart and is visible on the dashboard.
+The enforcer (`startAutoDeleteEnforcer` in `plugins/ai-moderation/scheduler.ts`)
+polls `verdicts` every 5s (bounded batch of 10), never the worker and never
+Redis, so the two halves stay decoupled: the gateway reads, the worker writes,
+neither waits on the other. A row is considered exactly once, recorded in a
+sentinel column on the verdict itself so the decision survives a restart and is
+visible on the dashboard.
 
 Auto-delete has no dry-run and no disable switch, but it does have gates:
 
@@ -124,7 +124,9 @@ Auto-delete has no dry-run and no disable switch, but it does have gates:
 ### Enforcement follows the violation CATEGORY, not the model's opinion
 
 Which action a verdict gets is DERIVED (`actionForCategories` in
-`plugins/ai-moderation.ts`), never taken from the model's `action` field:
+`plugins/ai-moderation/parser.ts`), and eligibility (`isEligibleForAutoDelete`)
+is decided in `plugins/ai-moderation/eligibility.ts`. Neither reads the model's
+`action` field:
 
 - a category set made up entirely of NAME categories (`offensive_nickname`,
   `offensive_username`) is enforced on the NAME — nickname reset, message kept
@@ -157,9 +159,9 @@ the bot as the deleter.
 The commonest defect class in this codebase is not a bad model — it is
 evidence that was captured, stored, and never interpolated into the prompt.
 The rules, the few-shot examples, and the machine-checkable output contract all
-live in `plugins/ai-moderation.ts`. Nothing imports `OUTPUT_CONTRACT` at runtime
-— it is prose for the model — so the guard is the prompt-wiring tests, which
-assert the *captured prompt* actually carries the evidence:
+live in `plugins/ai-moderation/policy.ts`. Nothing imports `OUTPUT_CONTRACT` at
+runtime — it is prose for the model — so the guard is the prompt-wiring tests,
+which assert the *captured prompt* actually carries the evidence:
 `tests-gateway/linkEmbedEvidence.test.ts`,
 `tests-gateway/channelContextWiring.test.ts`,
 `tests-gateway/promptAuthorIdentity.test.ts`.
@@ -167,8 +169,8 @@ assert the *captured prompt* actually carries the evidence:
 When adding a new evidence source, follow the shape the link fix established:
 capture into `metadata`, add a `format*ForPrompt` helper next to the other
 capture→prompt helpers, **select the column in the claim query**, interpolate
-it, and add a rule block to `apps/backend/src/plugins/ai-moderation.ts` — then
-assert on the *prompt*, because a unit test on the formatter alone passes while
+it, and add a rule block to `apps/backend/src/plugins/ai-moderation/policy.ts`
+— then assert on the *prompt*, because a unit test on the formatter alone passes while
 the feature stays inert.
 
 ---
@@ -187,14 +189,15 @@ apps/
         events/  redis/  metrics/  discord/  uploads/
         orpc/                      mutation guard + shared input builders
         plugins.ts                 typed service/router composition
-      plugins/                     one .ts file per feature
+      plugins/                     one file or one directory per feature
         index.ts                   explicit RPC plugin registry
-        dashboard.ts               routes, service, repository, insights
+        dashboard/                 routes, service, repository, insights
         messages.ts                routes, schemas, service, repository
-        moderation.ts  chatbot.ts  config.ts  ui-state.ts
+        moderation.ts  config.ts  ui-state.ts
+        chatbot/                   routes, service, tools, repository, schemas
         health.ts                  HTTP health/status/metrics routes
-        ai-moderation.ts           policy, verdicts, enforcement and worker
-        message-capture.ts         Discord capture and persistence
+        ai-moderation/             policy, verdicts, enforcement and worker
+        message-capture/           Discord capture and persistence
         retention.ts  monitor.ts   cleanup, digest, pipeline metrics, queue status
         attachment-upload.ts       Telegram upload of captured media
       app/                         runtime composition and transport wiring
@@ -229,9 +232,29 @@ repositories, schemas, pure rules and procedures in the same file as the
 service that owns them. No legacy layer directories or compatibility re-exports
 remain.
 
-Each plugin lives entirely in `plugins/<feature>.ts`, including its routes,
-service, repository, schemas, helpers and public exports. RPC plugins export a
-plugin object with `createService(context)` and `createRouter(service)`. Add it
+A plugin is either one flat module (`plugins/<feature>.ts`) or one directory
+with an `index.ts` public surface (`plugins/<feature>/`). Both are the same
+thing: one feature owning its routes, service, repository, schemas and helpers.
+The directory form exists for the four features whose single file crossed a
+thousand lines, and its internal split follows one rule — a module may only
+import a sibling inside its own feature, never reach into another feature's
+internals. `plugins/ai-moderation/` is the reference:
+
+    llm.ts  policy.ts  parser.ts  fingerprint.ts      no database, no Discord I/O
+    eligibility.ts  audit.ts  logging.ts               pure rules
+    vision-cache.ts  vision.ts                         media description
+    worker-context.ts  worker-claim.ts  worker-analyze.ts
+    worker-persist.ts  worker-failure.ts  worker-run.ts  worker-loop.ts
+                                                       one step per module
+    actions.ts  scheduler.ts  notifier.ts  startup.ts  background features
+    index.ts                                           the public surface
+
+`worker-context.ts` holds the worker's fields and its three thin entry points
+(`start`, `stop`, `runOnce`); every step the loop takes is an exported function
+over that context, so the loop can be read without scrolling a 1 300-line class.
+
+RPC plugins export a plugin object with `createService(context)` and
+`createRouter(service)`. Add it
 once to `plugins/index.ts`; the typed registry constructs its service after
 database initialization and exposes its procedures over both
 HTTP and WebSocket `/trpc`. Importing a plugin opens no database connection and

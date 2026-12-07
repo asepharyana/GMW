@@ -20,7 +20,7 @@ import {
 	buildSystemPrompt,
 	createDefaultGateway,
 	isEligibleForAutoDelete,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 const gateway = createDefaultGateway()
 const system = buildSystemPrompt({ mode: "text" })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { tools } from "../src/plugins/chatbot.js"
+import { tools } from "../src/plugins/chatbot/index.js"
 
 const names = tools.map((t) => t.function.name)
 

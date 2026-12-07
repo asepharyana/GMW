@@ -4,12 +4,12 @@ import type { Logger } from "../../core/logger/index.js"
 import {
 	startVerdictNotifier,
 	stopVerdictNotifier,
-} from "../../plugins/ai-moderation.js"
+} from "../../plugins/ai-moderation/index.js"
 import {
 	registerMessageCapture,
 	setEventBroadcaster as setMessageCaptureEventBroadcaster,
 	setModerationEventBroadcaster,
-} from "../../plugins/message-capture.js"
+} from "../../plugins/message-capture/index.js"
 import {
 	startDigestScheduler,
 	startQueueStatusPublisher,

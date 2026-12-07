@@ -17,8 +17,8 @@ const {
 	nextAutoDeleteState,
 	startAutoDeleteEnforcer,
 	stopAutoDeleteEnforcer,
-} = await import("../src/plugins/ai-moderation.js")
-const { MessagesCrud } = await import("../src/plugins/message-capture.js")
+} = await import("../src/plugins/ai-moderation/index.js")
+const { MessagesCrud } = await import("../src/plugins/message-capture/index.js")
 let isolation: IsolatedPool | null = null
 let serial = 0
 beforeAll(async () => {

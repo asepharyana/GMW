@@ -91,7 +91,9 @@ async function compare(
 const { initializeDatabase, getDatabase, closeDrizzleDatabase } = await import(
 	"../src/core/database/drizzle.ts"
 )
-const { DashboardRepository } = await import("../src/plugins/dashboard.ts")
+const { DashboardRepository } = await import(
+	"../src/plugins/dashboard/index.ts"
+)
 
 try {
 	await initializeDatabase()

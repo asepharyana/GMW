@@ -8,8 +8,8 @@ vi.mock("../src/core/database/drizzle.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../src/core/database/drizzle.js")>()),
 	getDatabase: () => boundary.db,
 }))
-const { executeTool } = await import("../src/plugins/chatbot.js")
-const { MessagesCrud } = await import("../src/plugins/message-capture.js")
+const { executeTool } = await import("../src/plugins/chatbot/index.js")
+const { MessagesCrud } = await import("../src/plugins/message-capture/index.js")
 let isolation: IsolatedPool | null = null
 beforeAll(async () => {
 	isolation = await tryCreateIsolatedPool("chat_scope_attachments")

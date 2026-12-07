@@ -8,7 +8,7 @@
  * Run: LOG_LEVEL=debug bun tests/trace-e2e.mjs
  */
 import pg from "pg"
-import { ModerationWorker } from "../src/plugins/ai-moderation.ts"
+import { ModerationWorker } from "../src/plugins/ai-moderation/index.ts"
 
 const DB =
 	process.env.TEST_DATABASE_URL ??

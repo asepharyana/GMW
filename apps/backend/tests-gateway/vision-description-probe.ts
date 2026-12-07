@@ -10,7 +10,7 @@
  */
 import pg from "pg"
 import { config } from "../src/core/config/index.js"
-import { createDefaultGateway } from "../src/plugins/ai-moderation.js"
+import { createDefaultGateway } from "../src/plugins/ai-moderation/index.js"
 
 // Same constant the worker uses. Read from source so this test cannot drift
 // away from what production actually sends.

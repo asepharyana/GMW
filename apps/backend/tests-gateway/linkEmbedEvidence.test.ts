@@ -32,13 +32,13 @@ import {
 	clearPromptCache,
 	isEligibleForAutoDelete,
 	LINK_RULES,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 import {
 	extractPostedUrls,
 	formatLinkEvidenceForPrompt,
 	isLinkOnlyPost,
 	pairLinksWithEmbeds,
-} from "../src/plugins/message-capture.js"
+} from "../src/plugins/message-capture/index.js"
 
 /**
  * The captured `messages.metadata` for a resolved Facebook share.

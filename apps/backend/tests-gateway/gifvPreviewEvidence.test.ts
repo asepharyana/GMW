@@ -29,8 +29,8 @@ import {
 	buildSystemPrompt,
 	clearPromptCache,
 	LINK_RULES,
-} from "../src/plugins/ai-moderation.js"
-import { formatLinkEvidenceForPrompt } from "../src/plugins/message-capture.js"
+} from "../src/plugins/ai-moderation/index.js"
+import { formatLinkEvidenceForPrompt } from "../src/plugins/message-capture/index.js"
 
 const KLIPY_URL = "https://klipy.com/gifs/hot-guy-18"
 

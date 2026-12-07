@@ -242,6 +242,8 @@ export function attachmentKindLabel(
 		.pop()
 		?.toLowerCase()
 	if (ext && VIDEO_EXTENSIONS.includes(ext)) return "video"
+	if (ext && ["mp3", "ogg", "wav", "m4a", "flac", "aac"].includes(ext))
+		return "audio"
 	return "file"
 }
 
@@ -329,4 +331,57 @@ export function pairLinksWithEmbeds(
 		next += 1
 	}
 	return pairs
+}
+
+/** Media URLs posted as text or resolved by Discord still carry visual evidence. */
+export function readMessageMedia(
+	content: string,
+	metadata: string | null | undefined,
+): { attachments: IAttachmentEvidence[]; stickers: IStickerEvidence[] } {
+	const parsed = parseMessageMetadata(metadata)
+	const attachments = [...parsed.attachments]
+	const seen = new Set(attachments.map((a) => a.url))
+	const add = (url: string | null, contentType: string | null = null) => {
+		if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) return
+		const attachment: IAttachmentEvidence = {
+			id: url,
+			name: url.split("?")[0].split("/").pop() || "Media",
+			url,
+			contentType,
+			size: 0,
+		}
+		if (
+			!contentType &&
+			!isRenderableAttachment(attachment) &&
+			attachmentKindLabel(attachment) === "file"
+		)
+			return
+		seen.add(url)
+		attachments.push(attachment)
+	}
+	for (const url of extractPostedUrls(content)) add(url)
+	for (const embed of parsed.embeds) {
+		if (embed.video?.url) add(embed.video.url, "video/mp4")
+		else add(embed.image || embed.thumbnail, "image/png")
+	}
+	const stickers = [...parsed.stickers]
+	try {
+		const root = JSON.parse(metadata || "{}")
+		if (Array.isArray(root.customEmojis)) {
+			for (const emoji of root.customEmojis) {
+				if (typeof emoji?.url !== "string" || !/^https?:\/\//i.test(emoji.url))
+					continue
+				if (stickers.some((s) => s.url === emoji.url)) continue
+				stickers.push({
+					id: String(emoji.id),
+					name: String(emoji.name || "Emoji"),
+					url: emoji.url,
+					format: null,
+				})
+			}
+		}
+	} catch {
+		/* Old or malformed metadata carries no custom emoji. */
+	}
+	return { attachments, stickers }
 }

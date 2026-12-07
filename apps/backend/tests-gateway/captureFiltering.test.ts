@@ -9,7 +9,7 @@ import {
 	AttachmentTooLargeError,
 	downloadDiscordAttachment,
 } from "../src/plugins/attachment-upload.js"
-import { shouldCaptureMessageLocation } from "../src/plugins/message-capture.js"
+import { shouldCaptureMessageLocation } from "../src/plugins/message-capture/index.js"
 
 describe("attachment download is bounded", () => {
 	it("refuses an oversized file from content-length, before buffering", async () => {

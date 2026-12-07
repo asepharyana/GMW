@@ -15,7 +15,7 @@ import {
 	readQueryArg,
 	readSearchTermsArg,
 	searchPatterns,
-} from "../src/plugins/chatbot.js"
+} from "../src/plugins/chatbot/index.js"
 
 describe("readQueryArg", () => {
 	test("recognizes a direct person lookup without routing role questions", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest"
-import type { ChatbotRepository } from "../src/plugins/chatbot.js"
-import { ChatbotService, executeTool } from "../src/plugins/chatbot.js"
+import type { ChatbotRepository } from "../src/plugins/chatbot/index.js"
+import { ChatbotService, executeTool } from "../src/plugins/chatbot/index.js"
 
 /**
  * These tests drive the real agent loop through the Vercel AI SDK, so what is

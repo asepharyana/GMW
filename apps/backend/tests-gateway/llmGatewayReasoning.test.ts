@@ -9,7 +9,7 @@
  * everything there.
  */
 import { describe, expect, test } from "vitest"
-import { splitChunkText } from "../src/plugins/ai-moderation.js"
+import { splitChunkText } from "../src/plugins/ai-moderation/index.js"
 
 describe("splitChunkText", () => {
 	test("content and reasoning are separated", () => {

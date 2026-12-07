@@ -25,11 +25,11 @@ import {
 	buildSystemPrompt,
 	clearPromptCache,
 	HISTORY_RULES,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 import {
 	extractPromptAuthor,
 	formatAuthorForPrompt,
-} from "../src/plugins/message-capture.js"
+} from "../src/plugins/message-capture/index.js"
 
 // ─── Identity mapping ────────────────────────────────────────────────────────
 

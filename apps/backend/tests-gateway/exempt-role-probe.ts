@@ -17,7 +17,7 @@ import { readFileSync } from "node:fs"
 import {
 	holdsExemptRole,
 	isEligibleForAutoDelete,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 interface ProdRow {
 	id: string

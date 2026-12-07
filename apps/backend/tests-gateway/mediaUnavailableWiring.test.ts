@@ -16,12 +16,12 @@
 
 import type pg from "pg"
 import { expect, test } from "vitest"
-import type { LlmGateway } from "../src/plugins/ai-moderation.js"
+import type { LlmGateway } from "../src/plugins/ai-moderation/index.js"
 import {
 	buildSystemPrompt,
 	clearPromptCache,
 	ModerationWorker,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
 
 let pool: pg.Pool

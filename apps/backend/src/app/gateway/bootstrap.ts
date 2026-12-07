@@ -21,7 +21,7 @@ import { createChildLogger, DEBUG_VERBOSE } from "../../core/logger/index.js"
 import {
 	startAutoDeleteEnforcer,
 	stopAutoDeleteEnforcer,
-} from "../../plugins/ai-moderation.js"
+} from "../../plugins/ai-moderation/index.js"
 import { registerPipelineMetrics } from "../../plugins/monitor.js"
 import { buildRetentionDeps } from "../composition.js"
 import { startGatewayLifecycle } from "./lifecycle.js"

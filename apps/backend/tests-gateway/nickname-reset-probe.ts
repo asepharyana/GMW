@@ -20,7 +20,7 @@
  *   node_modules/.bin/tsx scripts/probe-nickname-manager.ts ~/rows.json
  */
 import { readFileSync } from "node:fs"
-import { attemptAutoDeleteFlaggedMessage } from "../src/plugins/ai-moderation.js"
+import { attemptAutoDeleteFlaggedMessage } from "../src/plugins/ai-moderation/index.js"
 
 interface ProdRow {
 	id: string

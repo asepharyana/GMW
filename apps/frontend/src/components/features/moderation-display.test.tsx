@@ -170,3 +170,49 @@ describe("scope labels before portal items mount", () => {
 		expect(text(html)).not.toContain("__all__")
 	})
 })
+
+describe("linked and embedded media previews", () => {
+	it("renders a bare Discord GIF URL without attachment metadata", () => {
+		const url =
+			"https://cdn.discordapp.com/attachments/1/2/twitter_2127037866723496403.gif"
+		const html = renderToStaticMarkup(
+			<MessageFeedCard message={message({ content: url })} now={2000} />,
+		)
+		expect(html).toContain(`<img`)
+		expect(html).toContain(`src="${url}"`)
+	})
+	it("renders an embed alongside text and custom emoji", () => {
+		const html = renderToStaticMarkup(
+			<MessageFeedCard
+				message={message({
+					content: "Lihat ini",
+					metadata: JSON.stringify({
+						embeds: [{ title: "Foto", image: "https://example.com/photo.png" }],
+						customEmojis: [
+							{
+								id: "123",
+								name: "OguriAnnoyed",
+								url: "https://cdn.discordapp.com/emojis/123.png",
+							},
+						],
+					}),
+				})}
+				now={2000}
+			/>,
+		)
+		expect(html).toContain("Lihat ini")
+		expect(html).toContain('src="https://example.com/photo.png"')
+		expect(html).toContain('alt="OguriAnnoyed"')
+	})
+	it("renders a posted video with playback controls", () => {
+		const html = renderToStaticMarkup(
+			<MessageFeedCard
+				message={message({ content: "https://example.com/movie.mp4" })}
+				now={2000}
+			/>,
+		)
+		expect(html).toContain(
+			'<video src="https://example.com/movie.mp4" controls="" preload="none"',
+		)
+	})
+})

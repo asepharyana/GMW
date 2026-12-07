@@ -25,7 +25,7 @@ import { describe, expect, test } from "vitest"
 import {
 	displayNameFallbacks,
 	firstOffensiveName,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 describe("displayNameFallbacks", () => {
 	test("checks the global display name BEFORE the username", () => {

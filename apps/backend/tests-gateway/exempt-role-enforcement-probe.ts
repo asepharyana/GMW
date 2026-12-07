@@ -27,7 +27,7 @@
  *   node_modules/.bin/tsx tests-gateway/exempt-role-enforcement-probe.ts ~/rows.json
  */
 import { readFileSync } from "node:fs"
-import { attemptAutoDeleteFlaggedMessage } from "../src/plugins/ai-moderation.js"
+import { attemptAutoDeleteFlaggedMessage } from "../src/plugins/ai-moderation/index.js"
 
 interface ProdRow {
 	id: string

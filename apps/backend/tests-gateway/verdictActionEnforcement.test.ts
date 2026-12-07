@@ -47,9 +47,9 @@ const { moderationActions } = vi.hoisted(() => ({
 	moderationActions: [] as Array<Record<string, unknown>>,
 }))
 
-vi.mock("../src/plugins/message-capture.js", async (importOriginal) => ({
+vi.mock("../src/plugins/message-capture/index.js", async (importOriginal) => ({
 	...(await importOriginal<
-		typeof import("../src/plugins/message-capture.js")
+		typeof import("../src/plugins/message-capture/index.js")
 	>()),
 	messageStore: {
 		async createModerationAction(action: Record<string, unknown>) {
@@ -63,10 +63,11 @@ vi.mock("../src/plugins/message-capture.js", async (importOriginal) => ({
 }))
 
 const { attemptAutoDeleteFlaggedMessage } = await import(
-	"../src/plugins/ai-moderation.js"
+	"../src/plugins/ai-moderation/index.js"
 )
-type VerdictLike = import("../src/plugins/ai-moderation.js").VerdictLike
-type AutoDeleteInput = import("../src/plugins/ai-moderation.js").AutoDeleteInput
+type VerdictLike = import("../src/plugins/ai-moderation/index.js").VerdictLike
+type AutoDeleteInput =
+	import("../src/plugins/ai-moderation/index.js").AutoDeleteInput
 
 /**
  * `messages.metadata` is a TEXT column, so the real enforcer receives a JSON

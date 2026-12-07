@@ -14,7 +14,7 @@ import {
 	getMessageLocation,
 	getMessageMetadata,
 	parseRichMessageMetadata,
-} from "../src/plugins/message-capture.js"
+} from "../src/plugins/message-capture/index.js"
 
 /**
  * A discord.js `Collection`-alike: a real Map, because the code calls

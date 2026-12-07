@@ -13,7 +13,7 @@ import {
 	NICKNAME_SYSTEM_PROMPT,
 	nextAutoDeleteState,
 	type ParseBatchResult,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 const base: ClaimedMessage = {
 	id: "m1",

@@ -12,9 +12,9 @@ vi.mock("../src/core/database/drizzle.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../src/core/database/drizzle.js")>()),
 	getDatabase: () => ({ execute: boundary.execute }),
 }))
-vi.mock("../src/plugins/message-capture.js", async (importOriginal) => ({
+vi.mock("../src/plugins/message-capture/index.js", async (importOriginal) => ({
 	...(await importOriginal<
-		typeof import("../src/plugins/message-capture.js")
+		typeof import("../src/plugins/message-capture/index.js")
 	>()),
 	messageStore: {
 		updateMessageAsDeleted: boundary.deleted,
@@ -22,7 +22,7 @@ vi.mock("../src/plugins/message-capture.js", async (importOriginal) => ({
 	},
 }))
 const { startAutoDeleteEnforcer, stopAutoDeleteEnforcer } = await import(
-	"../src/plugins/ai-moderation.js"
+	"../src/plugins/ai-moderation/index.js"
 )
 afterEach(async () => {
 	await stopAutoDeleteEnforcer()

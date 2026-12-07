@@ -3,7 +3,7 @@ import {
 	buildLeaderboards,
 	type ChannelLeaderboardAggregate,
 	type UserLeaderboardAggregate,
-} from "../src/plugins/dashboard.js"
+} from "../src/plugins/dashboard/index.js"
 
 /**
  * The dashboard's leaderboards are the only place the app names individual

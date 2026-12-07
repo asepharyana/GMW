@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
@@ -32,14 +32,34 @@ function dependencies(file: string): string[] {
 }
 
 describe("core and feature boundaries", () => {
-	it("stores every plugin in one flat TypeScript module", () => {
+	/**
+	 * A plugin is either one flat module (`monitor.ts`) or one directory with an
+	 * `index.ts` public surface (`ai-moderation/index.ts`). The directory form
+	 * exists because a 6.5k-line module is not reviewable; it is the same
+	 * feature, split by responsibility, not a new layer.
+	 */
+	it("names every plugin module or directory in kebab-case", () => {
 		const entries = readdirSync(join(sourceRoot, "plugins"), {
 			withFileTypes: true,
 		})
-		expect(entries.filter((entry) => entry.isDirectory())).toEqual([])
 		expect(
 			entries
-				.filter((entry) => !/^[a-z][a-z0-9-]*\.ts$/.test(entry.name))
+				.filter((entry) => !/^[a-z][a-z0-9-]*(\.ts)?$/.test(entry.name))
+				.map((entry) => entry.name),
+		).toEqual([])
+	})
+
+	it("gives every plugin directory an index.ts public surface", () => {
+		const directories = readdirSync(join(sourceRoot, "plugins"), {
+			withFileTypes: true,
+		}).filter((entry) => entry.isDirectory())
+		expect(directories.length).toBeGreaterThan(0)
+		expect(
+			directories
+				.filter(
+					(entry) =>
+						!existsSync(join(sourceRoot, "plugins", entry.name, "index.ts")),
+				)
 				.map((entry) => entry.name),
 		).toEqual([])
 	})

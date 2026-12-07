@@ -26,7 +26,7 @@ import {
 	type MessageLike,
 	parseStringList,
 	type VerdictLike,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 function msg(overrides: Partial<MessageLike> = {}): MessageLike {
 	return {

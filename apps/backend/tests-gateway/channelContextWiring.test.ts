@@ -11,14 +11,14 @@
 
 import type pg from "pg"
 import { expect, test } from "vitest"
-import type { LlmGateway } from "../src/plugins/ai-moderation.js"
+import type { LlmGateway } from "../src/plugins/ai-moderation/index.js"
 import {
 	buildSystemPrompt,
 	CHANNEL_CONTEXT_RULES,
 	clearPromptCache,
 	ModerationWorker,
-} from "../src/plugins/ai-moderation.js"
-import { formatChannelContextForPrompt } from "../src/plugins/message-capture.js"
+} from "../src/plugins/ai-moderation/index.js"
+import { formatChannelContextForPrompt } from "../src/plugins/message-capture/index.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
 import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 

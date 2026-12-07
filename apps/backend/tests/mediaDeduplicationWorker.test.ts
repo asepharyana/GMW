@@ -1,11 +1,11 @@
 import type { Pool } from "pg"
 import { describe, expect, it } from "vitest"
-import type { LlmRequest } from "../src/plugins/ai-moderation.js"
+import type { LlmRequest } from "../src/plugins/ai-moderation/index.js"
 import {
 	DEFAULT_WORKER_CONFIG,
 	ModerationWorker,
 	NICKNAME_SYSTEM_PROMPT,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 function makeFakePool(
 	attachments: Array<{
@@ -296,5 +296,67 @@ describe("Media deduplication in ModerationWorker", () => {
 			"deleted",
 		])
 		expect(vision.calls).toBe(1)
+	})
+})
+
+describe("linked media reaches vision and moderation", () => {
+	it.each([
+		[
+			"https://cdn.discordapp.com/attachments/1206217214274048050/1576608033948311822/twitter_2127037866723496403.gif",
+			null,
+		],
+		[
+			"https://example.com/post",
+			JSON.stringify({
+				embeds: [
+					{
+						url: "https://example.com/post",
+						image: "https://example.com/photo.png",
+						fields: [],
+					},
+				],
+			}),
+		],
+	])("analyzes %s without attachment rows", async (content, metadata) => {
+		const llm = makeScriptedGateway(
+			JSON.stringify({
+				results: [
+					{
+						message_id: "linked",
+						status: "clean",
+						categories: [],
+						flags: ["link_preview_unavailable"],
+						analysis: "Foto bunga.",
+					},
+				],
+			}),
+		)
+		const vision = makeScriptedGateway('["Foto bunga."]')
+		const worker = new ModerationWorker(
+			makeFakePool(),
+			llm,
+			{ contextWindow: 0 },
+			vision,
+		)
+		const { result } = await (worker as any).analyze([
+			{
+				id: "linked",
+				guildId: "g",
+				channelId: "c",
+				authorId: "u",
+				content,
+				metadata,
+				createdAt: Date.now(),
+				attempts: 1,
+				hasMedia: false,
+			},
+		])
+		expect(vision.calls).toBe(1)
+		expect(vision.requests[0].images).toEqual([
+			{ url: metadata ? "https://example.com/photo.png" : content },
+		])
+		expect(llm.requests[0].user).toContain("Foto bunga.")
+		expect(result.verdicts[0].flags).toContain("linked_media_analyzed")
+		expect(result.verdicts[0].flags).not.toContain("link_preview_unavailable")
 	})
 })

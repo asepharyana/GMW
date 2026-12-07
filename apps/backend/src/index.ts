@@ -48,7 +48,7 @@ import { connectDatabase } from "./core/database/connect.js"
 import { closeDrizzleDatabase } from "./core/database/drizzle.js"
 import { createChildLogger } from "./core/logger/index.js"
 import { stopRedisBridge as stopEventBridge } from "./core/redis/redis-bridge.js"
-import { startModerationWorker } from "./plugins/ai-moderation.js"
+import { startModerationWorker } from "./plugins/ai-moderation/index.js"
 
 const logger = createChildLogger("gmw")
 

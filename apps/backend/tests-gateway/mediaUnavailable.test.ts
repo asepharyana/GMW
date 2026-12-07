@@ -20,7 +20,7 @@ import {
 	buildSystemPrompt,
 	clearPromptCache,
 	MEDIA_RULES,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 function flatten(text: string): string {
 	return text.replace(/\s+/g, " ")

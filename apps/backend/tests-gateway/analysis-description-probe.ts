@@ -17,7 +17,7 @@
 import {
 	buildSystemPrompt,
 	createDefaultGateway,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 const BOILERPLATE = [
 	"tidak mengandung unsur pelanggaran",

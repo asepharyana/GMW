@@ -22,8 +22,8 @@
  * tests nickname behaviour must script its own answer instead.
  */
 
-import type { LlmRequest } from "../src/plugins/ai-moderation.js"
-import { NICKNAME_SYSTEM_PROMPT } from "../src/plugins/ai-moderation.js"
+import type { LlmRequest } from "../src/plugins/ai-moderation/index.js"
+import { NICKNAME_SYSTEM_PROMPT } from "../src/plugins/ai-moderation/index.js"
 
 /**
  * A clean nickname verdict for every `<nickname message_id="…">` in `req.user`,

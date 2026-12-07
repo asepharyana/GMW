@@ -21,7 +21,10 @@ import {
 	parseLenientJson,
 	parseLenientJsonValue,
 } from "../src/core/utils/lenientJson.js"
-import { normaliseStatus, parseVerdicts } from "../src/plugins/ai-moderation.js"
+import {
+	normaliseStatus,
+	parseVerdicts,
+} from "../src/plugins/ai-moderation/index.js"
 
 /** Parse one raw reply for the two ids every case in this file uses. */
 function parse(raw: string) {

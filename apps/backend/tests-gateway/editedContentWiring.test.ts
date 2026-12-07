@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "vitest"
-import { ModerationWorker } from "../src/plugins/ai-moderation.js"
+import { ModerationWorker } from "../src/plugins/ai-moderation/index.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
 import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 

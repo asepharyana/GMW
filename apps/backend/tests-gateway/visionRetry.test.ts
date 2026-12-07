@@ -16,7 +16,7 @@ import {
 	type LlmRequest,
 	type MediaItem,
 	MediaVisionCacheService,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 /** No database: the cache service tolerates a null pool. */
 function cache(): MediaVisionCacheService {

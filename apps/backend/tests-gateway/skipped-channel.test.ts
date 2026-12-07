@@ -27,8 +27,11 @@
 
 import type pg from "pg"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
-import type { LlmGateway, LlmRequest } from "../src/plugins/ai-moderation.js"
-import { ModerationWorker } from "../src/plugins/ai-moderation.js"
+import type {
+	LlmGateway,
+	LlmRequest,
+} from "../src/plugins/ai-moderation/index.js"
+import { ModerationWorker } from "../src/plugins/ai-moderation/index.js"
 
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
 import { nicknameFixtureVerdict } from "./nicknameFixture.js"

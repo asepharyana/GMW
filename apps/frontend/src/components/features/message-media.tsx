@@ -29,12 +29,6 @@ import {
  * So the image was captured, stored, and never shown. This component is the
  * missing render.
  *
- * WHAT IT DELIBERATELY DOES NOT DO
- * No video or audio element. This is a moderation evidence surface: a moderator
- * needs to see the frame, judge it and move on, and an inline player per feed
- * row costs bandwidth and layout for no decision value. Non-renderable
- * attachments become a file chip linking to the original instead.
- *
  * The images are plain `<img>` off `cdn.discordapp.com`, matching the avatar
  * treatment already in `MessageFeedCard`: a Vite SPA has no image optimizer to
  * route them through, and the CDN already serves resized derivatives.
@@ -248,15 +242,27 @@ function MediaImage({
 /**
  * A non-image attachment: video, audio, or a plain file.
  *
- * Links to the original rather than embedding it, and carries the size and
- * dimensions so a moderator can tell a 4 MB video from a 3 KB text file without
- * opening either.
+ * Video and audio use native controls; other files link to the original.
  */
 function FileChip({ attachment }: { attachment: IAttachmentEvidence }) {
 	const kind = attachmentKindLabel(attachment)
 	const Icon = kind === "video" ? Play : kind === "audio" ? FileAudio : FileText
 	const label = attachment.description?.trim() || attachment.name
 
+	if (kind === "video")
+		return (
+			<video
+				src={attachment.url}
+				controls
+				preload="none"
+				aria-label={label}
+				className="max-h-72 max-w-full rounded-md border border-hairline"
+			/>
+		)
+	if (kind === "audio")
+		return (
+			<audio src={attachment.url} controls preload="none" aria-label={label} />
+		)
 	return (
 		<a
 			href={attachment.url}

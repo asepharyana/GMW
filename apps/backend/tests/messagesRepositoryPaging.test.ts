@@ -5,8 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { UseCases } from "../src/app/composition.js"
 import { buildRouter } from "../src/app/orpc/router.js"
 import { decodeCursor } from "../src/core/utils/pagination.js"
-import { claimUnenforced } from "../src/plugins/ai-moderation.js"
-import { MessagesCrud } from "../src/plugins/message-capture.js"
+import { claimUnenforced } from "../src/plugins/ai-moderation/index.js"
+import { MessagesCrud } from "../src/plugins/message-capture/index.js"
 import { MessagesRepository, MessagesService } from "../src/plugins/messages.js"
 import {
 	ModerationRepository,

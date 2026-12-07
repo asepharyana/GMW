@@ -20,8 +20,8 @@
  * invokes when a tool input fails schema validation.
  */
 import { describe, expect, test } from "vitest"
-import type { ChatbotRepository } from "../src/plugins/chatbot.js"
-import { ChatbotService } from "../src/plugins/chatbot.js"
+import type { ChatbotRepository } from "../src/plugins/chatbot/index.js"
+import { ChatbotService } from "../src/plugins/chatbot/index.js"
 
 function service(): ChatbotService {
 	// repairToolCall never touches the repository; an empty object is enough

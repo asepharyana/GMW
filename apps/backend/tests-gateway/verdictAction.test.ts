@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest"
-import { normaliseAction, parseVerdicts } from "../src/plugins/ai-moderation.js"
+import {
+	normaliseAction,
+	parseVerdicts,
+} from "../src/plugins/ai-moderation/index.js"
 
 /**
  * `action` is the field the model uses to say WHICH enforcement should happen.

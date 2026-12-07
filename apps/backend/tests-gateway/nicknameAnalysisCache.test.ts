@@ -8,7 +8,7 @@ import {
 	ModerationWorker,
 	NICKNAME_SYSTEM_PROMPT,
 	type ParseBatchResult,
-} from "../src/plugins/ai-moderation.js"
+} from "../src/plugins/ai-moderation/index.js"
 
 function message(id = "m1", nickname = "Budi"): ClaimedMessage {
 	return {
