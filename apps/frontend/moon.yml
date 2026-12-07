@@ -101,8 +101,7 @@ tasks:
   # task reads. Colocated `src/**/*.test.{ts,tsx}` is covered by `@globs(ts)`.
   #
   # `vitest run` not `vitest`: one shot, no watch, so CI and `moon run :test`
-  # terminate. A vacuous pass (zero tests) is currently the expected result —
-  # the harness is wired up ahead of the tests themselves.
+  # terminate.
   test:
     inputs:
       - '@globs(ts)'
