@@ -20,7 +20,7 @@ import type { IGuild, ITextChannel } from "#/libs/types"
  * because every Select here passes an `items` map (see below) so the trigger
  * renders the human label.
  */
-export const ALL_CHANNELS = "__all__"
+const ALL_CHANNELS = "__all__"
 
 /**
  * Guild + channel pickers, built on the shadcn `Select` primitive.

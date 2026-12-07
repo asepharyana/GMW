@@ -20,7 +20,7 @@ interface IChatMessage {
 	text: string
 }
 
-export const ASSISTANT_NAME = "Kai"
+const ASSISTANT_NAME = "Kai"
 
 const MOOD_LABEL: Record<Live2DMood, string> = {
 	idle: "Online",
