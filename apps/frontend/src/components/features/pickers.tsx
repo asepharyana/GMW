@@ -92,7 +92,9 @@ export function GuildPicker({
 				className="min-h-11 sm:min-h-8 w-full"
 				aria-label="Guild"
 			>
-				<SelectValue placeholder="Select a guild" />
+				<SelectValue placeholder="Select a guild">
+					{value ? (items[value] ?? "Select a guild") : undefined}
+				</SelectValue>
 			</SelectTrigger>
 			<SelectContent>
 				<SelectGroup>
@@ -149,7 +151,9 @@ export function ChannelPicker({
 				className="min-h-11 sm:min-h-8 w-full"
 				aria-label="Channel"
 			>
-				<SelectValue placeholder="Select a channel" />
+				<SelectValue placeholder="Select a channel">
+					{items[value ?? ALL_CHANNELS]}
+				</SelectValue>
 			</SelectTrigger>
 			<SelectContent className="max-h-80">
 				<SelectGroup>

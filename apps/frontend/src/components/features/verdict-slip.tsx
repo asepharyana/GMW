@@ -1,4 +1,5 @@
 import { cn } from "cn"
+import type { EnforcementCopy } from "#/libs/moderation-presentation"
 
 /**
  * A moderation record, as a dossier.
@@ -68,8 +69,10 @@ const VERDICT_HEADLINE: Record<TSlipVerdict, string> = {
 function SlipStatus({
 	verdict,
 	className,
+	label,
 }: {
 	verdict: TSlipVerdict
+	label?: string
 	className?: string
 }) {
 	return (
@@ -78,7 +81,7 @@ function SlipStatus({
 				aria-hidden
 				className={cn("size-1.5 shrink-0 rounded-full", VERDICT_BAR[verdict])}
 			/>
-			<span className="font-medium">{VERDICT_COPY[verdict]}</span>
+			<span className="font-medium">{label ?? VERDICT_COPY[verdict]}</span>
 		</span>
 	)
 }
@@ -187,6 +190,7 @@ export function RecordSlip({
 	confidence,
 	threshold,
 	decidedAt,
+	outcome,
 	active = false,
 	className,
 }: {
@@ -206,6 +210,7 @@ export function RecordSlip({
 	/** The auto-delete threshold this call was measured against. */
 	threshold: number | null | undefined
 	decidedAt: string
+	outcome?: EnforcementCopy
 	active?: boolean
 	className?: string
 }) {
@@ -230,14 +235,14 @@ export function RecordSlip({
 				 * a colour change on one.
 				 */}
 				<p className={cn("mega-md mt-3", VERDICT_TEXT[verdict])}>
-					{VERDICT_HEADLINE[verdict]}
+					{outcome?.headline ?? VERDICT_HEADLINE[verdict]}
 				</p>
 				{/* The headline already says "Removed"; repeating it as a status line
 				    is noise. The other two verdicts need their sentence, because
 				    "Kept" and "Not judged" are not self-explanatory to a member. */}
-				{verdict !== "deleted" && (
+				{(outcome || verdict !== "deleted") && (
 					<p className="mt-3 text-sm text-ink-muted">
-						<SlipStatus verdict={verdict} />
+						<SlipStatus verdict={verdict} label={outcome?.description} />
 					</p>
 				)}
 			</div>
@@ -262,11 +267,12 @@ export function RecordSlip({
 				 * which is the exact flattening PRODUCT.md forbids.
 				 */}
 				<h3 className="text-base font-extrabold tracking-tight text-ink">
-					{verdict === "deleted"
-						? "Why this message was removed"
-						: verdict === "clean"
-							? "Why this message was kept"
-							: "Why this message was not judged"}
+					{outcome?.reasonHeading ??
+						(verdict === "deleted"
+							? "Why this message was removed"
+							: verdict === "clean"
+								? "Why this message was kept"
+								: "Why this message was not judged")}
 				</h3>
 				<p
 					className={cn(
@@ -274,7 +280,7 @@ export function RecordSlip({
 						verdict === "error" ? "text-ink-muted" : "text-ink-soft",
 					)}
 				>
-					{verdict === "error"
+					{verdict === "error" && !outcome
 						? "The model could not read this message, so no rule was applied and nothing was removed. It is still in the channel."
 						: (reason ?? "—")}
 				</p>
@@ -292,7 +298,7 @@ export function RecordSlip({
 					 * What the attempt DID hit is shown instead, because that is the
 					 * real, actionable fact.
 					 */}
-					{verdict !== "error" ? (
+					{verdict !== "error" || outcome ? (
 						<>
 							<SlipField label="Policy clause" value={clause ?? "—"} />
 							<SlipField
@@ -307,7 +313,7 @@ export function RecordSlip({
 						/>
 					)}
 				</dl>
-				{verdict !== "error" && confidence != null && (
+				{(verdict !== "error" || outcome) && confidence != null && (
 					<ConfidenceGauge confidence={confidence} threshold={threshold} />
 				)}
 			</div>
@@ -368,6 +374,7 @@ export function RecordSlipCompact({
 	decidedAt,
 	onSelect,
 	isActive,
+	statusLabel,
 }: {
 	caseId: string
 	channel: string
@@ -376,6 +383,7 @@ export function RecordSlipCompact({
 	decidedAt: string
 	onSelect: () => void
 	isActive: boolean
+	statusLabel?: string
 }) {
 	return (
 		<button
@@ -430,7 +438,7 @@ export function RecordSlipCompact({
 						isActive ? "text-lime-ink" : "text-ink-muted",
 					)}
 				>
-					<SlipStatus verdict={verdict} />
+					<SlipStatus verdict={verdict} label={statusLabel} />
 				</span>
 			</span>
 		</button>

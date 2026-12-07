@@ -82,10 +82,10 @@ async function verdict(id: string, score: number) {
 }
 
 describe("messages repository pagination", () => {
-	it("visits review candidates beyond the old scan cap in global priority order", async (ctx) => {
+	it("paginates the complete enforcement log newest-first regardless of verdict priority", async (ctx) => {
 		if (!iso) return ctx.skip("Postgres unavailable")
-		// Insert low-priority candidates first: LIMIT-before-sort used to hide the
-		// later high-priority verdict and stop permanently after the first window.
+		// Older high-score violations must not jump ahead of newer messages,
+		// including unjudged/dead rows. Walk all pages to catch cursor drift.
 		for (let i = 0; i < 205; i++)
 			await message(
 				`review-${String(i).padStart(3, "0")}`,
@@ -106,8 +106,8 @@ describe("messages repository pagination", () => {
 			cursor = page.nextCursor ?? undefined
 			expect(ids.length).toBeLessThanOrEqual(206)
 		} while (cursor)
-		expect(ids[0]).toBe("priority")
-		expect(ids.slice(1)).toEqual(
+		expect(ids.at(-1)).toBe("priority")
+		expect(ids.slice(0, -1)).toEqual(
 			Array.from(
 				{ length: 205 },
 				(_, i) => `review-${String(204 - i).padStart(3, "0")}`,
@@ -116,11 +116,15 @@ describe("messages repository pagination", () => {
 		expect(new Set(ids).size).toBe(206)
 	})
 
-	it("maps full review context and preserves equal-score ties across pages", async (ctx) => {
+	it("maps full review context and preserves timestamp ties regardless of score", async (ctx) => {
 		if (!iso) return ctx.skip("Postgres unavailable")
-		for (const id of ["tie-a", "tie-b", "tie-c"]) {
+		for (const [id, score] of [
+			["tie-a", 0.99],
+			["tie-b", 0.73],
+			["tie-c", 0.1],
+		] as const) {
 			await message(id, 500, "ties", "analyzed")
-			await verdict(id, 0.73)
+			await verdict(id, score)
 		}
 		await iso.pool.query(
 			`UPDATE messages SET edited_content = 'edited', metadata = '{"member":{"displayName":"Nick"}}', deleted_at = 600 WHERE id = 'tie-c'`,

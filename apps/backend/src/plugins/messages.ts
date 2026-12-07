@@ -269,60 +269,6 @@ function nextCursorAt<
 	return encodeCursor(rows[limit - 1])
 }
 
-// Reuse these exact expressions for sorting, cursor filtering, and encoding.
-// Widen float4 before multiplying so Postgres and JS cursor values agree.
-const reviewActionRank = sql<number>`CASE ${verdictsTable.status} WHEN 'deleted' THEN 2 WHEN 'clean' THEN 1 ELSE 0 END`
-
-const reviewScoreRank = sql<number>`FLOOR(COALESCE(${verdictsTable.score}::double precision, 0) * 100)`
-
-/**
- * A position in the review queue, resolved to the raw column values a row
- * comparison needs.
- *
- * Deliberately stores the RANK (`2` for deleted), not the string, so the decode
- * side needs no CASE of its own — the same numbering is used on both sides of
- * the comparison, which is the whole point of the encoding.
- */
-interface ReviewCursor {
-	action: number
-	score: number
-	created_at: number
-	id: string
-}
-
-/** Encode/decode are lenient on purpose: a malformed cursor means "first page". */
-function decodeReviewCursor(cursor?: string): ReviewCursor | null {
-	if (!cursor) return null
-	try {
-		const raw = JSON.parse(
-			Buffer.from(cursor, "base64").toString("utf-8"),
-		) as Partial<ReviewCursor>
-		if (
-			typeof raw.action !== "number" ||
-			!Number.isFinite(raw.action) ||
-			typeof raw.score !== "number" ||
-			!Number.isFinite(raw.score) ||
-			typeof raw.created_at !== "number" ||
-			!Number.isFinite(raw.created_at) ||
-			typeof raw.id !== "string"
-		) {
-			return null
-		}
-		return {
-			action: raw.action,
-			score: raw.score,
-			created_at: raw.created_at,
-			id: raw.id,
-		}
-	} catch {
-		return null
-	}
-}
-
-function encodeReviewCursor(cursor: ReviewCursor): string {
-	return Buffer.from(JSON.stringify(cursor)).toString("base64")
-}
-
 /**
  * A page of enforcement-log rows plus the position to resume from.
  *
@@ -684,7 +630,7 @@ export class MessagesRepository {
 		if (!row) return null
 		return mapMessageRow(row)
 	}
-	/** Review queue ordered by action, score, recency, then id. */
+	/** Enforcement log, newest messages first with a stable id tiebreaker. */
 	async getReviewMessages(
 		channelId?: string,
 		limit = 20,
@@ -699,40 +645,23 @@ export class MessagesRepository {
 		if (channelId) conditions.push(eq(messagesTable.channel_id, channelId))
 		const excluded = excludeSpamThreads()
 		if (excluded) conditions.push(excluded)
-		const at = decodeReviewCursor(cursor)
-		if (at) {
-			conditions.push(
-				sql`(${reviewActionRank}, ${reviewScoreRank}, ${messagesTable.created_at}, ${messagesTable.id}) < (${at.action}, ${at.score}, ${at.created_at}, ${at.id})`,
-			)
-		}
+		const after = buildCursorCondition(
+			messagesTable.created_at,
+			messagesTable.id,
+			cursor,
+		)
+		if (after) conditions.push(after)
 		// Filter and sort the whole queue BEFORE limiting. A bounded scan followed
 		// by JS sorting loses candidates outside the scan and eventually stalls.
 		const rows = await this.db
-			.select({
-				...messageWithVerdict,
-				action_rank: reviewActionRank,
-				score_rank: reviewScoreRank,
-			})
+			.select(messageWithVerdict)
 			.from(messagesTable)
 			.leftJoin(verdictsTable, eq(verdictsTable.message_id, messagesTable.id))
 			.where(and(...conditions))
-			.orderBy(
-				desc(reviewActionRank),
-				desc(reviewScoreRank),
-				desc(messagesTable.created_at),
-				desc(messagesTable.id),
-			)
+			.orderBy(desc(messagesTable.created_at), desc(messagesTable.id))
 			.limit(cursorLimit(limit))
 		const results = rows.slice(0, limit).map((r) => mapMessageRow(r))
-		const last = rows.length > limit ? rows[limit - 1] : undefined
-		const nextCursor = last
-			? encodeReviewCursor({
-					action: Number(last.action_rank),
-					score: Number(last.score_rank),
-					created_at: Number(last.created_at),
-					id: last.id,
-				})
-			: null
+		const nextCursor = nextCursorAt(rows, limit)
 		return { results, nextCursor }
 	}
 	async delete(id: string): Promise<boolean> {

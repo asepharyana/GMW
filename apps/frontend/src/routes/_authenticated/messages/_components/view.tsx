@@ -28,6 +28,7 @@ import {
 	filterFromUrl,
 	PIPELINE_STATUSES,
 	VERDICT_STATUSES,
+	verdictLabel,
 } from "#/libs/ai-status"
 import { formatRelative, humanize } from "#/libs/format"
 import { Reveal } from "#/libs/motion"
@@ -119,7 +120,7 @@ const VERDICT_OPTIONS = [
 	{ value: ANY, label: "All" },
 	...VERDICT_STATUSES.map((verdict) => ({
 		value: verdict,
-		label: humanize(verdict),
+		label: verdictLabel(verdict),
 	})),
 ]
 
@@ -220,6 +221,7 @@ export function MessagesView({
 	})
 	useWsEvent("message_deleted", () => {
 		void messages.refetch()
+		void review.refetch()
 	})
 	useWsEvent("message_updated", () => {
 		void edits.refetch()
@@ -494,14 +496,15 @@ function EnforcementLog({
 	if (messages.length === 0) {
 		return (
 			<EmptyState
-				title="Nothing removed yet"
-				description="Messages the pipeline deleted, plus any it failed to judge, appear here."
+				title="No moderation actions yet"
+				description="Message and nickname violations, plus messages the pipeline failed to judge, appear here."
 			/>
 		)
 	}
 
 	return (
 		<>
+			<p className="mb-3 text-xs text-ink-muted">Newest messages first</p>
 			<ul className="border-t border-rule" aria-busy={loading || undefined}>
 				{messages.map((message) => (
 					<li key={message.id}>

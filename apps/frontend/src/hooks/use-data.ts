@@ -235,8 +235,7 @@ export function useMessageFeed(
 
 /**
  * The review queue, paged. Same cursor mechanism as the feed; the backend sorts
- * it actionable-first, so paging walks down a priority ranking rather than
- * backwards through time.
+ * it newest-first by message time, with id breaking timestamp ties.
  *
  * `review` answers `{ results, limit, cursor }` — the resume token is `cursor`,
  * not `nextCursor`, because that field predates this pagination.
@@ -249,7 +248,7 @@ export function useReviewFeed(
 	Error
 > {
 	return useInfiniteQuery({
-		queryKey: [...qk.review(channelId), limit],
+		queryKey: [...qk.review(channelId), "newest-first", limit],
 		queryFn: ({ pageParam }) =>
 			browserApi.messages.review({
 				limit,

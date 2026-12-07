@@ -36,6 +36,7 @@ import {
 	messageBody,
 	truncate,
 } from "#/libs/format"
+import { enforcementCopy } from "#/libs/moderation-presentation"
 import { Reveal } from "#/libs/motion"
 import type { ICoverage, IHourBucket, IModerationActionRow } from "#/libs/types"
 import { useWsEvent } from "#/libs/ws/context"
@@ -191,7 +192,7 @@ function DrawerList({
 				description={
 					filtered
 						? "Loosen the filters above to see earlier records."
-						: "The pipeline has not deleted anything itself. Deletions made by a moderator still appear as removed decisions."
+						: "No message deletion or nickname reset has been recorded yet."
 				}
 			/>
 		)
@@ -205,6 +206,7 @@ function DrawerList({
 					caseId={caseIdFor(row)}
 					channel={row.server_nick ? `@${row.server_nick}` : "unknown member"}
 					verdict={verdictFor(row)}
+					statusLabel={enforcementCopy(row.action_type, row.status).headline}
 					summary={drawerSummary(row.content)}
 					decidedAt={formatDateTime(row.created_at)}
 					onSelect={() => onSelect(row.id)}
@@ -560,6 +562,7 @@ export function ModerationView({ days }: { days: number }) {
 										: "unknown member"
 								}
 								verdict={verdictFor(active)}
+								outcome={enforcementCopy(active.action_type, active.status)}
 								message={messageText(active.content)}
 								/* `analysis` is the model's own sentence; `reason` on an action
                    row is the pipeline's action word, so it is only a fallback. */

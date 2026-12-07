@@ -16,6 +16,10 @@ import {
 	readEmbeds,
 	readStickers,
 } from "#/libs/message-metadata"
+import {
+	moderationAnalysis,
+	moderationTargets,
+} from "#/libs/moderation-presentation"
 import type { IMessage, TVerdictStatus } from "#/libs/types"
 
 /**
@@ -176,6 +180,8 @@ export function MessageFeedCard({
 	const verdict = (message.verdict_status ?? "unjudged") as
 		| TVerdictStatus
 		| "unjudged"
+	const targets = moderationTargets(message)
+	const sections = moderationAnalysis(message)
 	const deleted = message.deleted_at != null
 	// Discord's messageDelete fires for moderator AND bot deletions alike, so
 	// deleted_at alone cannot say which happened. The enforcer's state can.
@@ -235,7 +241,11 @@ export function MessageFeedCard({
             all — showing "Unjudged" there claimed the worker had looked and
             found nothing, which is a different statement from "never ran". */}
 					{verdict !== "unjudged" && (
-						<Badge tone={verdictTone(verdict)}>{verdictLabel(verdict)}</Badge>
+						<Badge tone={verdictTone(verdict)}>
+							{targets.nickname && !targets.content
+								? "Nickname flagged"
+								: verdictLabel(verdict)}
+						</Badge>
 					)}
 
 					{showPipeline && (
@@ -250,53 +260,59 @@ export function MessageFeedCard({
 						</Badge>
 					)}
 					{edited && !deleted && <Badge tone="neutral">Edited</Badge>}
+					{targets.nickname && !targets.content && !deleted && (
+						<Badge tone="positive">Message kept</Badge>
+					)}
+					{targets.nickname && targets.content && (
+						<Badge tone="danger">Nickname flagged</Badge>
+					)}
 
-					{(message.verdict_flags ?? []).slice(0, 3).map((flag) => (
-						<span key={flag} className="verdict-chip text-ink-muted">
-							{flag}
-						</span>
-					))}
+					{(message.verdict_flags ?? [])
+						.filter((flag) => flag !== "analysis_separated")
+						.slice(0, 3)
+						.map((flag) => (
+							<span key={flag} className="verdict-chip text-ink-muted">
+								{flag}
+							</span>
+						))}
 				</div>
 
-				{message.verdict_analysis && (
-					// The analysis is the model's reasoning, and it is the most valuable
-					// thing on the card — but it is long-form prose, so showing it expanded
-					// on every row turns a 50-message feed into a wall of text that buries
-					// the rows that need a human. It is held to two lines until opened.
-					//
-					// `<details>` rather than a `div` with `tabIndex`: the element really
-					// is interactive, and `a11y/noNoninteractiveTabindex` rejects the div
-					// version for good reason. A native disclosure also gets keyboard
-					// support and the `open` state for free.
-					//
-					// The summary is BOTH the click target and a clamped copy of the text,
-					// so it must be HIDDEN once open — `group-open/analysis:hidden` does
-					// that. Without it both nodes render the same prose and expanding a
-					// row shows the analysis twice, which is exactly what shipped. A
-					// colour-only variant (`group-open/analysis:text-ink-soft`) reads like
-					// it is doing this job and is not.
-					//
-					// `open` is deliberately NOT set as an attribute: that is the *result*
-					// of a click, not the input. Hardcoding it would render every card
-					// expanded with the summary hidden — an invisible disclosure.
+				{sections.map((section) => (
 					<details
+						key={section.title}
 						className={cn(
 							"group/analysis mt-3 border-l-4 bg-surface px-3 py-2",
-							verdict === "deleted" ? "border-vermilion" : "border-ink-faint",
+							(section.status ?? verdict) === "deleted"
+								? "border-vermilion"
+								: "border-ink-faint",
 						)}
 					>
-						<summary className="cursor-pointer list-none text-xs text-ink-muted transition-colors hover:text-ink-soft marker:content-none group-open/analysis:hidden [&::-webkit-details-marker]:hidden">
-							<span className="field-label mr-2">Why</span>
-							<span className="line-clamp-2 whitespace-pre-wrap break-words">
-								{message.verdict_analysis}
+						<summary className="cursor-pointer list-none text-xs text-ink-muted transition-colors hover:text-ink-soft marker:content-none [&::-webkit-details-marker]:hidden">
+							<span className="flex items-center justify-between gap-2">
+								<span className="field-label">{section.title}</span>
+								{section.status && (
+									<Badge
+										tone={
+											section.status === "skipped"
+												? "neutral"
+												: verdictTone(section.status)
+										}
+									>
+										{section.status === "skipped"
+											? "Skipped"
+											: verdictLabel(section.status)}
+									</Badge>
+								)}
+							</span>
+							<span className="mt-1 line-clamp-2 whitespace-pre-wrap break-words group-open/analysis:hidden">
+								{section.text}
 							</span>
 						</summary>
-						<p className="text-xs text-ink-soft whitespace-pre-wrap break-words">
-							<span className="field-label mr-2">Why</span>
-							{message.verdict_analysis}
+						<p className="mt-2 text-xs text-ink-soft whitespace-pre-wrap break-words">
+							{section.text}
 						</p>
 					</details>
-				)}
+				))}
 			</div>
 		</article>
 	)
