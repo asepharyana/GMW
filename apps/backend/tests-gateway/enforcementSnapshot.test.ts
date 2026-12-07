@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/node-postgres"
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest"
 import * as schema from "../src/core/database/schema.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
+import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 
 const boundary = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock("../src/core/database/drizzle.js", async (importOriginal) => ({
@@ -50,23 +51,37 @@ async function judge(
     VALUES('m','g','c',$1,'user',$2,$3,1,'pending',0)`,
 		["u" + serial, content, metadata ? JSON.stringify(metadata) : null],
 	)
+	// `offensive_nickname` is a NAME violation, so it belongs to the nickname
+	// lane — the message lane may not carry it. `mergeAnalysisResults` strips
+	// name-only categories from the message verdict and treats a message that
+	// is then left with no categories as unanswered, so a fixture that returned
+	// `deleted`/`["offensive_nickname"]` from the message lane would leave the
+	// message unjudged and requeued instead of settling the verdict these tests
+	// need. Split the answer the way the worker now asks for it.
+	const nameViolation = categories.includes("offensive_nickname")
+	const bodyCategories = categories.filter((c) => c !== "offensive_nickname")
 	const worker = new ModerationWorker(
 		pool,
 		{
-			complete: async () =>
-				JSON.stringify({
+			complete: async (req) => {
+				const nickname = nicknameFixtureVerdict(req, {
+					deleted: nameViolation,
+				})
+				if (nickname !== null) return nickname
+				return JSON.stringify({
 					results: [
 						{
 							message_id: "m",
-							status: "deleted",
-							categories,
-							flags: categories,
+							status: bodyCategories.length > 0 ? "deleted" : "clean",
+							categories: bodyCategories,
+							flags: bodyCategories,
 							confidence: 0.99,
-							score: 0.6,
+							score: bodyCategories.length > 0 ? 0.6 : 0,
 							analysis: "Pelanggaran pada bukti yang terlihat.",
 						},
 					],
-				}),
+				})
+			},
 		},
 		{ contextWindow: 0 },
 	)
@@ -176,9 +191,20 @@ test("a changed verdict invalidates an already claimed snapshot", async (context
 
 test("a category change reopens a settled verdict even when status and score stay unchanged", async (context) => {
 	if (!isolation) return context.skip()
-	await judge(["offensive_nickname"], "halo")
+	// Seed a settled, NAME-only verdict directly rather than through `judge()`.
+	// The name lane is cached per member, so a worker run that flags the name
+	// would leave that decision in `nickname_analysis_cache` and the second pass
+	// below would inherit it — the assertion would then be about cache reuse,
+	// not about a category change reopening a settled verdict.
+	serial++
 	await isolation.pool.query(
-		"UPDATE verdicts SET auto_delete_state='done' WHERE message_id='m'",
+		`INSERT INTO messages(id,guild_id,channel_id,user_id,username,content,metadata,created_at,ai_status,ready_for_work_at)
+    VALUES('m','g','c',$1,'user','halo',NULL,1,'pending',0)`,
+		["u" + serial],
+	)
+	await isolation.pool.query(
+		`INSERT INTO verdicts(message_id,status,reason,confidence,score,categories,flags,analysis,evidence,auto_delete_state)
+     VALUES('m','deleted','nickname',0.99,0.6,ARRAY['offensive_nickname'],ARRAY['offensive_nickname'],'Nama lama.','{}','done')`,
 	)
 	await new MessagesCrud(boundary.db as never).updateMessageAsEdited(
 		"m",
@@ -188,8 +214,10 @@ test("a category change reopens a settled verdict even when status and score sta
 	const worker = new ModerationWorker(
 		isolation.pool,
 		{
-			complete: async () =>
-				JSON.stringify({
+			complete: async (req) => {
+				const nickname = nicknameFixtureVerdict(req)
+				if (nickname !== null) return nickname
+				return JSON.stringify({
 					results: [
 						{
 							message_id: "m",
@@ -201,7 +229,8 @@ test("a category change reopens a settled verdict even when status and score sta
 							analysis: "Hinaan langsung.",
 						},
 					],
-				}),
+				})
+			},
 		},
 		{ contextWindow: 0 },
 	)

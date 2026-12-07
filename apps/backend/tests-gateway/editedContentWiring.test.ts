@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest"
 import { ModerationWorker } from "../src/plugins/ai-moderation.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
+import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 
 let isolation: IsolatedPool | null = null
 beforeAll(async () => {
@@ -33,6 +34,8 @@ test.for([
 			pool,
 			{
 				complete: async (req) => {
+					const nickname = nicknameFixtureVerdict(req)
+					if (nickname !== null) return nickname
 					prompt = req.user
 					return JSON.stringify({
 						results: [

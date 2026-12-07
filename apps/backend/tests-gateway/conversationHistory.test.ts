@@ -31,6 +31,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
 import type { LlmGateway, LlmRequest } from "../src/plugins/ai-moderation.js"
 import { ModerationWorker } from "../src/plugins/ai-moderation.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
+import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 
 const DB_URL =
 	process.env.TEST_DATABASE_URL ??
@@ -135,6 +136,8 @@ function capturingGateway(): LlmGateway & Capture {
 			return c.batchIds
 		},
 		async complete(req: LlmRequest): Promise<string> {
+			const nickname = nicknameFixtureVerdict(req)
+			if (nickname !== null) return nickname
 			c.prompts.push(req.user)
 			const history = req.user.match(
 				/<conversation_history>[\s\S]*?<\/conversation_history>/,
@@ -445,7 +448,13 @@ describe("conversation history reaches the prompt", () => {
 		// A model that ignores the rules and judges the history row anyway.
 		const llm: LlmGateway = {
 			modelLabel: "disobedient",
-			async complete(): Promise<string> {
+			async complete(req): Promise<string> {
+				// Answer the separate nickname pass cleanly. This fixture is about a
+				// model that disobeys the HISTORY rules; if it also answered the
+				// nickname pass, the merged analysis would carry nickname text and
+				// the assertion below would no longer be testing history handling.
+				const nickname = nicknameFixtureVerdict(req)
+				if (nickname !== null) return nickname
 				return JSON.stringify({
 					results: [before, target].map((id) => ({
 						message_id: id,
@@ -478,9 +487,13 @@ describe("conversation history reaches the prompt", () => {
 			analysis: "seeded past verdict",
 			status: "clean",
 		})
-		expect(await analysisFor(target)).toEqual({
-			analysis: "disobedient verdict",
-			status: "deleted",
-		})
+		// The target's own verdict is the model's, and the analysis now carries
+		// BOTH lanes ("Pesan: …\nNickname: …") because the worker asks for the
+		// name separately. What this test pins is that the history row's id was
+		// not applied to `target`; asserting the exact merged prose would make it
+		// a test of the analysis format instead.
+		const targetVerdict = await analysisFor(target)
+		expect(targetVerdict.status).toBe("deleted")
+		expect(targetVerdict.analysis).toContain("disobedient verdict")
 	})
 })

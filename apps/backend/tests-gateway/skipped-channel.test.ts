@@ -31,6 +31,7 @@ import type { LlmGateway, LlmRequest } from "../src/plugins/ai-moderation.js"
 import { ModerationWorker } from "../src/plugins/ai-moderation.js"
 
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
+import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 
 /** The bot-dedicated channel this feature exists for. */
 const SKIP_CHANNEL = "1308392257975488593"
@@ -71,6 +72,8 @@ function scriptedGateway(
 		calls: 0,
 		seenIds: [] as string[],
 		async complete(req: LlmRequest): Promise<string> {
+			const nickname = nicknameFixtureVerdict(req)
+			if (nickname !== null) return nickname
 			g.calls += 1
 			const ids = [...req.user.matchAll(/<message id="([^"]+)"/g)].map(
 				(m) => m[1],

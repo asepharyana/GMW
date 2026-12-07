@@ -17,6 +17,7 @@ import {
 	ModerationWorker,
 } from "../src/plugins/ai-moderation.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
+import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 
 const DB_URL =
 	process.env.TEST_DATABASE_URL ??
@@ -32,6 +33,8 @@ function recordingWorker(capture: (prompt: string) => void): ModerationWorker {
 	const gateway: LlmGateway = {
 		modelLabel: "scripted",
 		async complete(req) {
+			const nickname = nicknameFixtureVerdict(req)
+			if (nickname !== null) return nickname
 			capture(req.user)
 			const id = /<message id="([^"]+)"/.exec(req.user)?.[1] ?? ""
 			return JSON.stringify({

@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import type { LlmGateway, LlmRequest } from "../src/plugins/ai-moderation.js"
 import { ModerationWorker } from "../src/plugins/ai-moderation.js"
 import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
+import { nicknameFixtureVerdict } from "./nicknameFixture.js"
 
 const DB_URL =
 	process.env.TEST_DATABASE_URL ??
@@ -81,6 +82,8 @@ function scriptedGateway(
 		modelLabel: "scripted",
 		calls: 0,
 		async complete(req: LlmRequest): Promise<string> {
+			const nickname = nicknameFixtureVerdict(req)
+			if (nickname !== null) return nickname
 			g.calls++
 			return respond(req, g.calls)
 		},
