@@ -1,6 +1,6 @@
 /** ai-moderation: feature implementation and public API in one module. */
 
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { type LanguageModel, streamText } from "ai"
 import type {
 	Client,
@@ -2781,6 +2781,33 @@ function formatConversationHistory(history: readonly HistoryMessage[]): string {
 	return `<conversation_history>\n${lines.join("\n")}\n</conversation_history>`
 }
 
+type NicknameCacheEntry = {
+	fingerprint: string
+	verdict: ParsedVerdict
+}
+
+function nicknameCleanVerdict(
+	messageId: string,
+	analysis: string,
+): ParsedVerdict {
+	return {
+		messageId,
+		status: "clean",
+		action: "clean",
+		flags: [],
+		categories: [],
+		confidence: 1,
+		score: 0,
+		analysis,
+		evidence: [],
+		policyVersion: POLICY_VERSION,
+	}
+}
+
+function nicknameFingerprint(value: unknown): string {
+	return createHash("sha256").update(JSON.stringify(value)).digest("hex")
+}
+
 export class ModerationWorker {
 	private readonly pool: Pool
 	private readonly llm: LlmGateway
@@ -2793,6 +2820,10 @@ export class ModerationWorker {
 	private readonly config: WorkerConfig
 	private readonly mediaVisionCache: MediaVisionCacheService
 	private readonly visionLimit: ReturnType<typeof pLimit>
+	// No TTL: an unchanged name remains judged. Evicted entries reload from PostgreSQL.
+	private readonly nicknameCache = new LRUCache<string, NicknameCacheEntry>({
+		max: 10000,
+	})
 	readonly workerId: string
 	private stopped = false
 	private loop: Promise<void> | null = null
@@ -3065,31 +3096,179 @@ export class ModerationWorker {
 	private async analyzeNicknames(
 		messages: ClaimedMessage[],
 	): Promise<ParseBatchResult> {
-		const body = messages
-			.map((m) => {
-				const author = extractPromptAuthor(m.authorId, m.metadata)
-				const names = {
-					username: author.username ?? m.username,
-					globalName: author.globalName,
-					nickname: author.serverName,
+		const verdicts: ParsedVerdict[] = []
+		const groups = new Map<
+			string,
+			{
+				cacheKey: string
+				fingerprint: string
+				names: {
+					username: string | null
+					globalName: string | null
+					nickname: string | null
 				}
-				return `<nickname message_id="${escapeXmlAttr(m.id)}">${escapeMessageBody(JSON.stringify(names))}</nickname>`
-			})
+				messages: ClaimedMessage[]
+			}
+		>()
+		for (const m of messages) {
+			if (
+				holdsExemptRole({
+					id: m.id,
+					guild_id: m.guildId,
+					channel_id: m.channelId,
+					user_id: m.authorId,
+					metadata: m.metadata,
+				})
+			) {
+				verdicts.push(
+					nicknameCleanVerdict(
+						m.id,
+						"Pemeriksaan nickname dilewati: administrator atau role pengecualian.",
+					),
+				)
+				continue
+			}
+			const author = extractPromptAuthor(m.authorId, m.metadata)
+			const names = {
+				username: author.username ?? m.username,
+				globalName: author.globalName,
+				nickname: author.serverName,
+			}
+			if (!Object.values(names).some(Boolean)) {
+				verdicts.push(
+					nicknameCleanVerdict(
+						m.id,
+						"Nama tidak tersedia; tidak ada nama yang dinilai.",
+					),
+				)
+				continue
+			}
+			const cacheKey = nicknameFingerprint([m.guildId, m.authorId])
+			// All name fields are judged, so each one participates in invalidation.
+			// Policy/model changes must not reuse an obsolete decision either.
+			const fingerprint = nicknameFingerprint([
+				names,
+				NICKNAME_SYSTEM_PROMPT,
+				this.llm.modelLabel ?? config.AI_LLM_MODEL,
+			])
+			const key = `${cacheKey}:${fingerprint}`
+			const existing = groups.get(key)
+			if (existing) existing.messages.push(m)
+			else groups.set(key, { cacheKey, fingerprint, names, messages: [m] })
+		}
+		const pending = [...groups.values()]
+		const cold = pending.filter(
+			(g) => this.nicknameCache.get(g.cacheKey)?.fingerprint !== g.fingerprint,
+		)
+		if (cold.length > 0) {
+			try {
+				const { rows } = await this.pool.query<{
+					member_key: string
+					fingerprint: string
+					verdict: unknown
+				}>(
+					"SELECT member_key, fingerprint, verdict FROM nickname_analysis_cache WHERE member_key = ANY($1::text[])",
+					[[...new Set(cold.map((g) => g.cacheKey))]],
+				)
+				for (const row of rows) {
+					const group = groups.get(`${row.member_key}:${row.fingerprint}`)
+					if (!group || !row.verdict || typeof row.verdict !== "object")
+						continue
+					const id = group.messages[0].id
+					const parsed = parseVerdicts(
+						JSON.stringify({ results: [{ ...row.verdict, message_id: id }] }),
+						[id],
+						1,
+					)
+					const verdict = parsed.verdicts[0]
+					if (verdict && verdict.status !== "error")
+						this.nicknameCache.set(row.member_key, {
+							fingerprint: row.fingerprint,
+							verdict,
+						})
+				}
+			} catch (err) {
+				workerLog.warn(
+					{ err },
+					"Nickname cache read failed; checking uncached names",
+				)
+			}
+		}
+		const misses = pending.filter((group) => {
+			const hit = this.nicknameCache.get(group.cacheKey)
+			if (!hit || hit.fingerprint !== group.fingerprint) return true
+			for (const m of group.messages)
+				verdicts.push({ ...hit.verdict, messageId: m.id })
+			return false
+		})
+		workerLog.debug(
+			{
+				skipped: verdicts.length,
+				uniqueNames: pending.length,
+				misses: misses.length,
+			},
+			"Nickname cache lookup completed",
+		)
+		if (misses.length === 0)
+			return { verdicts, missing: [], batchFailed: false }
+		const body = misses
+			.map(
+				(g) =>
+					`<nickname message_id="${escapeXmlAttr(g.messages[0].id)}">${escapeMessageBody(JSON.stringify(g.names))}</nickname>`,
+			)
 			.join("\n")
 		const raw = await this.llm.complete({
 			system: NICKNAME_SYSTEM_PROMPT,
 			user: `Analisis nama berikut. Kembalikan satu results per message_id.\n${body}`,
 			timeoutMs: this.config.llmTimeoutMs,
 		})
-		workerLog.debug(
-			{ batchSize: messages.length, completionChars: raw.length },
-			"Nickname analysis completed",
-		)
-		return parseVerdicts(
+		const parsed = parseVerdicts(
 			raw,
-			messages.map((m) => m.id),
+			misses.map((g) => g.messages[0].id),
 			Math.max(...messages.map((m) => m.attempts)),
 		)
+		const byId = new Map(parsed.verdicts.map((v) => [v.messageId, v]))
+		const missing: string[] = []
+		for (const group of misses) {
+			const verdict = byId.get(group.messages[0].id)
+			if (!verdict) {
+				missing.push(...group.messages.map((m) => m.id))
+				continue
+			}
+			for (const m of group.messages)
+				verdicts.push({ ...verdict, messageId: m.id })
+			// Errors/missing outputs are retried, never cached as a judgement.
+			if (verdict.status === "error" || parsed.batchFailed) continue
+			this.nicknameCache.set(group.cacheKey, {
+				fingerprint: group.fingerprint,
+				verdict,
+			})
+			try {
+				await this.pool.query(
+					`INSERT INTO nickname_analysis_cache (member_key, fingerprint, verdict, resolved_at)
+					 VALUES ($1, $2, $3::jsonb, $4)
+					 ON CONFLICT (member_key) DO UPDATE SET fingerprint = EXCLUDED.fingerprint,
+					 verdict = EXCLUDED.verdict, resolved_at = EXCLUDED.resolved_at`,
+					[
+						group.cacheKey,
+						group.fingerprint,
+						JSON.stringify(verdict),
+						Date.now(),
+					],
+				)
+			} catch (err) {
+				workerLog.warn(
+					{ err },
+					"Nickname cache write failed; result retained in memory",
+				)
+			}
+		}
+		return {
+			verdicts,
+			missing,
+			batchFailed: parsed.batchFailed,
+			batchError: parsed.batchError,
+		}
 	}
 
 	private async analyzeMessages(messages: ClaimedMessage[]): Promise<{
@@ -4304,19 +4483,20 @@ export function isNameImplicated(
  */
 export function holdsExemptRole(message: MessageLike): boolean {
 	const exempt = parseStringList(config.AUTO_DELETE_EXEMPT_ROLE_IDS)
-	if (exempt.length === 0) return false
 	const raw = message.metadata
 	if (!raw) return false
 	let roles: unknown
 	try {
 		const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
-		roles = (
-			parsed as {
-				member?: {
-					roles?: unknown
-				}
-			} | null
-		)?.member?.roles
+		const member = (
+			parsed as { member?: { roles?: unknown; permissions?: unknown } } | null
+		)?.member
+		if (
+			Array.isArray(member?.permissions) &&
+			member.permissions.includes("ADMINISTRATOR")
+		)
+			return true
+		roles = member?.roles
 	} catch {
 		return false
 	}

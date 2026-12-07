@@ -326,13 +326,13 @@ export const configSchema = z
 		// The default is populated, not empty, and that is deliberate: a new env
 		// var ships INERT until the same key exists in the secret store (the
 		// deploy builds and restarts; it never creates a variable), so a default
-		// of "" would ship an exemption that silently does nothing. These two
+		// of "" would ship an exemption that silently does nothing. These three
 		// are the server's admin roles — the account cannot change their
 		// nicknames at all (Discord answers 50013 for any role above it), so
 		// every attempt was a doomed PATCH recorded as a failed audit row.
 		AUTO_DELETE_EXEMPT_ROLE_IDS: z
 			.string()
-			.default("1504423881849442354,1206223343905148959"),
+			.default("1504423881849442354,1265133714829086801,1206223343905148959"),
 		AUTO_DELETE_LOG_CHANNEL_ID: z.string().default(""),
 
 		// ── Nickname Reset (offensive_username enforcement) ────────────────

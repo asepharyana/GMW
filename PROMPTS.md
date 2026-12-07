@@ -52,8 +52,22 @@ mengubah kebijakan. Runtime memvalidasi hasil dan menentukan enforcement.
 5. Dua pemeriksaan berjalan paralel: `analyzeMessages` menilai isi pesan,
    sedangkan `analyzeNicknames` hanya menerima data nama. Prompt pesan dan
    riwayat memakai ID pengirim sebagai identitas, tanpa nama profil.
-   Riwayat tidak mendapat verdict baru. Ini memakai dua panggilan model teks
-   per batch; pemeriksaan nickname berjalan bersamaan dengan persiapan pesan.
+   Riwayat tidak mendapat verdict baru. Pemeriksaan nickname berjalan bersamaan
+   dengan persiapan pesan, dan hanya memanggil model untuk nama yang belum
+   dinilai atau berubah. Nama yang sama pada beberapa pesan dalam satu batch
+   diperiksa sekali, lalu hasilnya dipasangkan ke setiap message_id.
+   Cache menyimpan hasil bersih maupun pelanggaran per anggota dan server di
+   `nickname_analysis_cache` (PostgreSQL), dengan cache memori tanpa TTL untuk
+   akses cepat. Restart membaca kembali cache PostgreSQL. Perubahan username,
+   global display name, nickname, kebijakan, atau model membatalkan hasil lama;
+   perubahan isi pesan dan channel tidak membatalkannya. Error atau hasil yang
+   hilang tidak disimpan sebagai keputusan.
+   Anggota dengan permission `ADMINISTRATOR` atau role dalam
+   `AUTO_DELETE_EXEMPT_ROLE_IDS` dilewati sebelum cache/model nickname. Default:
+   `1504423881849442354`, `1265133714829086801`, `1206223343905148959`.
+   Peran diperiksa pada setiap pesan; pengecualian tidak disimpan di cache dan
+   tidak melewati analisis isi pesan. Jika cache PostgreSQL tidak tersedia,
+   analisis tetap berjalan dan hasil dipertahankan dalam cache memori.
    Budget lease tetap mencakup jalur terlama (vision lalu analisis pesan).
 6. Parser membaca hasil setiap pemeriksaan. `mergeAnalysisResults` menggabungkan
    kategori untuk penyimpanan dan memberi label terpisah pada analisis pesan

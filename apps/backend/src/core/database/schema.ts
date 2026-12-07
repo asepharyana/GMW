@@ -427,6 +427,14 @@ export const pgMediaVisionCacheTable = pgTable(
 export const mediaVisionCacheTable = pgMediaVisionCacheTable
 export type MediaVisionCache = typeof mediaVisionCacheTable.$inferSelect
 
+/** Latest name judgement per guild member; fingerprint invalidates changed names/policy/model. */
+export const nicknameAnalysisCacheTable = pgTable("nickname_analysis_cache", {
+	member_key: pgText("member_key").primaryKey(),
+	fingerprint: pgText("fingerprint").notNull(),
+	verdict: pgJsonb("verdict").notNull(),
+	resolved_at: pgBigint("resolved_at", { mode: "number" }).notNull(),
+})
+
 // =============================================================================
 // Meta / System
 // =============================================================================

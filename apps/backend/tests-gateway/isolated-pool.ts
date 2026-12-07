@@ -64,6 +64,7 @@ const MIRRORED_TABLES = [
 	"analysis_attempts",
 	"attachments",
 	"media_vision_cache",
+	"nickname_analysis_cache",
 ] as const
 
 export interface IsolatedPool {
