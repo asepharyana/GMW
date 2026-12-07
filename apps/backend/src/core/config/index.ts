@@ -383,10 +383,13 @@ export const configSchema = z
 			.default("false")
 			.transform((v) => v === "true"),
 		// Recall is a per-request cost on a path a member is waiting on, so the
-		// deadline is short and failure is fail-open. A 2s cap is above the
-		// measured 600-1500ms reranked recall on a small bank and below the
-		// point where a dashboard panel feels broken.
-		HINDSIGHT_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+		// deadline is bounded — but it must clear the MEASURED latency or every
+		// call fails open and the feature is silently dead. Measured on the
+		// live bank (1453 documents, reranked, loopback): 1.4-3.6s warm, 9.4s
+		// on the first call after an idle period while the ONNX reranker
+		// reloads. The earlier 2000ms was below the warm path and made every
+		// recall time out while `memory.status` still reported healthy.
+		HINDSIGHT_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
 		// Reranker floor. CALIBRATED against this bank's own document shape
 		// (one sentence + field list), 12 probes, top-1 of each:
 		//
