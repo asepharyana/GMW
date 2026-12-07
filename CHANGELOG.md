@@ -1,3 +1,10 @@
+## [1.14.4](https://github.com/MythEclipse/GMW/compare/v1.14.3...v1.14.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* update schema version and linter rule preset in biome configuration ([afe3bb7](https://github.com/MythEclipse/GMW/commit/afe3bb764a2884c90e398d482962a19bc8a319e3))
+
 ## [1.14.3](https://github.com/MythEclipse/GMW/compare/v1.14.2...v1.14.3) (2026-12-07)
 
 
