@@ -61,7 +61,10 @@
         "noLabelWithoutControl": "off"
       },
       "performance": {
-        "noImgElement": "warn"
+        // Next.js-only rule: it suggests `next/image`, which this Vite SPA does
+        // not have. Every <img> here is a Discord CDN avatar, sticker or
+        // attachment, so the optimizer would add a hop for no benefit.
+        "noImgElement": "off"
       },
       "security": {
         "noDangerouslySetInnerHtml": "warn"
