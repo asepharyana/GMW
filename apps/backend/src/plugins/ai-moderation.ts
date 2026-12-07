@@ -18,7 +18,6 @@ import { getDatabase, getDrizzlePool } from "../core/database/drizzle.js"
 import type { DatabaseHandle } from "../core/database/handle.js"
 import { runMigrations } from "../core/database/migrate.js"
 import type { EventBroadcaster } from "../core/events/eventBroadcaster.js"
-import type { Logger } from "../core/logger/index.js"
 import { createChildLogger } from "../core/logger/index.js"
 import {
 	coerceNumber,
@@ -45,8 +44,6 @@ import {
 } from "./message-capture.js"
 
 // LLM gateway
-
-const log = createChildLogger("moderation/llm")
 
 export type LlmRequest = {
 	system: string
@@ -210,13 +207,13 @@ export function splitChunkText(chunk: StreamChunk | null | undefined): {
 export class HttpLlmGateway implements LlmGateway {
 	readonly modelLabel: string
 	constructor(
-		private readonly model: string,
+		readonly model: string,
 		/**
 		 * Which credential/endpoint pair this gateway talks to. Vision needs its
 		 * own because it can use a different model, key and base URL than the
 		 * text moderation pass.
 		 */
-		private readonly lane: "text" | "vision" = "text",
+		readonly lane: "text" | "vision" = "text",
 	) {
 		this.modelLabel = model
 	}

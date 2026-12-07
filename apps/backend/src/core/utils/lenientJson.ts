@@ -341,7 +341,7 @@ class Reader {
 		const parts: string[] = []
 		for (;;) {
 			const token = this.peek()
-			if (!token || token.kind !== "bare") break
+			if (token?.kind !== "bare") break
 			const follower = this.peek(1)
 			if (follower?.kind === "punct" && follower.value === ":") break
 			parts.push(token.value)
