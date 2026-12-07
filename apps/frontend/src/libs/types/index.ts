@@ -164,10 +164,18 @@ export interface IMessageEdit {
 	username: string | null
 }
 
+/**
+ * `messages.review` answers `{ results, limit, nextCursor }`.
+ *
+ * The name matters: this mirror previously declared `cursor` — matching the
+ * repository's internal name, not the procedure's — while the hook read
+ * `nextCursor`. Both sides were typed by hand, so neither gate saw the
+ * mismatch and page two of the review queue was silently unreachable.
+ */
 export interface IReviewResult {
 	results: IMessage[]
 	limit: number
-	cursor: string | null
+	nextCursor: string | null
 }
 
 // ── Dashboard ───────────────────────────────────────────────────────────────

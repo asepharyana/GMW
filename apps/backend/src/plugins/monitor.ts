@@ -2,8 +2,10 @@
 
 import { sql } from "drizzle-orm"
 import { config } from "../core/config/index.js"
+import type { AnalysisQueueStatus } from "../core/contracts/moderation-types.js"
 import { summarizeAttemptOutcomes } from "../core/contracts/moderation-types.js"
 import { getDatabase, getDrizzlePool } from "../core/database/drizzle.js"
+import type { EventBroadcaster } from "../core/events/index.js"
 import type { Logger } from "../core/logger/index.js"
 import { createChildLogger } from "../core/logger/index.js"
 import { registerCollector, setGauge } from "../core/metrics/index.js"
@@ -241,17 +243,55 @@ export function registerPipelineMetrics(logger: Logger): void {
 	})
 }
 
+/**
+ * One snapshot of the queue, read from Postgres.
+ *
+ * This is the single source for BOTH the Prometheus gauges and the
+ * `analysis_queue_status` frame the dashboard's ribbon renders, so the ribbon
+ * and the scrape can never disagree about the backlog.
+ *
+ * Every number is a GROUP BY over the queue itself. The pre-rewrite version
+ * answered from a `Map` of pending conversations in one process, so a
+ * restarted gateway reported an empty queue while thousands of messages sat in
+ * `retry_wait`, and a second worker was entirely invisible.
+ */
+export interface QueueSnapshot {
+	byState: Record<string, number>
+	/** Retries whose `ready_for_work_at` has already passed. */
+	retryOverdue: number
+	/** Messages that exhausted their attempts and now need a human. */
+	dead: number
+}
+
+export async function readQueueSnapshot(): Promise<QueueSnapshot> {
+	const pool = getDrizzlePool()
+	const { rows } = await pool.query<{
+		ai_status: string
+		n: number
+	}>(`SELECT ai_status, count(*)::int AS n
+       FROM messages
+      WHERE deleted_at IS NULL
+      GROUP BY 1`)
+	const byState = Object.fromEntries(rows.map((r) => [r.ai_status, r.n]))
+	// Overdue retries. A sustained non-zero value means the LLM endpoint is
+	// failing and the queue is filling up behind it.
+	const { rows: overdue } = await pool.query<{
+		n: number
+	}>(`SELECT count(*)::int AS n
+       FROM messages
+      WHERE ai_status = 'retry_wait'
+        AND ready_for_work_at <= (extract(epoch FROM now()) * 1000)::bigint
+        AND deleted_at IS NULL`)
+	return {
+		byState,
+		retryOverdue: overdue[0]?.n ?? 0,
+		dead: byState.dead ?? 0,
+	}
+}
+
 async function emitQueueGauges(logger: Logger): Promise<void> {
 	try {
-		const pool = getDrizzlePool()
-		const { rows } = await pool.query<{
-			ai_status: string
-			n: number
-		}>(`SELECT ai_status, count(*)::int AS n
-         FROM messages
-        WHERE deleted_at IS NULL
-        GROUP BY 1`)
-		const byState = Object.fromEntries(rows.map((r) => [r.ai_status, r.n]))
+		const { byState, retryOverdue } = await readQueueSnapshot()
 		// Backlog is work that exists and is not yet finished. `claimed` counts:
 		// those rows are being actively worked, not lost.
 		setGauge(
@@ -268,19 +308,103 @@ async function emitQueueGauges(logger: Logger): Promise<void> {
 		setGauge("moderation_queue_skipped", byState.skipped ?? 0)
 		// `dead` is the actionable number: messages only a human can resolve.
 		setGauge("moderation_queue_dead", byState.dead ?? 0)
-		// Overdue retries. A sustained non-zero value means the LLM endpoint is
-		// failing and the queue is filling up behind it.
-		const { rows: overdue } = await pool.query<{
-			n: number
-		}>(`SELECT count(*)::int AS n
-         FROM messages
-        WHERE ai_status = 'retry_wait'
-          AND ready_for_work_at <= (extract(epoch FROM now()) * 1000)::bigint
-          AND deleted_at IS NULL`)
-		setGauge("moderation_queue_retry_overdue", overdue[0]?.n ?? 0)
+		setGauge("moderation_queue_retry_overdue", retryOverdue)
 	} catch (err) {
 		// A metrics scrape must never take the process down — and must not log on
 		// every scrape either, since this runs on the Prometheus interval.
 		logger.debug({ err }, "moderation queue metrics unavailable")
+	}
+}
+
+// Queue status stream
+
+/**
+ * How often the dashboard is told what the queue looks like.
+ *
+ * 10s: the ribbon exists to make a silently dead pipeline legible in peripheral
+ * vision, and a fault that takes minutes to show up is the failure mode it was
+ * built for. Faster would be three extra counts per 10s per open socket for no
+ * visible gain.
+ */
+const QUEUE_STATUS_INTERVAL_MS = 10_000
+
+let queueStatusTimer: ReturnType<typeof setInterval> | null = null
+let queueStatusInFlight: Promise<void> | undefined
+
+/**
+ * Turn a snapshot into the frame the browser parses.
+ *
+ * The field names are the ones `IAnalysisQueueStatus` in the frontend already
+ * declares (`queuedConversations`, `activeRequests`, …) because the ribbon
+ * predates this publisher and was reading a frame nobody ever sent. The
+ * meaning of each is documented on `AnalysisQueueStatus`; the two lanes and the
+ * circuit breaker it once reported no longer exist, so those fields are
+ * constant and the honest signals moved into `lastError` / `retryOverdue` /
+ * `dead`.
+ */
+export function toQueueStatus(snapshot: QueueSnapshot): AnalysisQueueStatus {
+	const pending = snapshot.byState.pending ?? 0
+	const claimed = snapshot.byState.claimed ?? 0
+	const lastError =
+		snapshot.retryOverdue > 0
+			? `${snapshot.retryOverdue} retry(ies) overdue — the model endpoint is failing and the queue is filling behind it.`
+			: snapshot.dead > 0
+				? `${snapshot.dead} message(s) exhausted their attempts and need a human.`
+				: null
+	return {
+		queuedConversations: pending,
+		activeRequests: claimed,
+		activeIndividualRequests: 0,
+		individualInFlightCount: 0,
+		individualCircuitBreakerActive: false,
+		lastError,
+		activeTextRequests: claimed,
+		activeMediaRequests: 0,
+		retryOverdue: snapshot.retryOverdue,
+		dead: snapshot.dead,
+	}
+}
+
+/**
+ * Publish the queue to the dashboard, forever, every 10s.
+ *
+ * Without this the ribbon and the pulse in the top bar never left their
+ * "unknown" state: the browser subscribed to `analysis_queue_status`, the event
+ * had a channel, a broadcaster method and a type — and nothing in the process
+ * ever published one. A monitor that is permanently grey is worse than no
+ * monitor, because it looks like a healthy-but-quiet pipeline.
+ *
+ * Failures are logged at debug and the loop continues: a database blip must not
+ * stop the stream, and the next tick is 10s away.
+ */
+export function startQueueStatusPublisher(
+	broadcaster: EventBroadcaster,
+	logger: Logger,
+	intervalMs = QUEUE_STATUS_INTERVAL_MS,
+): () => Promise<void> {
+	if (queueStatusTimer) return async () => {}
+	const tick = async (): Promise<void> => {
+		try {
+			const snapshot = await readQueueSnapshot()
+			await broadcaster.analysisQueueStatus(
+				toQueueStatus(snapshot) as unknown as Record<string, unknown>,
+			)
+		} catch (err) {
+			logger.debug({ err }, "queue status publish failed")
+		}
+	}
+	tick()
+	queueStatusTimer = setInterval(() => {
+		if (queueStatusInFlight) return
+		queueStatusInFlight = tick().finally(() => {
+			queueStatusInFlight = undefined
+		})
+	}, intervalMs)
+	queueStatusTimer.unref?.()
+	return async () => {
+		if (queueStatusTimer) clearInterval(queueStatusTimer)
+		queueStatusTimer = null
+		await queueStatusInFlight
+		queueStatusInFlight = undefined
 	}
 }

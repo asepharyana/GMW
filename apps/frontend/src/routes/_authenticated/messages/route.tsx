@@ -1,16 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router"
 
 import { RouteSeedGate } from "#/components/features/route-seed-gate"
-import { type ICursorPage, qk } from "#/hooks/use-data"
+import { qk } from "#/hooks/use-data"
 import type { ISeedEntry } from "#/hooks/use-route-seed"
 import { browserApi } from "#/libs/api/browser"
-import type {
-	IGuild,
-	IMessageEdit,
-	IMessagePage,
-	IReviewResult,
-	ITextChannel,
-} from "#/libs/types"
 import { MessagesView } from "./_components/view.tsx"
 
 /**
@@ -37,33 +30,23 @@ const FEED_LIMIT = 50
 const EDIT_LIMIT = 25
 
 async function fetchSeed() {
-	const guilds = (await browserApi.messages.guilds()) as unknown as IGuild[]
+	// No casts: every value below is the shape the router declares, and the view
+	// is typed against it — a renamed backend field fails here.
+	const guilds = await browserApi.messages.guilds()
 	const defaultGuildId = await browserApi.config.defaultGuildId()
 	const guildId = guilds?.[0]?.id ?? defaultGuildId
 
 	const [channels, review, edits] = await Promise.all([
-		guildId
-			? (browserApi.messages.textChannels(guildId) as unknown as Promise<
-					ITextChannel[]
-				>)
-			: Promise.resolve([] as ITextChannel[]),
-		browserApi.messages.review({
-			limit: REVIEW_LIMIT,
-		}) as unknown as Promise<IReviewResult>,
-		browserApi.messages.editHistory({
-			limit: EDIT_LIMIT,
-		}) as unknown as Promise<ICursorPage<IMessageEdit> | IMessageEdit[]>,
+		guildId ? browserApi.messages.textChannels(guildId) : [],
+		browserApi.messages.review({ limit: REVIEW_LIMIT }),
+		browserApi.messages.editHistory({ limit: EDIT_LIMIT }),
 	])
 
 	// Same guard as the server version: never call messages.list without a
 	// scope, or the backend throws ValidationError.
-	const EMPTY_PAGE: IMessagePage = { data: [], nextCursor: null }
 	const messages = guildId
-		? ((await browserApi.messages.list({
-				guildId,
-				limit: FEED_LIMIT,
-			})) as unknown as IMessagePage)
-		: EMPTY_PAGE
+		? await browserApi.messages.list({ guildId, limit: FEED_LIMIT })
+		: { data: [], nextCursor: null }
 
 	// The PAGES are returned whole, cursor included — not `.data` / `.results`.
 	// `prime` below writes each one as page 0 of an infinite query, and a page

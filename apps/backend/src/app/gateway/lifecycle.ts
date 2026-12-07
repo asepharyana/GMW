@@ -5,19 +5,17 @@ import {
 	startVerdictNotifier,
 	stopVerdictNotifier,
 } from "../../plugins/ai-moderation.js"
-import { registerChannelTopicCapture } from "../../plugins/channel-topic.js"
-import { registerGuildMemberEvents } from "../../plugins/guild-member-events.js"
 import {
 	registerMessageCapture,
 	setEventBroadcaster as setMessageCaptureEventBroadcaster,
 	setModerationEventBroadcaster,
 } from "../../plugins/message-capture.js"
-import { startDigestScheduler } from "../../plugins/monitor.js"
-import { registerReactionCapture } from "../../plugins/reaction-tracking.js"
+import {
+	startDigestScheduler,
+	startQueueStatusPublisher,
+} from "../../plugins/monitor.js"
 import type { RetentionDeps } from "../../plugins/retention.js"
 import { startRetentionCleanup } from "../../plugins/retention.js"
-import { registerThreadCapture } from "../../plugins/thread-tracking.js"
-import { registerPresenceCapture } from "../../plugins/user-presence.js"
 
 export interface GatewayLifecycleOptions {
 	client: Client
@@ -47,12 +45,13 @@ export function startGatewayLifecycle({
 	setModerationEventBroadcaster(eventBroadcaster)
 
 	// 2. Discord event listeners.
+	//
+	// Message capture is the ONLY listener left. Reaction, thread, presence,
+	// channel-topic and guild-member capture each recorded an event whose sole
+	// consumer was a Redis channel no dashboard component subscribed to — a
+	// listener, a Redis publish and a WS frame per event to update nothing. They
+	// are deleted rather than rewired; see `core/events/eventTypes.ts`.
 	registerMessageCapture(client)
-	registerReactionCapture(client, eventBroadcaster)
-	registerThreadCapture(client, eventBroadcaster)
-	registerPresenceCapture(client, eventBroadcaster)
-	registerChannelTopicCapture(client, eventBroadcaster)
-	registerGuildMemberEvents(client, eventBroadcaster)
 
 	// 3. Background schedulers.
 	//
@@ -74,7 +73,16 @@ export function startGatewayLifecycle({
 	const stopRetention = startRetentionCleanup(retention)
 	// Weekly moderation digest (public, automated)
 	const stopDigest = startDigestScheduler()
+	// The queue as the dashboard's ribbon renders it. Without this the ribbon and
+	// the top-bar pulse were permanently "unknown": the browser subscribed to
+	// `analysis_queue_status` and nothing ever published one.
+	const stopQueueStatus = startQueueStatusPublisher(eventBroadcaster, logger)
 	return async () => {
-		await Promise.all([stopVerdictNotifier(), stopRetention(), stopDigest()])
+		await Promise.all([
+			stopVerdictNotifier(),
+			stopRetention(),
+			stopDigest(),
+			stopQueueStatus(),
+		])
 	}
 }

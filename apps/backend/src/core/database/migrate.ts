@@ -7,11 +7,15 @@ import * as schema from "./schema.js"
 
 const logger = createChildLogger("migrate")
 
-// Advisory-lock pair that serialises migration runs. Boot invokes runMigrations()
-// from BOTH the Discord capture path (gateway/bootstrap.ts) and the moderation
-// worker (plugins/ai-moderation.ts) — now in one process, but still two concurrent
-// callers — and Drizzle's migrator is not safe against itself. Without this,
-// two workers can try to CREATE the same table at the same time.
+// Advisory-lock pair that serialises migration runs.
+//
+// Drizzle's migrator is not safe against itself, so the lock is what makes
+// `runMigrations()` safe to call more than once concurrently. Two callers remain
+// on a real boot: `main()` (`connectDatabase`, first thing) and
+// `initializeDiscordGateway` (`connectDatabase` again, so the gateway can also
+// boot on its own). Both are idempotent — the second finds the ledger already
+// current — but they can overlap with a peer process during a rolling restart,
+// which is the case this lock exists for.
 const MIGRATION_LOCK_KEY_1 = 2026
 const MIGRATION_LOCK_KEY_2 = 531
 

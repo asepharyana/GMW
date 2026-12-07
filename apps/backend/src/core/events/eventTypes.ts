@@ -1,43 +1,36 @@
 import {
 	DISCORD_ANALYSIS_QUEUE_STATUS,
-	DISCORD_ATTACHMENT_CREATED,
-	DISCORD_ATTACHMENT_UPLOADED,
-	DISCORD_CHANNEL_TOPIC_UPDATED,
-	DISCORD_GUILD_MEMBER_ADDED,
-	DISCORD_GUILD_MEMBER_REMOVED,
 	DISCORD_MESSAGE_ANALYZED,
 	DISCORD_MESSAGE_CREATED,
 	DISCORD_MESSAGE_DELETED,
 	DISCORD_MESSAGE_UPDATED,
 	DISCORD_MODERATION_ACTION,
-	DISCORD_PRESENCE_UPDATED,
-	DISCORD_REACTION_ADDED,
-	DISCORD_REACTION_REMOVED,
-	DISCORD_THREAD_CREATED,
-	DISCORD_THREAD_DELETED,
-	DISCORD_THREAD_UPDATED,
 	type DiscordGatewayEvent,
 } from "../contracts/redis-channels.js"
 
 export type { DiscordGatewayEvent }
 
+/**
+ * The channels this process actually publishes.
+ *
+ * Every entry has a publisher AND a browser subscriber. The bus used to carry
+ * sixteen more — reactions, threads, presence, channel topics, guild members,
+ * attachments — each with a channel constant, a broadcaster method, a
+ * `DISCORD_CHANNEL_TO_WS_EVENT` entry and a type on the frontend, and NOT ONE
+ * of them had a subscriber in the SPA. They are gone rather than wired: an
+ * event nobody renders is a claim about a feature that does not exist, and it
+ * costs a Redis round trip, a WS frame and a listener set per open socket.
+ *
+ * Adding one back is a two-file change by design: the constant in
+ * `contracts/redis-channels.ts`, and the browser's `TWsEventType` — which is
+ * what keeps the two ends of the wire from drifting apart silently.
+ */
 export const EventChannels = {
 	MESSAGE_CREATED: DISCORD_MESSAGE_CREATED,
 	MESSAGE_UPDATED: DISCORD_MESSAGE_UPDATED,
 	MESSAGE_DELETED: DISCORD_MESSAGE_DELETED,
 	MESSAGE_ANALYZED: DISCORD_MESSAGE_ANALYZED,
-	ATTACHMENT_CREATED: DISCORD_ATTACHMENT_CREATED,
-	ATTACHMENT_UPLOADED: DISCORD_ATTACHMENT_UPLOADED,
 	ANALYSIS_QUEUE_STATUS: DISCORD_ANALYSIS_QUEUE_STATUS,
-	REACTION_ADDED: DISCORD_REACTION_ADDED,
-	REACTION_REMOVED: DISCORD_REACTION_REMOVED,
-	THREAD_CREATED: DISCORD_THREAD_CREATED,
-	THREAD_DELETED: DISCORD_THREAD_DELETED,
-	THREAD_UPDATED: DISCORD_THREAD_UPDATED,
-	CHANNEL_TOPIC_UPDATED: DISCORD_CHANNEL_TOPIC_UPDATED,
-	PRESENCE_UPDATED: DISCORD_PRESENCE_UPDATED,
-	GUILD_MEMBER_ADDED: DISCORD_GUILD_MEMBER_ADDED,
-	GUILD_MEMBER_REMOVED: DISCORD_GUILD_MEMBER_REMOVED,
 	MODERATION_ACTION: DISCORD_MODERATION_ACTION,
 } as const
 

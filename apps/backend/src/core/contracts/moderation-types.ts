@@ -114,13 +114,20 @@ export function summarizeAttemptOutcomes(counts: Record<string, number>): {
 	}
 }
 
+/**
+ * The slice of the event bus capture depends on.
+ *
+ * A structural interface, not `EventBroadcaster` itself, so a capture test can
+ * pass a two-line stub. It lists exactly the events the dashboard renders —
+ * adding a method here without a subscriber is how the bus accumulated eleven
+ * events nobody read.
+ */
 export interface BroadcasterClient {
 	messageCreated: (data: unknown) => void
 	messageUpdated: (data: unknown) => void
 	messageDeleted: (data: unknown) => void
 	messageAnalyzed: (data: unknown) => void
-	attachmentCreated: (data: unknown) => void
-	attachmentUploaded: (data: unknown) => void
+	moderationAction: (data: unknown) => void
 	analysisQueueStatus: (data: unknown) => void
 }
 
@@ -252,17 +259,43 @@ export interface AnalysisResult {
 	evidence?: string[]
 }
 
+/**
+ * The moderation queue as the dashboard's ribbon reads it.
+ *
+ * EVERY FIELD IS A COUNT OVER THE QUEUE ITSELF (Postgres), not a number held in
+ * one process's memory. The pre-rewrite version answered from in-process
+ * counters, so a restarted gateway reported an empty queue while thousands of
+ * messages sat in `retry_wait`, and a second worker was invisible. The names
+ * below predate the rewrite and are kept because the browser parses them; the
+ * comments say what each one actually measures now.
+ */
 export interface AnalysisQueueStatus {
+	/** Messages waiting for a worker to claim them (`ai_status = 'pending'`). */
 	queuedConversations: number
+	/** Messages a worker holds right now (`ai_status = 'claimed'`). */
 	activeRequests: number
+	/** Always 0. The individual lane this counted no longer exists. */
 	activeIndividualRequests: number
+	/** Always 0, for the same reason as above. */
 	individualInFlightCount: number
+	/** Always false. There is no circuit breaker; a failing provider shows up as `lastError`. */
 	individualCircuitBreakerActive: boolean
+	/**
+	 * Why the pipeline is stalled, or null when it is not.
+	 *
+	 * Only ever set from evidence in the queue: retries that are overdue (the
+	 * provider is failing and the backlog is filling behind it), or messages
+	 * that ran out of attempts and now need a human. Never a guess.
+	 */
 	lastError: string | null
-	/** Active batch worker jobs on the text lane (2026-09-24). */
+	/** Same as `activeRequests`; kept because the browser still reads it. */
 	activeTextRequests?: number
-	/** Active batch worker jobs on the media lane (2026-09-24). */
+	/** Always 0. The media lane no longer has its own worker. */
 	activeMediaRequests?: number
+	/** Retries whose `ready_for_work_at` has passed — a provider fault signal. */
+	retryOverdue?: number
+	/** Messages that exhausted their attempts and need a human. */
+	dead?: number
 }
 
 export type ReviewStatus = "pending" | "approved" | "rejected" | "escalated"

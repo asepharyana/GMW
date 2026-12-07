@@ -4,6 +4,7 @@ import type { UseCases } from "../src/app/composition.js"
 import { createHttpApp } from "../src/app/http/app.js"
 import { buildRouter } from "../src/app/orpc/router.js"
 import { config } from "../src/core/config/index.js"
+import { PROCEDURE_GUARD } from "../src/core/orpc/mutation-guard.js"
 import { createPluginServices } from "../src/core/plugins.js"
 import { rpcPlugins } from "../src/plugins/index.js"
 
@@ -112,12 +113,16 @@ describe("feature plugin composition", () => {
 
 	it("preserves the distinct review and edit pagination response contracts", async () => {
 		const { client, services } = fixture()
+		// Both paged procedures name the resume token `nextCursor`. `review` used
+		// to ship it as `cursor`, which the frontend's mirror copied verbatim
+		// while its paging hook read `nextCursor` — so page two was unreachable
+		// and no gate could see the mismatch.
 		await expect(
 			client.messages.review({ channelId: "channel", cursor: "review-start" }),
 		).resolves.toEqual({
 			results: ["review"],
 			limit: 20,
-			cursor: "next-review",
+			nextCursor: "next-review",
 		})
 		expect(services.messages.getReviewMessages).toHaveBeenCalledWith(
 			"channel",
@@ -186,5 +191,33 @@ describe("feature plugin composition", () => {
 		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({ json: ["leaderboard"] })
 		expect(services.dashboard.getLeaderboards).toHaveBeenCalledWith(4)
+	})
+})
+
+describe("browser-facing write surface", () => {
+	it("marks guarded procedures so the typed browser client can exclude them", () => {
+		// The browser cannot hold `MUTATION_TOKEN`, so `uiState.update` can only
+		// ever be rejected from the SPA. `api-types.ts` maps a marked procedure to
+		// `never`, which turns "the UI called a write it cannot authenticate" into
+		// a compile error.
+		//
+		// The marker lives on the middleware, because that is what oRPC keeps in
+		// the procedure's `~orpc` definition — `os.use` stores
+		// `decorateMiddleware(guard)`, and decoration wraps the function instead of
+		// copying properties onto it. Asserted here so the type-level mapping can
+		// never silently degrade to "nothing is guarded".
+		const router = buildRouter(fixture().useCases) as unknown as {
+			uiState: {
+				get: { "~orpc": { middlewares: unknown[] } }
+				update: { "~orpc": { middlewares: unknown[] } }
+			}
+		}
+		const marked = (procedure: { "~orpc": { middlewares: unknown[] } }) =>
+			procedure["~orpc"].middlewares.some(
+				(m) => (m as Record<string, unknown>)[PROCEDURE_GUARD] === true,
+			)
+
+		expect(marked(router.uiState.update)).toBe(true)
+		expect(marked(router.uiState.get)).toBe(false)
 	})
 })

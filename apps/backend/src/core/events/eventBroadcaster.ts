@@ -1,7 +1,7 @@
 import Redis from "ioredis"
 import type {
-	AttachmentRecord,
 	MessageRecord,
+	ModerationAction,
 } from "../contracts/moderation-types.js"
 import { type CustomLogger, createChildLogger } from "../logger/index.js"
 import { type DiscordGatewayEvent, EventChannels } from "./eventTypes.js"
@@ -44,6 +44,16 @@ export class RedisEventPublisher {
 	}
 }
 
+/**
+ * The publisher side of the event bus.
+ *
+ * One method per event the SPA actually renders — a message arriving, changing,
+ * being judged, being deleted, a moderation action landing, and the queue
+ * snapshot the ribbon draws. Everything else the gateway observes (reactions,
+ * threads, presence, member joins, attachments) is stored but not streamed:
+ * no dashboard component subscribes to it, so publishing it was a Redis round
+ * trip and a WS frame per event for nothing. See `eventTypes.ts`.
+ */
 export class EventBroadcaster {
 	private publisher: RedisEventPublisher
 	private logger = createChildLogger("event-broadcaster")
@@ -52,179 +62,55 @@ export class EventBroadcaster {
 		this.publisher = publisher
 	}
 
-	async messageCreated(data: MessageRecord): Promise<void> {
-		this.logger.debug({ data }, "Publishing message_created")
-		await this.publisher.publish(EventChannels.MESSAGE_CREATED, {
-			type: "message_created",
+	private publish(channel: string, type: string, data: unknown): Promise<void> {
+		return this.publisher.publish(channel, {
+			type,
 			data,
 			timestamp: Date.now(),
 			source: "discord-gateway",
 		})
 	}
 
+	async messageCreated(data: MessageRecord): Promise<void> {
+		this.logger.debug({ id: data.id }, "Publishing message_created")
+		await this.publish(EventChannels.MESSAGE_CREATED, "message_created", data)
+	}
+
 	async messageUpdated(
 		data: Partial<MessageRecord> & { id: string },
 	): Promise<void> {
-		this.logger.debug({ data }, "Publishing message_updated")
-		await this.publisher.publish(EventChannels.MESSAGE_UPDATED, {
-			type: "message_updated",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
+		this.logger.debug({ id: data.id }, "Publishing message_updated")
+		await this.publish(EventChannels.MESSAGE_UPDATED, "message_updated", data)
 	}
 
 	async messageDeleted(data: {
 		id: string
 		deleted_at: number
 	}): Promise<void> {
-		this.logger.debug({ data }, "Publishing message_deleted")
-		await this.publisher.publish(EventChannels.MESSAGE_DELETED, {
-			type: "message_deleted",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
+		this.logger.debug({ id: data.id }, "Publishing message_deleted")
+		await this.publish(EventChannels.MESSAGE_DELETED, "message_deleted", data)
 	}
 
 	async messageAnalyzed(data: MessageRecord): Promise<void> {
-		this.logger.debug({ data }, "Publishing message_analyzed")
-		await this.publisher.publish(EventChannels.MESSAGE_ANALYZED, {
-			type: "message_analyzed",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
+		this.logger.debug({ id: data.id }, "Publishing message_analyzed")
+		await this.publish(EventChannels.MESSAGE_ANALYZED, "message_analyzed", data)
 	}
 
-	async attachmentCreated(data: AttachmentRecord): Promise<void> {
-		this.logger.debug({ data }, "Publishing attachment_created")
-		await this.publisher.publish(EventChannels.ATTACHMENT_CREATED, {
-			type: "attachment_created",
+	async moderationAction(data: ModerationAction): Promise<void> {
+		this.logger.debug({ id: data.id }, "Publishing moderation_action")
+		await this.publish(
+			EventChannels.MODERATION_ACTION,
+			"moderation_action",
 			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async attachmentUploaded(data: AttachmentRecord): Promise<void> {
-		this.logger.debug({ data }, "Publishing attachment_uploaded")
-		await this.publisher.publish(EventChannels.ATTACHMENT_UPLOADED, {
-			type: "attachment_uploaded",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async reactionAdded(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing reaction_added")
-		await this.publisher.publish(EventChannels.REACTION_ADDED, {
-			type: "reaction_added",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async reactionRemoved(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing reaction_removed")
-		await this.publisher.publish(EventChannels.REACTION_REMOVED, {
-			type: "reaction_removed",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async threadCreated(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing thread_created")
-		await this.publisher.publish(EventChannels.THREAD_CREATED, {
-			type: "thread_created",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async threadDeleted(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing thread_deleted")
-		await this.publisher.publish(EventChannels.THREAD_DELETED, {
-			type: "thread_deleted",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async threadUpdated(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing thread_updated")
-		await this.publisher.publish(EventChannels.THREAD_UPDATED, {
-			type: "thread_updated",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async channelTopicUpdated(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing channel_topic_updated")
-		await this.publisher.publish(EventChannels.CHANNEL_TOPIC_UPDATED, {
-			type: "channel_topic_updated",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async presenceUpdated(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing presence_updated")
-		await this.publisher.publish(EventChannels.PRESENCE_UPDATED, {
-			type: "presence_updated",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async guildMemberAdded(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing guild_member_added")
-		await this.publisher.publish(EventChannels.GUILD_MEMBER_ADDED, {
-			type: "guild_member_added",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async guildMemberRemoved(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing guild_member_removed")
-		await this.publisher.publish(EventChannels.GUILD_MEMBER_REMOVED, {
-			type: "guild_member_removed",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
-	}
-
-	async moderationAction(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing moderation_action")
-		await this.publisher.publish(EventChannels.MODERATION_ACTION, {
-			type: "moderation_action",
-			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
+		)
 	}
 
 	async analysisQueueStatus(data: Record<string, unknown>): Promise<void> {
-		this.logger.debug({ data }, "Publishing analysis_queue_status")
-		await this.publisher.publish(EventChannels.ANALYSIS_QUEUE_STATUS, {
-			type: "analysis_queue_status",
+		await this.publish(
+			EventChannels.ANALYSIS_QUEUE_STATUS,
+			"analysis_queue_status",
 			data,
-			timestamp: Date.now(),
-			source: "discord-gateway",
-		})
+		)
 	}
 
 	async close(): Promise<void> {

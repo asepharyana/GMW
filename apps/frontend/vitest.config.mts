@@ -12,10 +12,15 @@ import { defineConfig } from "vitest/config"
  *
  * The `#` alias must be repeated here: Vitest does not read `tsconfig.json`
  * paths, so `#/components/ui/button` would fail to resolve in a test even
- * though `tsc` accepts it. Only the frontend root is mapped — the backend
- * `../backend/src/*` entry exists solely for `import type`, which is erased
- * before any test runs, so mapping it would only let a test accidentally import
- * server code.
+ * though `tsc` accepts it.
+ *
+ * `#/../backend/src/*` is mapped for ONE test and is not a general door into
+ * the server: `libs/ws/events.test.ts` imports the backend's
+ * `DISCORD_CHANNEL_TO_WS_EVENT` so the two ends of the `/ws` wire are asserted
+ * against one list instead of two copies. That module is a table of string
+ * constants with no imports, so nothing server-side (pg, drizzle, discord.js)
+ * can be reached through it. Every other frontend import of backend code is
+ * `import type`, which is erased before the test runs.
  *
  * `environment: "node"` rather than jsdom: the leaf modules this harness is for
  * (formatting, navigation, query-key factories) are DOM-free, and jsdom is not
@@ -25,9 +30,15 @@ import { defineConfig } from "vitest/config"
  */
 export default defineConfig({
 	resolve: {
-		alias: {
-			"#": path.resolve(import.meta.dirname, "./src"),
-		},
+		alias: [
+			// Longest prefix first: Vite picks the first match, so the bare `#`
+			// entry would otherwise swallow this one.
+			{
+				find: /^#\/\.\.\/backend\/src\//,
+				replacement: `${path.resolve(import.meta.dirname, "../backend/src")}/`,
+			},
+			{ find: /^#\//, replacement: `${path.resolve(import.meta.dirname, "./src")}/` },
+		],
 	},
 	test: {
 		environment: "node",

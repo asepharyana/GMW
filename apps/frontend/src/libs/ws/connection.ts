@@ -66,7 +66,7 @@ export class WsConnection {
 	}
 
 	private handleMessage(raw: unknown): void {
-		if (typeof raw !== "string") return // binary frames are voice PCM
+		if (typeof raw !== "string") return // the backend only ever sends JSON text
 
 		let parsed: IWsEvent
 		try {
@@ -116,22 +116,6 @@ export class WsConnection {
 		this.statusListeners.add(listener)
 		listener(this.status)
 		return () => this.statusListeners.delete(listener)
-	}
-
-	/**
-	 * Ask the backend to replay messages into this socket as
-	 * `message_snapshot` frames, oldest-last, then one `message_snapshot_end`.
-	 */
-	streamMessages(options: {
-		guildId?: string
-		channelId?: string
-		cursor?: string
-		limit?: number
-	}): void {
-		if (this.socket?.readyState !== 1) return
-		this.socket.send(
-			JSON.stringify({ type: "stream_messages", payload: options }),
-		)
 	}
 
 	close(): void {

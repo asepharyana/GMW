@@ -30,6 +30,9 @@
     "types": [
       "vite/client"
     ],
+    // `#/...` resolves to this app's src first, then the backend. The second
+    // entry is how `#/api-types` is reached; everything frontend code takes
+    // through it is `import type`, which is erased before anything runs.
     "paths": {
       "#/*": [
         "./src/*",

@@ -10,7 +10,9 @@ const logger = createChildLogger("database")
  *  Exported because `main()` in `index.ts` runs it as the FIRST startup step,
  *  before the HTTP surface can accept a connection — see the comment there for
  *  why the order matters. `initializeDiscordGateway` still asks for it too, so
- *  the gateway stays independently bootable when run on its own.
+ *  the gateway stays independently bootable when run on its own. The moderation
+ *  worker deliberately does NOT: it starts after `main()` has migrated, and a
+ *  third pass over the same advisory lock on every boot bought nothing.
  *
  *  Both callers are safe: `runMigrations` serialises on an advisory lock, and
  *  `initializeDatabase` returns the existing handle rather than opening a

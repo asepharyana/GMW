@@ -19,10 +19,6 @@ import {
 } from "../../core/events/index.js"
 import { createChildLogger, DEBUG_VERBOSE } from "../../core/logger/index.js"
 import {
-	startMetricsServer,
-	stopMetricsServer,
-} from "../../core/metrics/index.js"
-import {
 	startAutoDeleteEnforcer,
 	stopAutoDeleteEnforcer,
 } from "../../plugins/ai-moderation.js"
@@ -72,6 +68,10 @@ export async function initializeDiscordGateway() {
 		"Config loaded",
 	)
 
+	// Already connected and migrated by `main()` (and again, harmlessly, by
+	// `startHttpServer`). `connectDatabase` is idempotent — the advisory lock
+	// serialises the migrator and `initializeDatabase` returns the live handle —
+	// so calling it here is only what keeps the gateway bootable on its own.
 	await connectDatabase()
 
 	logger.info("Creating Discord client")
@@ -135,12 +135,12 @@ export async function initializeDiscordGateway() {
 		logger.error({ err, errorMsg: errorMessage(err) }, "Client error")
 	})
 
-	// Metrics: register live pipeline collectors before starting the server.
+	// Metrics: register the live pipeline collectors. They are read by
+	// `/api/metrics` on the main HTTP surface — there is no second metrics
+	// server any more, so nothing to start here.
 	registerPipelineMetrics(logger)
-	startMetricsServer()
 
 	const teardown = async () => {
-		stopMetricsServer()
 		try {
 			await Promise.all([stopLifecycle?.(), stopAutoDeleteEnforcer()])
 		} finally {

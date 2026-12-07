@@ -1,4 +1,13 @@
-// Custom error classes for all services
+/**
+ * The error hierarchy services throw.
+ *
+ * oRPC maps an `ORPCError` to a transport status; these classes are for the
+ * callers that are not a procedure (boot, capture, the database layer), where a
+ * typed name and a status code are what the caller branches on. `Unauthorized`
+ * is deliberately absent: the only 401 in the system is raised by
+ * `core/orpc/mutation-guard.ts` as an `ORPCError`, which is what the transport
+ * understands.
+ */
 
 export class AppError extends Error {
 	constructor(
@@ -23,13 +32,6 @@ export class NotFoundError extends AppError {
 	constructor(resource: string, id?: string) {
 		super(`${resource} not found${id ? `: ${id}` : ""}`, "NOT_FOUND", 404)
 		this.name = "NotFoundError"
-	}
-}
-
-export class UnauthorizedError extends AppError {
-	constructor(message = "Unauthorized") {
-		super(message, "UNAUTHORIZED", 401)
-		this.name = "UnauthorizedError"
 	}
 }
 

@@ -25,8 +25,8 @@ let _broadcast: BroadcastFn | null = null
  * called it: `broadcastEvent` is the only entry point any module uses. A second
  * injected function that no caller reaches is a permanent `null` behind an
  * optional call — it reads as a live transport and silently drops nothing only
- * because nothing was ever sent. Removed rather than wired up; voice PCM over
- * `/ws` is gone with the gateway merge, and the dashboard takes JSON only.
+ * because nothing was ever sent. Removed rather than wired up: `/ws` carries
+ * JSON events only, and the dashboard takes nothing else.
  */
 export function setBroadcastFunctions(bf: BroadcastFn): void {
 	_broadcast = bf

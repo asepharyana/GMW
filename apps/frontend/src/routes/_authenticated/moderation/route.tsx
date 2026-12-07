@@ -3,37 +3,22 @@ import { createFileRoute } from "@tanstack/react-router"
 import { RouteSeedGate } from "#/components/features/route-seed-gate"
 import { qk } from "#/hooks/use-data"
 import { browserApi } from "#/libs/api/browser"
-import type {
-	ICoverage,
-	IFlaggedChannel,
-	IFlaggedDomain,
-	IHourBucket,
-	IModerationActionPage,
-	IModerationStats,
-	IModerationTrends,
-} from "#/libs/types"
 import { ModerationView } from "./_components/view.tsx"
 
 const DAYS = 30
 
 async function fetchSeed() {
+	// No casts: the router's own output types describe every one of these, and
+	// the view is typed against them — a renamed backend field fails here.
 	const [stats, actions, trends, domains, flaggedChannels, hourly, coverage] =
 		await Promise.all([
-			browserApi.moderation.stats() as unknown as Promise<IModerationStats>,
-			browserApi.moderation.actions({
-				limit: 50,
-			}) as unknown as Promise<IModerationActionPage>,
-			browserApi.moderation.trends(
-				DAYS,
-			) as unknown as Promise<IModerationTrends>,
-			browserApi.moderation.topDomains(DAYS) as unknown as Promise<
-				IFlaggedDomain[]
-			>,
-			browserApi.moderation.topChannels(DAYS) as unknown as Promise<
-				IFlaggedChannel[]
-			>,
-			browserApi.moderation.byHour(DAYS) as unknown as Promise<IHourBucket[]>,
-			browserApi.moderation.coverage(DAYS) as unknown as Promise<ICoverage>,
+			browserApi.moderation.stats(),
+			browserApi.moderation.actions({ limit: 50 }),
+			browserApi.moderation.trends(DAYS),
+			browserApi.moderation.topDomains(DAYS),
+			browserApi.moderation.topChannels(DAYS),
+			browserApi.moderation.byHour(DAYS),
+			browserApi.moderation.coverage(DAYS),
 		])
 
 	return {

@@ -19,9 +19,53 @@
 import type { InferClientOutputs } from "@orpc/client"
 import type { RouterClient } from "@orpc/server"
 import type { buildRouter } from "./app/orpc/router.js"
+import type { PROCEDURE_GUARD } from "./core/orpc/mutation-guard.js"
 
 export type { buildRouter, InferClientOutputs as InferClientOutput }
 export type AppRouter = ReturnType<typeof buildRouter>
+
+/**
+ * What one namespace's procedures answer, keyed by procedure name.
+ *
+ * This is the shape the frontend's view models are declared against, so a
+ * backend field rename is a `tsc` error in the component that renders it
+ * instead of `undefined` on screen. Before it existed the frontend kept a
+ * hand-written mirror in `libs/types/index.ts` and every route cast through
+ * `as unknown as` — 21 of them — which is exactly how a renamed field survived
+ * both gates.
+ *
+ * `InferClientOutputs` is the same mapping `RouterClient` uses internally, so
+ * these cannot drift from the router: they ARE the router.
+ *
+ *   type Stats = ProcedureOutput<"dashboard">["stats"]
+ */
+type RouterClientOutputs = InferClientOutputs<RouterClient<AppRouter>>
+
+export type ProcedureOutput<Namespace extends keyof RouterClientOutputs> =
+	RouterClientOutputs[Namespace]
+
+/**
+ * What the SPA may call. Identical to `AppRouterClient` except that every
+ * procedure behind `mutationProcedure` is `never`.
+ *
+ * The guard requires a shared secret the browser cannot hold (see
+ * `core/orpc/mutation-guard.ts`), so a browser call to one of those procedures
+ * can only ever fail. Typing it `never` turns "the UI called a write it cannot
+ * authenticate" into a compile error rather than a 401 at runtime. The
+ * procedures themselves stay mounted for an operator holding the token.
+ *
+ * Deriving the exclusion from the guard's own marker — rather than listing
+ * procedure names — is what keeps this honest when a second guarded write is
+ * added: nothing to remember, nothing to forget.
+ */
+type GuardedProcedure = { readonly [PROCEDURE_GUARD]: true }
+
+type WithoutGuarded<T> = {
+	[K in keyof T]: T[K] extends GuardedProcedure ? never : T[K]
+}
+
+export type BrowserRouterClient =
+	RouterClient<AppRouter> extends infer Client ? WithoutGuarded<Client> : never
 
 /**
  * The typed client the frontend gets from `createORPCClient`.

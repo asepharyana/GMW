@@ -9,9 +9,8 @@ import type { UseCases } from "../composition.js"
 import { buildRouter } from "../orpc/router.js"
 
 // Auth removed — dashboard is public.
-// All data APIs (dashboard, messages, moderation, media, voice, recordings,
-// analysis, chatbot, config, ui-state) now flow over oRPC, served on TWO
-// transports sharing the /trpc path:
+// All data APIs (dashboard, messages, moderation, chatbot, config, ui-state)
+// now flow over oRPC, served on TWO transports sharing the /trpc path:
 //   - WebSocket (browser live RPCs)  — see orpc/ws.ts
 //   - HTTP POST   (browser, post-P4) — handled below
 // Only infra endpoints (health, prometheus metrics) remain plain HTTP.

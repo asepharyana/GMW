@@ -2,7 +2,6 @@ export {
 	incrementCounter,
 	incrementCounterBy,
 	registerCollector,
+	renderMetrics,
 	setGauge,
-	startMetricsServer,
-	stopMetricsServer,
 } from "./metrics.js"

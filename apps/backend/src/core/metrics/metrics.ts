@@ -1,5 +1,3 @@
-import http from "node:http"
-import { config } from "../config/index.js"
 import { createChildLogger } from "../logger/index.js"
 
 const logger = createChildLogger("gateway-metrics")
@@ -91,9 +89,13 @@ registerCollector(() => {
 	setGauge("process_event_loop_lag_ms", 0)
 })
 
-// ─── HTTP Server ─────────────────────────────────────────────────────────
-
-let server: http.Server | null = null
+// ─── Formatting ──────────────────────────────────────────────────────────
+//
+// There is no server here any more. This registry used to listen on its own
+// port (`METRICS_PORT`, 9090) while `/api/metrics` served prom-client's
+// registry from the main HTTP surface — two endpoints, two formats, and the
+// scrape had to know which was which. `/api/metrics` is now the only one, and
+// it renders BOTH registries (see `plugins/health.ts`).
 
 function formatMetrics(): string {
 	for (const c of collectors) {
@@ -116,34 +118,7 @@ function formatMetrics(): string {
 	return `${lines.join("\n")}\n`
 }
 
-export function startMetricsServer(): void {
-	if (server) return
-
-	const port = config.METRICS_PORT
-	logger.info({ port }, "Starting metrics HTTP server")
-
-	server = http.createServer((req, res) => {
-		if (req.url === "/metrics" || req.url === "/health") {
-			res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" })
-			res.end(formatMetrics())
-		} else {
-			res.writeHead(404)
-			res.end("Not found")
-		}
-	})
-
-	server.listen(port, () => {
-		logger.info({ port }, "Metrics server listening")
-	})
-
-	server.on("error", (err) => {
-		logger.error({ error: err.message }, "Metrics server error")
-	})
-}
-
-export function stopMetricsServer(): void {
-	if (!server) return
-	server.close()
-	server = null
-	logger.info("Metrics server stopped")
+/** The registry rendered in the Prometheus text format, collectors refreshed. */
+export function renderMetrics(): string {
+	return formatMetrics()
 }

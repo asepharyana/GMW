@@ -30,10 +30,9 @@ export function closeORPCWebSocketServer(): void {
 
 /**
  * Attach the oRPC WebSocket handler to the shared HTTP server, on a path
- * SEPARATE from the voice/binary WebSocket (`/ws`). All structured data RPCs
- * (dashboard, messages, moderation, media, voice control, recordings,
- * analysis, chatbot, config, ui-state) flow over this `/trpc` socket; the
- * `/ws` socket is left untouched for Discord PCM audio + gateway events.
+ * SEPARATE from the dashboard event socket (`/ws`). All structured data RPCs
+ * (dashboard, messages, moderation, chatbot, config, ui-state) flow over this
+ * `/trpc` socket; `/ws` carries the pushed events the SPA subscribes to.
  *
  * We use `noServer` + a manual `upgrade` router (instead of
  * `new WebSocketServer({ server, path: "/trpc" })`) because two `ws` servers

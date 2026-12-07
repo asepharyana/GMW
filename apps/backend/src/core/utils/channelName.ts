@@ -3,6 +3,10 @@
  * raw JSON string. Returns the string exactly as stored (including ""), or
  * undefined when the value is null, unparseable, or lacks the path — the JS
  * equivalent of the SQL expression evaluating to NULL.
+ *
+ * The raw ("" preserving) variant this file used to export alongside
+ * `readChannelName` had no caller: the one query that needed the distinction
+ * was deleted with the Prisma-era dashboard.
  */
 function extractChannelName(metadata: unknown): string | undefined {
 	if (typeof metadata === "string") {
@@ -45,18 +49,4 @@ function extractChannelName(metadata: unknown): string | undefined {
 export function readChannelName(metadata: unknown): string | undefined {
 	const name = extractChannelName(metadata)
 	return name === "" ? undefined : name
-}
-
-/**
- * The raw `channelName` value the way SQL sees it, WITHOUT the empty-string /
- * missing collapse. The old queries GROUP BY `->> 'channelName'`, so a real
- * name, an empty string, and a missing key are three distinct keys for the
- * same channel_id. `readChannelName` collapses all three to the channel_id
- * fallback, which is right for display but loses the distinction that made
- * the SQL group them separately. Returns the string if present (even ""), or
- * undefined if the path is absent / unparseable -- the JS equivalent of the
- * expression evaluating to SQL NULL.
- */
-export function rawChannelName(metadata: unknown): string | undefined {
-	return extractChannelName(metadata)
 }

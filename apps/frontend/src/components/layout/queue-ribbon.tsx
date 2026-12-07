@@ -7,7 +7,8 @@ import type { IAnalysisQueueStatus } from "#/libs/ws/types"
  * Queue ribbon (W3) and queue pulse.
  *
  * The ribbon is a 3px strip pinned above the top bar whose colour is the
- * gateway's LLM queue state, streamed live over `analysis_queue_status`. The
+ * moderation queue's state, pushed every 10s over `analysis_queue_status` by
+ * `startQueueStatusPublisher` (`apps/backend/src/plugins/monitor.ts`). The
  * pulse is the same fact in words, next to the connection dot, so the state is
  * never carried by colour alone.
  *
@@ -110,11 +111,7 @@ function ribbonLevel(
 	if (queue?.individualCircuitBreakerActive || queue?.lastError) return "alert"
 	if (socketStatus !== "connected") return "unknown"
 	if (!queue) return "unknown"
-	const inFlight =
-		queue.activeRequests +
-		queue.activeIndividualRequests +
-		(queue.individualInFlightCount || 0)
-	if (queue.queuedConversations > 0 || inFlight > 0) return "busy"
+	if (queue.queuedConversations > 0 || queue.activeRequests > 0) return "busy"
 	return "ok"
 }
 
@@ -124,9 +121,13 @@ function pulseLabel(
 ): string {
 	switch (level) {
 		case "alert":
-			return queue?.individualCircuitBreakerActive
-				? "Model paused"
-				: "Worker fault"
+			// `lastError` is derived from queue evidence by the backend, so this
+			// label describes what actually stalled rather than guessing a cause.
+			return queue?.dead
+				? `Needs a human · ${queue.dead}`
+				: queue?.retryOverdue
+					? `Model failing · ${queue.retryOverdue} overdue`
+					: "Worker fault"
 		case "busy":
 			return `Analyzing · ${queue?.queuedConversations ?? 0} queued`
 		case "ok":
@@ -142,9 +143,10 @@ function ribbonAnnouncement(
 	socketStatus: string,
 ): string {
 	if (level === "alert") {
-		return queue?.individualCircuitBreakerActive
-			? "Model circuit breaker is open. Verdicts are not being produced."
-			: "The analysis worker reported an error."
+		return (
+			queue?.lastError ??
+			"The analysis worker reported an error. Verdicts are not being produced."
+		)
 	}
 	if (level === "unknown") {
 		return socketStatus === "connected"

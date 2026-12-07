@@ -2724,9 +2724,12 @@ export class ModerationActionsDb {
 					.returning()
 				const created = rows[0] as ModerationAction
 				// Fire-and-forget live broadcast (backend WS → frontend feed).
+				// `moderation_action` is one of the six events the SPA renders, so
+				// this row must reach it; a publish failure is logged by the
+				// broadcaster and never fails the write.
 				if (moderationActionsDb_eventBroadcaster) {
 					moderationActionsDb_eventBroadcaster
-						.moderationAction(created as unknown as Record<string, unknown>)
+						.moderationAction(created)
 						.catch(() => {})
 				}
 				return created
@@ -3566,9 +3569,9 @@ export async function captureMessage(
 					}),
 				)
 			}
-			if (_eventBroadcaster) {
-				_eventBroadcaster.attachmentCreated(attachmentRecord)
-			}
+			// No attachment_created event: nothing in the dashboard renders one,
+			// and the upload it would announce is already tracked in
+			// `attachments.upload_status` (see the note in eventTypes.ts).
 		}
 	}
 	// The uploads are NOT awaited here.

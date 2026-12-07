@@ -6,6 +6,7 @@ import { Hono } from "hono"
 import { collectDefaultMetrics, register } from "prom-client"
 import { gatewayStatusSnapshot } from "../core/discord/health/index.js"
 import { createChildLogger } from "../core/logger/index.js"
+import { renderMetrics } from "../core/metrics/index.js"
 import type { PluginContext } from "../core/plugins.js"
 
 // Repository
@@ -129,10 +130,19 @@ export function createHealthRoutes(useCases: { health: HealthService }) {
 			// degraded, because only it knows the boot grace period and the backlog
 			// it is willing to tolerate.
 			.get("/discord/status", (c) => c.json(gatewayStatusSnapshot()))
-			// GET /api/metrics — Prometheus scrape endpoint.
+			// GET /api/metrics — the ONE Prometheus scrape endpoint.
+			//
+			// Two registries, one document: prom-client's (runtime defaults plus
+			// whatever it collects) and this process's own `bete_*` pipeline
+			// gauges. The latter used to be served from a second HTTP server on
+			// `METRICS_PORT` in a hand-rolled text format, so a scrape had to know
+			// which endpoint carried which metric. They are concatenated here
+			// instead — both are Prometheus text, and `bete_` cannot collide with a
+			// prom-client name.
 			.get("/metrics", async (c) => {
 				c.header("Content-Type", register.contentType)
-				return c.text(await register.metrics())
+				const own = renderMetrics()
+				return c.text(`${await register.metrics()}${own}`)
 			})
 	)
 }

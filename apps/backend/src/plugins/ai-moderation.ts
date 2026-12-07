@@ -16,7 +16,6 @@ import { createAiLanguageModel } from "../core/ai/provider.js"
 import { config } from "../core/config/index.js"
 import { getDatabase, getDrizzlePool } from "../core/database/drizzle.js"
 import type { DatabaseHandle } from "../core/database/handle.js"
-import { runMigrations } from "../core/database/migrate.js"
 import type { EventBroadcaster } from "../core/events/eventBroadcaster.js"
 import { createChildLogger } from "../core/logger/index.js"
 import {
@@ -5888,10 +5887,10 @@ const BATCH_LIMIT = 10
  */
 const STALE_CLAIM_MS = 60000
 
-// The marker columns live on `verdicts` but are not part of the Drizzle
-// schema for that table (it is declared read-only, since the gateway only ever
-// appends verdicts via the worker). They are created by the baseline migration.
-// Referenced by raw SQL on purpose: see the comment above.
+// The enforcement markers on `verdicts`. They ARE in the Drizzle schema
+// (`verdictsTable`), but the enforcer's claim query is raw SQL — it needs a
+// CTE plus an `UPDATE ... FROM` that the query builder does not express — so
+// they are named here as a column list rather than imported as table fields.
 const MARKER_COLUMNS = "auto_delete_state, auto_delete_claimed_at"
 
 interface Row {
@@ -6220,10 +6219,11 @@ const startLog = createChildLogger("moderation-worker")
  * over immediately rather than waiting out the lease.
  */
 export async function startModerationWorker(): Promise<() => Promise<void>> {
-	// Own the schema for this process. The Discord capture path also migrates on
-	// boot; both use the same idempotent runner, so a race is a no-op rather than
-	// a conflict.
-	await runMigrations()
+	// NOT a migration point. `main()` migrates before it opens the HTTP surface,
+	// and the worker only ever starts after that — so a migration here was a
+	// third pass over the same advisory lock on every boot, for a schema that
+	// was already current. The pool is likewise already open: `getDrizzlePool()`
+	// below reads it.
 	const gateway = createDefaultGateway()
 	const worker = new ModerationWorker(getDrizzlePool(), gateway, {
 		claimBatchSize: config.AI_ANALYSIS_MAX_BATCH_SIZE,
@@ -6321,9 +6321,11 @@ async function fetchUnnotified(
 	sinceId: string,
 ): Promise<VerdictRow[]> {
 	const db = getDatabase()
-	// Raw SQL: `verdicts` is not in the Drizzle schema (the gateway treats it
-	// as read-only), which is the same reason autoDeleteEnforcer queries it
-	// this way. The values are bound parameters, never interpolated.
+	// Raw SQL because the projection joins `messages` and reads the marker
+	// columns the query-builder does not express as a tuple comparison. The
+	// values are bound parameters, never interpolated. (`verdicts` IS in the
+	// Drizzle schema — `schema.ts` — so a plain `select` is available when a
+	// caller does not need the join or the `(updated_at, message_id)` cursor.)
 	const res = await db.execute(sql`
     SELECT v.message_id, v.status, v.reason, v.score, v.confidence,
            v.flags, v.categories, v.analysis,

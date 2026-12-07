@@ -3,14 +3,6 @@ import { createFileRoute } from "@tanstack/react-router"
 import { RouteSeedGate } from "#/components/features/route-seed-gate"
 import { qk } from "#/hooks/use-data"
 import { browserApi } from "#/libs/api/browser"
-import type {
-	IDashboardActivity,
-	IDashboardInsights,
-	IDashboardLeaderboards,
-	IDashboardStats,
-	ITopReaction,
-	ITopReactor,
-} from "#/libs/types"
 import { DashboardView } from "./_components/view.tsx"
 
 const DAYS = 14
@@ -29,14 +21,10 @@ async function fetchSeed() {
 			browserApi.dashboard.insights(LIMIT),
 		])
 
-	return {
-		stats: stats as unknown as IDashboardStats,
-		activity: activity as unknown as IDashboardActivity,
-		leaderboards: leaderboards as unknown as IDashboardLeaderboards,
-		reactions: reactions as unknown as ITopReaction[],
-		reactors: reactors as unknown as ITopReactor[],
-		insights: insights as unknown as IDashboardInsights,
-	}
+	// No casts: every value is already the shape the router declares, and the
+	// views are typed against `ProcedureOutput<"dashboard">` — so a renamed
+	// backend field fails here rather than rendering as undefined.
+	return { stats, activity, leaderboards, reactions, reactors, insights }
 }
 
 // Prime the cache under the exact keys `useStats` / `useActivity` /

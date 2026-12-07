@@ -49,11 +49,22 @@ export interface MutationContext {
  * so the unset case only arises in development.
  *
  * The browser client cannot satisfy this gate: it would have to hold the token
- * in the bundle, where anyone can read it. If a UI needs a privileged write,
- * the right shape is a real user model behind a session, not a token shipped to
- * the browser.
+ * in the bundle, where anyone can read it. So `uiState.update` is a WRITE WITH
+ * NO CALLER IN THE UI — it exists for an operator holding the secret (a script,
+ * a curl), not for the SPA. Its procedures are therefore exposed as READ-ONLY
+ * in the typed client (`api-types.ts` maps this guard's marker to `never`), so
+ * the dashboard cannot be written against a procedure that can only fail.
+ * If a UI ever needs a privileged write, the right shape is a real user model
+ * behind a session, not a token shipped to the browser.
  */
-export const mutationProcedure = os.use(async ({ next, context }) => {
+
+const guard = async ({
+	next,
+	context,
+}: {
+	next: () => unknown
+	context: unknown
+}) => {
 	// `os` is typed with an empty context, so the headers are read through the
 	// declared shape. Both transports populate it (http/app.ts from the fetch
 	// Request, orpc/ws.ts from the upgrade IncomingMessage), and the optional
@@ -77,5 +88,26 @@ export const mutationProcedure = os.use(async ({ next, context }) => {
 		})
 	}
 
-	return next()
+	return next() as never
+}
+
+/**
+ * Marker the type layer reads to decide whether a procedure belongs in the
+ * browser's typed client. See `api-types.ts`, which maps a marked procedure to
+ * `never`.
+ *
+ * WHY THE MARKER LIVES ON THE MIDDLEWARE FUNCTION, AND WHY IT IS PLAIN: a
+ * procedure's `~orpc.middlewares` holds the function that was passed to
+ * `os.use(...)`. `os.use` stores it as-is when no `mapInput` is given, so a
+ * property set here is readable on the procedure at runtime — which is what
+ * `tests/pluginRoutes.test.ts` asserts. Wrapping it in `os.use(...)` first, or
+ * passing a `mapInput`, would replace it with `decorateMiddleware(guard)`'s
+ * wrapper and drop the property.
+ */
+export const PROCEDURE_GUARD = "mutation" as const
+
+export const mutationMiddleware = Object.assign(guard, {
+	[PROCEDURE_GUARD]: true as const,
 })
+
+export const mutationProcedure = os.use(mutationMiddleware)

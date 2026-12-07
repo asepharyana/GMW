@@ -129,12 +129,17 @@ export interface MessageUpdate {
 // Repository
 
 /**
- * Thread/channel IDs to exclude from all message queries.
- * Messages in these threads (e.g. bot/selfbot spam) are skipped
- * both at capture time and when serving data
- * (backend API). Configured via EXCLUDED_THREAD_IDS and EXCLUDED_CHANNEL_IDS.
+ * Thread/channel IDs to exclude from every message query.
+ *
+ * Applied here as well as at capture time, and the two lists are separate on
+ * purpose: capture refuses to store these messages at all, so this filter is
+ * what hides rows that were captured BEFORE an id was added to the list.
+ * Without it, excluding a channel hid new traffic but left its entire history
+ * on the dashboard. `EXCLUDED_CHANNEL_IDS` was read only by capture for a long
+ * time, which is exactly that bug — see the note in `core/config`.
  */
 const EXCLUDED_THREAD_IDS = config.EXCLUDED_THREAD_IDS
+const EXCLUDED_CHANNEL_IDS = config.EXCLUDED_CHANNEL_IDS
 
 const logger = createChildLogger("messages.repository")
 
@@ -225,10 +230,21 @@ type MessageRow = ReturnType<typeof mapMessageRow>
  * thread is not in the configured exclusion list.
  */
 function excludeSpamThreads(): SQL | undefined {
-	if (EXCLUDED_THREAD_IDS.length === 0) return undefined
+	if (EXCLUDED_THREAD_IDS.length === 0 && EXCLUDED_CHANNEL_IDS.length === 0) {
+		return undefined
+	}
 	return or(
 		isNull(messagesTable.thread_id),
-		notInArray(messagesTable.thread_id, EXCLUDED_THREAD_IDS),
+		// A thread stores its PARENT's id in channel_id, so listing a channel in
+		// either exclusion list also exempts every thread under it. `channel_id`
+		// itself is nullable only for non-thread rows, which NULL `isNull`
+		// already keeps, so comparing it directly does not filter them out.
+		EXCLUDED_CHANNEL_IDS.length > 0
+			? notInArray(messagesTable.channel_id, EXCLUDED_CHANNEL_IDS)
+			: sql`true`,
+		EXCLUDED_THREAD_IDS.length > 0
+			? notInArray(messagesTable.thread_id, EXCLUDED_THREAD_IDS)
+			: sql`true`,
 	)
 }
 
@@ -1142,13 +1158,18 @@ export function createMessagesRouter(messagesService: MessagesService) {
 			.handler(({ input }) =>
 				messagesService.getAttachmentsByChannel(input.channelId, input.query),
 			),
+		// `nextCursor`, the same name `list` uses. The resume token used to ship
+		// as `cursor`, matching the repository's internal name rather than the
+		// wire, and the frontend's hand-written mirror copied that mistake while
+		// its paging hook read `nextCursor` — so page two never loaded and
+		// neither typecheck could see it.
 		review: os.input(cursorPageInput(20)).handler(async ({ input }) => {
 			const { results, nextCursor } = await messagesService.getReviewMessages(
 				input.channelId,
 				input.limit,
 				input.cursor,
 			)
-			return { results, limit: input.limit, cursor: nextCursor }
+			return { results, limit: input.limit, nextCursor }
 		}),
 		// Public, read-only recent message edits (evasion tracker). Cursor-paged like
 		// `review`: the response is now `{ results, nextCursor }` rather than a bare

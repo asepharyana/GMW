@@ -26,12 +26,16 @@ export const configSchema = z
 			.string()
 			.default("")
 			.transform((v) => v.split(",").filter(Boolean))
-			.describe("Channel IDs to exclude from capture"),
+			.describe(
+				"Channel IDs to exclude from capture AND from every read — a channel listed here disappears from the dashboard, including rows captured before it was listed",
+			),
 		EXCLUDED_THREAD_IDS: z
 			.string()
 			.default("")
 			.transform((v) => v.split(",").filter(Boolean))
-			.describe("Thread IDs to exclude from capture"),
+			.describe(
+				"Thread IDs to exclude from capture and from every read, same as EXCLUDED_CHANNEL_IDS",
+			),
 		BOT_EXCLUDED_CHANNEL_IDS: z
 			.string()
 			.default("1206269771340058694,1318544753821880362")
@@ -102,7 +106,6 @@ export const configSchema = z
 			),
 
 		// ── Server ───────────────────────────────────────────────────────────
-		METRICS_PORT: z.coerce.number().positive().default(9090),
 		NODE_ENV: z
 			.enum(["development", "production", "test"])
 			.default("development"),
@@ -128,7 +131,12 @@ export const configSchema = z
 		// Overridable because CI's health check and any future container run may
 		// need a different bind, but the DEFAULT is the safe one — a public bind
 		// has to be chosen deliberately.
-		WEBSERVER_PORT: z.coerce.number().positive().default(3001),
+		// 4001, the port every deployed environment actually uses: the Caddy
+		// upstream, the systemd unit's health check and the Vite dev proxy all
+		// point here. The schema default used to be 3001, so a run with no env
+		// listened somewhere nothing was looking and the dashboard showed a
+		// backend that was not there.
+		WEBSERVER_PORT: z.coerce.number().positive().default(4001),
 		WEBSERVER_HOST: z.string().default("127.0.0.1"),
 
 		// ── Write authorization ──────────────────────────────────────────────

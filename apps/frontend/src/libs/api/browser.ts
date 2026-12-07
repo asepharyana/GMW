@@ -1,21 +1,21 @@
-import type { AppRouterClient } from "#/api-types"
+import type { BrowserRouterClient, ProcedureOutput } from "#/api-types"
 import { getBrowserClient } from "#/libs/orpc/client"
-import type { IAppConfig } from "#/libs/types"
 
 /**
  * Browser-side data access over `/trpc` (HTTP).
  *
- * The client type is `AppRouterClient`, derived from the backend's own router
- * via oRPC's `RouterClient`. It REPLACES a 170-line hand-written mirror of the
- * router shape (`lib/types/rpc.ts`) that had to be kept in step by hand and was
- * cast through `as unknown as` to boot — so a procedure added on the backend
- * used to be invisible here until someone remembered to edit that file.
+ * The client type is `BrowserRouterClient`, derived from the backend's own
+ * router via oRPC's `RouterClient`, minus the procedures the browser cannot
+ * authenticate. It REPLACES a 170-line hand-written mirror of the router shape
+ * (`lib/types/rpc.ts`) that had to be kept in step by hand and was cast through
+ * `as unknown as` to boot — so a procedure added on the backend used to be
+ * invisible here until someone remembered to edit that file.
  *
  * The page component seeds the TanStack Query cache and this client keeps it
  * fresh; it does not re-request what it already has.
  */
-function client(): AppRouterClient {
-	return getBrowserClient() as unknown as AppRouterClient
+function client(): BrowserRouterClient {
+	return getBrowserClient() as unknown as BrowserRouterClient
 }
 
 export const browserApi = {
@@ -31,11 +31,13 @@ export const browserApi = {
 		guilds: () => client().messages.guilds({}),
 		textChannels: (guildId: string) =>
 			client().messages.textChannels({ guildId }),
-		list: (query: Parameters<AppRouterClient["messages"]["list"]>[0]) =>
+		list: (query: Parameters<BrowserRouterClient["messages"]["list"]>[0]) =>
 			client().messages.list(query),
 		byChannel: (
 			channelId: string,
-			query: Parameters<AppRouterClient["messages"]["byChannel"]>[0]["query"],
+			query: Parameters<
+				BrowserRouterClient["messages"]["byChannel"]
+			>[0]["query"],
 		) => client().messages.byChannel({ channelId, query }),
 		detail: (id: string) => client().messages.detail({ id }),
 		review: (input: { limit?: number; channelId?: string; cursor?: string }) =>
@@ -95,7 +97,10 @@ export const browserApi = {
 		 */
 		async defaultGuildId(): Promise<string | null> {
 			try {
-				const config = (await client().config.get({})) as IAppConfig
+				// Typed by the router, not by a hand-written mirror: a field the
+				// backend stops sending is a `tsc` error here.
+				const config: ProcedureOutput<"config">["get"] =
+					await client().config.get({})
 				return config.monitorGuildId ?? null
 			} catch {
 				return null
@@ -104,6 +109,9 @@ export const browserApi = {
 	},
 	uiState: {
 		get: () => client().uiState.get({}),
-		update: (state: Record<string, unknown>) => client().uiState.update(state),
+		// No `update`. `uiState.update` sits behind `mutationProcedure`, which
+		// requires a shared secret the browser cannot hold, so a browser call can
+		// only ever be rejected — `BrowserRouterClient` types it `never` for that
+		// reason. The procedure stays mounted for an operator with the token.
 	},
 }

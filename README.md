@@ -50,15 +50,16 @@ Wired in `apps/backend/src/app/gateway/lifecycle.ts`:
 | Module | Captures |
 |---|---|
 | `message-capture` | message create / update / delete, edits, threads, channel location (name + topic), embeds, link previews |
-| `reaction-tracking` | reactions and reactors |
-| `thread-tracking` | thread creation and metadata |
-| `user-presence` | presence changes |
-| `channel-topic` | channel topic edits |
-| `guild-member-events` | joins, leaves, nickname changes |
-| `event-broadcaster` | publishes all of the above to Redis for the dashboard |
+| `event-broadcaster` | publishes to Redis: `message_created`, `message_updated`, `message_deleted`, `message_analyzed`, `moderation_action`, `analysis_queue_status` |
+
+Those six events are the whole realtime surface, because they are the ones the
+dashboard renders. Reaction, thread, presence, channel-topic and guild-member
+capture used to run here as well, each publishing an event nothing subscribed
+to; they were deleted rather than wired up.
 
 Background schedulers started alongside: the auto-delete enforcer, verdict
-notifier, retention sweep, and the weekly moderation digest.
+notifier, queue-status publisher, retention sweep, and the weekly moderation
+digest.
 
 Capture is filtered by configuration, in three distinct tiers:
 
@@ -99,9 +100,10 @@ authorises a deletion.
 
 ### Enforcement
 
-`autoDeleteEnforcer.ts` polls `verdicts` every 5s (bounded batch of 10), never
-the worker and never Redis, so the two halves stay decoupled: the gateway reads,
-the worker writes, neither waits on the other. A row is considered exactly
+The enforcer (`startAutoDeleteEnforcer` in `plugins/ai-moderation.ts`) polls
+`verdicts` every 5s (bounded batch of 10), never the worker and never Redis, so
+the two halves stay decoupled: the gateway reads, the worker writes, neither
+waits on the other. A row is considered exactly
 once, recorded in a sentinel column on the verdict itself so the decision
 survives a restart and is visible on the dashboard.
 
@@ -122,7 +124,7 @@ Auto-delete has no dry-run and no disable switch, but it does have gates:
 ### Enforcement follows the violation CATEGORY, not the model's opinion
 
 Which action a verdict gets is DERIVED (`actionForCategories` in
-`verdictParser.ts`), never taken from the model's `action` field:
+`plugins/ai-moderation.ts`), never taken from the model's `action` field:
 
 - a category set made up entirely of NAME categories (`offensive_nickname`,
   `offensive_username`) is enforced on the NAME — nickname reset, message kept
@@ -193,9 +195,8 @@ apps/
         health.ts                  HTTP health/status/metrics routes
         ai-moderation.ts           policy, verdicts, enforcement and worker
         message-capture.ts         Discord capture and persistence
-        retention.ts  monitor.ts   cleanup, digest and pipeline metrics
-        attachment-upload.ts  channel-topic.ts  guild-member-events.ts
-        reaction-tracking.ts  thread-tracking.ts  user-presence.ts
+        retention.ts  monitor.ts   cleanup, digest, pipeline metrics, queue status
+        attachment-upload.ts       Telegram upload of captured media
       app/                         runtime composition and transport wiring
         composition.ts             constructs services after database startup
         http/  orpc/  ws/          shared HTTP and WebSocket surfaces
@@ -257,13 +258,17 @@ all read it.
 | `/moderation` | verdicts, enforcement actions, trends, coverage |
 
 Backend routers: `dashboard`, `messages`, `moderation`, `chatbot`, `config`,
-`uiState`. Reads are public; the two writing procedures (`uiState.update`,
-`chatbot.clearHistory`) require the `x-mutation-token` header —
-`core/orpc/mutation-guard.ts`.
+`uiState`. Reads are public. `chatbot.clearHistory` is scoped by an opaque
+per-browser actor id; `uiState.update` requires the `x-mutation-token` header
+(`core/orpc/mutation-guard.ts`) and is therefore **not callable from the
+browser** — the typed client maps it to `never`, and the procedure exists for an
+operator holding the token.
 
 Realtime: capture publishes to Redis, `app/ws/server.ts` republishes to
-the browser, and `verdictNotifier` polls `verdicts` so badges update live
-instead of freezing at their server-rendered value.
+the browser, `verdictNotifier` polls `verdicts` so badges update live, and
+`startQueueStatusPublisher` (`plugins/monitor.ts`) pushes the queue snapshot the
+ribbon and the top-bar pulse render. Both ends of that wire are declared once
+each and asserted to match by `apps/frontend/src/libs/ws/events.test.ts`.
 
 ---
 
@@ -302,11 +307,11 @@ Ports — note the mismatch before you debug a blank dashboard:
 
 | Where | Port |
 |---|---|
-| backend HTTP/WS (`WEBSERVER_PORT`) | **4001** in every deployed environment (Caddy upstream, the systemd unit's health check, and the Vite dev proxy). The zod schema's default is `3001`, so a local run must set `WEBSERVER_PORT=4001` or the Vite proxy will be talking to nothing |
+| backend HTTP/WS (`WEBSERVER_PORT`) | **4001** — the zod default, the Caddy upstream, the systemd unit's health check and the Vite dev proxy all agree on it, so a local run needs no override |
 | Vite dev server | `5173`, proxying `/trpc` and `/ws` to `GMW_DEV_BACKEND_PORT` (default `4001`) |
 | frontend preview | `4017` |
 | Caddy | `443` is the public entry: `/api/*`, `/ws`, `/trpc/*` go to the backend on 4001, everything else to the frontend on 4017. The site block is in the `asepharyana/infra` repo, not here |
-| metrics (`METRICS_PORT`) | `9090` |
+| metrics | no port of its own — `/api/metrics` on `4001`, the one scrape endpoint |
 
 ---
 
@@ -398,8 +403,9 @@ is no longer something a deploy produces.
   `auto-delete-enforcer`, `command-handler`). `LOG_LEVEL` sets the level,
   `VERBOSE=true` emits every `discord.js` debug line instead of only
   errors/streams.
-- **Metrics** — prom-client on `METRICS_PORT` (9090): the backend registry plus
-  the gateway's own pipeline gauges, in one process.
+- **Metrics** — `/api/metrics` on the backend port: prom-client's registry plus
+  this process's own `bete_*` pipeline gauges, concatenated into one Prometheus
+  document. There is no separate metrics port any more.
 - **Trace** — each judged batch carries a `traceId()`, the last 12 characters of
   a snowflake. A `WHERE id IN (...)` lookup on it returns nothing; query
   `right(id, 12)` instead.

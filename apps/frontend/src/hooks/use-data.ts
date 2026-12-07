@@ -237,8 +237,11 @@ export function useMessageFeed(
  * The review queue, paged. Same cursor mechanism as the feed; the backend sorts
  * it newest-first by message time, with id breaking timestamp ties.
  *
- * `review` answers `{ results, limit, cursor }` — the resume token is `cursor`,
- * not `nextCursor`, because that field predates this pagination.
+ * `review` answers `{ results, nextCursor }` — see `messages.ts`'s `review`
+ * procedure, which maps the repository's `nextCursor` into that key. This hook
+ * read `last.cursor` until the field was renamed, and because the hand-written
+ * `IReviewResult` mirror declared `cursor` too, `tsc` stayed silent and every
+ * scroll past page one silently ended. Read the field the backend sends.
  */
 export function useReviewFeed(
 	channelId: string | undefined,
@@ -256,7 +259,7 @@ export function useReviewFeed(
 				cursor: pageParam ?? undefined,
 			}) as Promise<IReviewResult>,
 		initialPageParam: undefined as string | undefined,
-		getNextPageParam: (last) => last.cursor ?? undefined,
+		getNextPageParam: (last) => last.nextCursor ?? undefined,
 		...shared,
 	}) as UseInfiniteQueryResult<
 		InfiniteData<IReviewResult, string | undefined>,
@@ -282,7 +285,7 @@ export function useEditFeed(
 				limit,
 				channelId,
 				cursor: pageParam ?? undefined,
-			}) as unknown as Promise<ICursorPage<IMessageEdit> | IMessageEdit[]>,
+			}),
 		initialPageParam: undefined as string | undefined,
 		// `undefined` for either shape. A bare array carries no cursor, so an older
 		// backend simply yields a single page and the tab degrades to "no further

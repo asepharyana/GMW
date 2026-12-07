@@ -1,30 +1,25 @@
-// ─── Shared Error Classes ────────────────────────────────────────────────────
+import { describe, expect, it, vi } from "vitest"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
-
-// The bun:test → Vitest port deleted this file's hand-rolled compat facade.
-// It used to map `vi.fn` onto bun's `jest.fn`, `vi.useFakeTimers` onto
-// `jest.useFakeTimers`, and `vi.waitFor` onto a poll loop. Under Vitest the
-// real `vi` provides all three directly, so the shim is gone rather than
-// re-pointed — one less layer of indirection between a test and its runner.
-const useFakeTimers = () => vi.useFakeTimers()
-const useRealTimers = () => vi.useRealTimers()
-const advanceTimersByTime = (ms: number) => vi.advanceTimersByTime(ms)
-const waitForCompat = vi.waitFor
+/**
+ * The shared error hierarchy and the two cursor helpers — the contract half of
+ * `core/`, which has no other test of its own.
+ *
+ * Named `placeholder.test.ts` from the bun:test era, when it was a stub; it is
+ * neither a placeholder nor a stub now. The name is kept only because renaming
+ * a test file is churn for the sake of a string.
+ */
 
 import {
 	AppError,
 	ConfigError,
 	DatabaseError,
 	NotFoundError,
-	UnauthorizedError,
 	ValidationError,
 } from "../src/core/errors/index.js"
 // ─── Backend middleware ──────────────────────────────────────────────────────
 // ─── Shared utilities ─────────────────────────────────────────────────────────
 import {
 	decodeCursor,
-	delay,
 	encodeCursor,
 	pageResult,
 	retryWithBackoff,
@@ -73,18 +68,6 @@ describe("AppError subclasses", () => {
 		expect(err.name).toBe("ValidationError")
 	})
 
-	it("UnauthorizedError has 401 status and default message", () => {
-		const err = new UnauthorizedError()
-		expect(err.statusCode).toBe(401)
-		expect(err.code).toBe("UNAUTHORIZED")
-		expect(err.message).toBe("Unauthorized")
-	})
-
-	it("UnauthorizedError accepts custom message", () => {
-		const err = new UnauthorizedError("Access denied")
-		expect(err.message).toBe("Access denied")
-	})
-
 	it("DatabaseError has 500 status and forwards details", () => {
 		const err = new DatabaseError("DB down", { cause: "timeout" })
 		expect(err.statusCode).toBe(500)
@@ -102,35 +85,7 @@ describe("AppError subclasses", () => {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 2. Utility Function Tests
 // ═══════════════════════════════════════════════════════════════════════════════
-describe("delay", () => {
-	afterEach(() => {
-		useRealTimers()
-	})
-
-	it("resolves after the given time", async () => {
-		useFakeTimers()
-		const promise = delay(500)
-		advanceTimersByTime(500)
-		await expect(promise).resolves.toBeUndefined()
-	})
-
-	it("rejects are not triggered on non-matching timer", async () => {
-		useFakeTimers()
-		const promise = delay(1000)
-		// Advance only part way — the timer should NOT fire yet
-		advanceTimersByTime(500)
-		// The timer is still pending; the promise has not resolved yet
-		// We advance the rest
-		advanceTimersByTime(500)
-		await expect(promise).resolves.toBeUndefined()
-	})
-})
-
 describe("retryWithBackoff", () => {
-	afterEach(() => {
-		useRealTimers()
-	})
-
 	it("returns the result on first success without retrying", async () => {
 		const fn = vi.fn().mockResolvedValue("ok")
 		await expect(retryWithBackoff(fn)).resolves.toBe("ok")
@@ -157,22 +112,22 @@ describe("retryWithBackoff", () => {
 	})
 
 	it("respects abort signal during retry", async () => {
-		useFakeTimers()
+		// Real timers with a 1ms backoff: the fake-timer version depended on
+		// `vi.waitFor` observing a promise that only settles once timers are
+		// advanced, which is a race against the assertion rather than a test of
+		// the retry loop.
 		const ac = new AbortController()
 		const fn = vi.fn().mockRejectedValue(new Error("fail"))
 
 		const promise = retryWithBackoff(fn, {
 			retries: 5,
-			minTimeout: 100,
+			minTimeout: 1,
+			maxTimeout: 2,
 			signal: ac.signal,
 		})
 
-		// Schedule abort after first failure + backoff starts
-		setTimeout(() => ac.abort(), 150)
-		advanceTimersByTime(200)
-		await waitForCompat(async () => {
-			await expect(promise).rejects.toThrow("Aborted")
-		})
+		setTimeout(() => ac.abort(), 0)
+		await expect(promise).rejects.toThrow("Aborted")
 	})
 })
 

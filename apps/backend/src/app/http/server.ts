@@ -44,7 +44,7 @@ export async function stopHttpSurface(server: Server): Promise<void> {
  * `serve()` RETURNS THE UNDERLYING `http.Server`, and that is the whole point.
  *
  * Both WebSocket servers register their own `server.on("upgrade")` listener and
- * route by URL — `/ws` for voice+gateway events, `/trpc` for RPC. They are built
+ * route by URL — `/ws` for the dashboard event stream, `/trpc` for RPC. Built
  * with `noServer: true` precisely because two `ws` servers bound via the
  * `server` option both register upgrade listeners and the path-guarded one
  * rejects the other's path.
@@ -65,6 +65,10 @@ export async function startHttpServer(): Promise<Server> {
 	// pools against one database, both at POSTGRES_POOL_MAX. The gateway already
 	// initialises Drizzle and every repository now reads through the same handle,
 	// so this is the only initialisation left.
+	//
+	// The pool is opened by `main()` (`connectDatabase`, which also migrates)
+	// BEFORE this runs, so this is a no-op on the real boot path and only does
+	// work when the surface is started on its own, as the tests do.
 	await initializeDatabase()
 
 	// One graph for every transport: the oRPC routes, `/api/health` and both
@@ -85,7 +89,7 @@ export async function startHttpServer(): Promise<Server> {
 	)
 
 	// Attach WebSocket servers to the same HTTP server.
-	createWebSocketServer(server as Server, useCases) // /ws — voice PCM + gateway events
+	createWebSocketServer(server as Server, useCases) // /ws — the dashboard event stream
 	createORPCWebSocketServer(server as Server, useCases) // /trpc — structured data RPCs
 
 	// `serve()` binds eagerly, where the Express version returned a promise that
