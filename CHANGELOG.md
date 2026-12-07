@@ -1,3 +1,10 @@
+## [1.13.4](https://github.com/MythEclipse/GMW/compare/v1.13.3...v1.13.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* **moderation:** a filename is not evidence, and a neutral description is not nsfw ([6e60308](https://github.com/MythEclipse/GMW/commit/6e603089f8f823efa4c5672095179df8d127d9c7))
+
 ## [1.13.3](https://github.com/MythEclipse/GMW/compare/v1.13.2...v1.13.3) (2026-12-07)
 
 
