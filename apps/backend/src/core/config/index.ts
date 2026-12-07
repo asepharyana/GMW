@@ -414,6 +414,9 @@ export const configSchema = z
 		// Prune ceiling for the bank. Deleting a verdict from Postgres does not
 		// delete its memory, so without a cap the bank grows forever.
 		HINDSIGHT_MAX_DOCUMENTS: z.coerce.number().int().positive().default(50000),
+		// Filesystem the bank's Postgres writes to, used by the backfill's
+		// disk guard. A path, not a device: the guard calls `statfs` on it.
+		HINDSIGHT_DISK_PATH: z.string().default("/"),
 	})
 	.superRefine((value, ctx) => {
 		if (!value.AI_LLM_API_KEY) {
