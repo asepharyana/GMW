@@ -42,7 +42,6 @@
     "@biomejs/biome": "^2.6.10",
     "@shadcn/lint": "0.2.5",
     "@tailwindcss/vite": "^4",
-    "@tanstack/router-cli": "1.168.1",
     "@tanstack/router-plugin": "^1.170.0",
     "@types/node": "^26.6.11",
     "@types/react": "^19",
