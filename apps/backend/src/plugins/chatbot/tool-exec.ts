@@ -22,6 +22,7 @@ import {
 	recentActivity,
 	searchAttachments,
 	searchMessages,
+	searchSimilarVerdicts,
 	searchUsers,
 	serverStats,
 	threadMessages,
@@ -63,6 +64,16 @@ export async function executeTool(
 					channelId,
 					limit,
 				)
+			case "search_similar_verdicts": {
+				// Raw query, NOT `readSearchTermsArg`: that splits on commas, and
+				// this tool is documented to take a sentence. Splitting it would
+				// shred the phrasing the embedding depends on.
+				const raw =
+					typeof args.query === "string"
+						? args.query
+						: readSearchTermsArg(args).join(" ")
+				return await searchSimilarVerdicts([raw], guildId, channelId, limit)
+			}
 			case "get_user_messages":
 				return await userMessages(userId, guildId, channelId, limit)
 			case "get_user_profile":

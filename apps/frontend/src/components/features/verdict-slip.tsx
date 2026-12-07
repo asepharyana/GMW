@@ -192,6 +192,7 @@ export function RecordSlip({
 	decidedAt,
 	outcome,
 	active = false,
+	precedents,
 	className,
 }: {
 	/** The record number a member quotes back. Stable, human-quotable. */
@@ -212,6 +213,12 @@ export function RecordSlip({
 	decidedAt: string
 	outcome?: EnforcementCopy
 	active?: boolean
+	/**
+	 * Precedent panel, supplied by the caller rather than fetched here: this
+	 * component is presentation only, and a fetch inside it would fire for the
+	 * compact index rows too.
+	 */
+	precedents?: React.ReactNode
 	className?: string
 }) {
 	return (
@@ -332,6 +339,8 @@ export function RecordSlip({
 					</ul>
 				</div>
 			)}
+
+			{precedents}
 		</article>
 	)
 }

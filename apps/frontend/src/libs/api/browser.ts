@@ -114,4 +114,21 @@ export const browserApi = {
 		// only ever be rejected — `BrowserRouterClient` types it `never` for that
 		// reason. The procedure stays mounted for an operator with the token.
 	},
+	memory: {
+		/**
+		 * Precedents for one message.
+		 *
+		 * `status` selects which precedent is being asked for: `deleted` for
+		 * "kenapa ini dihapus", `clean` for "emang ini gak boleh" — a message
+		 * the guild left up is what can exonerate a member.
+		 */
+		similar: (input: {
+			messageId: string
+			query: string
+			guildId?: string
+			status?: "deleted" | "flagged" | "clean"
+			limit?: number
+		}) => client().memory.similar(input),
+		status: () => client().memory.status({}),
+	},
 }

@@ -29,6 +29,13 @@
       "when": 1796605200000,
       "tag": "0004_nickname_analysis_cache",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796676000000,
+      "tag": "0005_memory_sync_state",
+      "breakpoints": true
     }
   ]
 }

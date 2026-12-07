@@ -114,6 +114,18 @@ export async function runMigrations(): Promise<void> {
 						CREATE INDEX IF NOT EXISTS idx_media_vision_cache_resolved_at
 						ON public.media_vision_cache USING btree (resolved_at);
 					`)
+
+					// Hindsight writer cursor. Same reason as the table above:
+					// a database that already stamped 0000_baseline gets this
+					// table from here, not from the numbered migration.
+					await client.query(`
+						CREATE TABLE IF NOT EXISTS public.memory_sync_state (
+							kind text NOT NULL,
+							watermark bigint NOT NULL,
+							updated_at bigint NOT NULL,
+							CONSTRAINT memory_sync_state_pkey PRIMARY KEY (kind)
+						);
+					`)
 				} finally {
 					client.query = originalQuery
 				}

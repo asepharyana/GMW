@@ -44,11 +44,14 @@
 import type { Server } from "node:http"
 import { initializeDiscordGateway } from "./app/gateway/bootstrap.js"
 import { startHttpServer, stopHttpSurface } from "./app/http/server.js"
+import { config } from "./core/config/index.js"
 import { connectDatabase } from "./core/database/connect.js"
 import { closeDrizzleDatabase } from "./core/database/drizzle.js"
 import { createChildLogger } from "./core/logger/index.js"
 import { stopRedisBridge as stopEventBridge } from "./core/redis/redis-bridge.js"
 import { startModerationWorker } from "./plugins/ai-moderation/index.js"
+import { getMemoryService } from "./plugins/memory/runtime.js"
+import { startMemoryWriter } from "./plugins/memory/scheduler.js"
 
 const logger = createChildLogger("gmw")
 
@@ -59,6 +62,8 @@ let shuttingDown = false
 let destroyDiscordClient: (() => Promise<void>) | undefined
 /** Set by the worker bootstrap so shutdown can release its claims. */
 let stopWorker: (() => Promise<void>) | undefined
+/** Set by the memory writer so shutdown can await an in-flight sync. */
+let stopMemoryWriter: (() => Promise<void>) | undefined
 
 async function main(): Promise<void> {
 	logger.info("Starting GMW — HTTP + Discord capture + moderation")
@@ -112,6 +117,29 @@ async function main(): Promise<void> {
 		)
 	}
 
+	// 4. The Hindsight writer. Started LAST and never fatal: the bank is an
+	//    augmentation, and a bank that is down must not cost capture, verdicts
+	//    or the dashboard. When `HINDSIGHT_WRITE` is false this is a no-op that
+	//    logs why, so an operator reading the startup log can tell the
+	//    difference between "off" and "broken".
+	try {
+		const memory = getMemoryService()
+		stopMemoryWriter = startMemoryWriter({
+			bank: memory.bank,
+			settings: {
+				enabled: memory.writeEnabled,
+				intervalMs: config.HINDSIGHT_WRITE_INTERVAL_MS,
+				maxDocuments: config.HINDSIGHT_MAX_DOCUMENTS,
+				maxBatchesPerTick: 5,
+			},
+		})
+	} catch (err) {
+		logger.error(
+			{ err },
+			"Memory writer failed to start — verdicts are still written, but the memory bank will not be fed",
+		)
+	}
+
 	logger.info("GMW ready")
 }
 
@@ -144,6 +172,12 @@ async function shutdown(signal: string): Promise<void> {
 
 	await guard("stop the moderation worker", async () => {
 		await stopWorker?.()
+	})
+
+	await guard("stop the memory writer", async () => {
+		// Awaits an in-flight import so a deploy does not abandon a batch whose
+		// watermark has not advanced yet.
+		await stopMemoryWriter?.()
 	})
 
 	await guard("stop the Redis event bridge", async () => {

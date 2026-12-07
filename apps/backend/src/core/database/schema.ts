@@ -614,3 +614,28 @@ export const pgReactionsTable = pgTable(
 )
 
 export const reactionsTable = pgReactionsTable
+
+// =============================================================================
+// Memory sync state (Hindsight)
+// =============================================================================
+
+/**
+ * Where the Hindsight writer has got to.
+ *
+ * The bank itself cannot answer "what have you already been sent": re-imports
+ * are idempotent by document id but the API has no per-writer cursor, and
+ * `update_mode: "append"` is not a delta (it concatenates and re-embeds the
+ * whole document). So the pointer lives here, one row per `kind`, holding the
+ * max source timestamp already delivered.
+ *
+ * A failed import deliberately does NOT advance this, so the batch retries.
+ */
+export const pgMemorySyncStateTable = pgTable("memory_sync_state", {
+	/** What is being synced — `verdict` today, room for more later. */
+	kind: pgText("kind").primaryKey(),
+	/** Max source timestamp already delivered, epoch milliseconds. */
+	watermark: pgBigint("watermark", { mode: "number" }).notNull(),
+	updated_at: pgBigint("updated_at", { mode: "number" }).notNull(),
+})
+
+export const memorySyncStateTable = pgMemorySyncStateTable

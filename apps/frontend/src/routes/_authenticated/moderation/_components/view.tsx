@@ -2,6 +2,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router"
 import { cn } from "cn"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { HourHeatmap, RankedBars } from "#/components/features/charts/bars"
+import { PrecedentPanel } from "#/components/features/precedent-panel"
 import {
 	QueueBand,
 	RecordDrawer,
@@ -576,6 +577,15 @@ export function ModerationView({ days }: { days: number }) {
 								threshold={undefined}
 								decidedAt={formatDateTime(active.created_at)}
 								active
+								precedents={
+									active.message_id ? (
+										<PrecedentPanel
+											messageId={active.message_id}
+											query={active.content ?? active.analysis ?? ""}
+											guildId={active.guild_id}
+										/>
+									) : undefined
+								}
 							/>
 						) : (
 							<EmptyState

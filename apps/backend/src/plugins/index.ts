@@ -2,6 +2,7 @@
 import { chatbotPlugin } from "./chatbot/index.js"
 import { configPlugin } from "./config.js"
 import { dashboardPlugin } from "./dashboard/index.js"
+import { memoryPlugin } from "./memory/index.js"
 import { messagesPlugin } from "./messages.js"
 import { moderationPlugin } from "./moderation.js"
 import { uiStatePlugin } from "./ui-state.js"
@@ -12,5 +13,6 @@ export const rpcPlugins = {
 	moderation: moderationPlugin,
 	chatbot: chatbotPlugin,
 	config: configPlugin,
+	memory: memoryPlugin,
 	uiState: uiStatePlugin,
 }

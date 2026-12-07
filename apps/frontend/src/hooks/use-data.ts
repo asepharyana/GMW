@@ -92,6 +92,9 @@ export const qk = {
 	flaggedChannels: (days: number) => ["moderation", "channels", days] as const,
 	hourly: (days: number) => ["moderation", "hourly", days] as const,
 	coverage: (days: number) => ["moderation", "coverage", days] as const,
+	similarVerdicts: (messageId: string, status: string) =>
+		["memory", "similar", messageId, status] as const,
+	memoryStatus: ["memory", "status"] as const,
 } as const
 
 /** A paged list whose backend hands back an opaque resume token. */
@@ -375,8 +378,57 @@ export function useCoverage<T>(days: number) {
 	})
 }
 
-// ── WS-driven revalidation ──────────────────────────────────────────────────
+// ── Memory (Hindsight precedents) ───────────────────────────────────────────
 
+export interface ISimilarVerdict {
+	messageId: string | null
+	text: string
+	channelId: string | null
+	status: string | null
+	score: number
+}
+
+/**
+ * Precedents for one message.
+ *
+ * `enabled: false` in the response is the normal state before the bank has been
+ * backfilled, and it is NOT the same as "no precedent exists". The panel must
+ * distinguish them or it will tell a member their case is unprecedented when the
+ * feature is simply off.
+ */
+export function useSimilarVerdicts(
+	messageId: string | null,
+	query: string | null,
+	status: "deleted" | "flagged" | "clean",
+	guildId?: string,
+) {
+	return useQuery({
+		queryKey: qk.similarVerdicts(messageId ?? "", status),
+		queryFn: async () => {
+			if (!messageId || !query) return null
+			return (await browserApi.memory.similar({
+				messageId,
+				query,
+				status,
+				guildId,
+				limit: 3,
+			})) as {
+				used: boolean
+				enabled: boolean
+				status: string
+				results: ISimilarVerdict[]
+			}
+		},
+		// A precedent list does not change while the page is open, and this
+		// costs a bank round trip on every focus.
+		enabled: Boolean(messageId && query),
+		staleTime: 5 * 60_000,
+		refetchOnWindowFocus: false,
+		retry: 1,
+	})
+}
+
+// ── WS-driven revalidation ──────────────────────────────────────────────────
 /**
  * Invalidate a whole query family from a `/ws` event handler.
  *

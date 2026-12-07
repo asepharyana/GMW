@@ -144,6 +144,28 @@ export const tools: ToolDef[] = [
 	{
 		type: "function",
 		function: {
+			name: "search_similar_verdicts",
+			description:
+				"Cari kasus moderasi yang MIRIP secara makna, bukan kata kunci. Panggil untuk 'pernah ada kasus kayak gini?', 'ada preseden gak?', 'emang ini gak boleh?'. Hasilnya CAMPURAN: pesan yang dihapus DAN pesan yang dibiarkan (status clean) — keduanya preseden. Kalau semua hasil satu status, sebutkan itu keterbatasannya, jangan mengklaim pola. Kalau ada field unavailable=true, bank sedang tidak bisa dihubungi; itu BUKAN berarti tidak ada kasus serupa.",
+			parameters: {
+				type: "object",
+				properties: {
+					query: {
+						type: "string",
+						description:
+							"Deskripsi kejadiannya dalam kalimat, bukan kata kunci (wajib). Contoh: 'penawaran jual akun discord di channel umum'.",
+					},
+					guildId: guildIdParam,
+					channelId: channelIdParam,
+					limit: { type: "number", description: "Jumlah hasil (default 5)." },
+				},
+				required: ["query"],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
 			name: "get_user_messages",
 			description:
 				"Ambil pesan terbaru dari satu user tertentu (user_id), opsional di-scope ke guild/channel. Untuk 'chat si A gimana akhir-akhir ini?' — butuh user_id.",

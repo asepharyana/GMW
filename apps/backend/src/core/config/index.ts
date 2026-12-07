@@ -358,6 +358,62 @@ export const configSchema = z
 			.number()
 			.positive()
 			.default(24 * 60 * 60 * 1000),
+
+		// ── Hindsight memory bank ───────────────────────────────────────────
+		//
+		// A zero-LLM bank: `retain_extraction_mode: "chunks"` and
+		// `enable_observations: false` mean the only model calls are the
+		// self-hosted embedding endpoint and the local ONNX reranker. Nothing
+		// here may ever call a chat model — moderation already pays for one
+		// per message, and a second per verdict would double the bill for no
+		// extra signal.
+		//
+		// Default is the loopback address on the SAME host as the backend, so
+		// the integration needs no TLS hop, no auth and no open port. Writing
+		// and reading are separately gated: the writer can be on while recall
+		// is off, which is the state between the backfill and the first reader.
+		HINDSIGHT_URL: z.string().url().default("http://127.0.0.1:8890"),
+		HINDSIGHT_BANK: z.string().min(1).default("gmw"),
+		HINDSIGHT_WRITE: z
+			.string()
+			.default("false")
+			.transform((v) => v === "true"),
+		HINDSIGHT_RECALL: z
+			.string()
+			.default("false")
+			.transform((v) => v === "true"),
+		// Recall is a per-request cost on a path a member is waiting on, so the
+		// deadline is short and failure is fail-open. A 2s cap is above the
+		// measured 600-1500ms reranked recall on a small bank and below the
+		// point where a dashboard panel feels broken.
+		HINDSIGHT_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+		// Reranker floor. CALIBRATED against this bank's own document shape
+		// (one sentence + field list), 12 probes, top-1 of each:
+		//
+		//   unrelated ("resep rendang", "harga bitcoin", "cara instal nginx")
+		//     0.000 - 0.010
+		//   paraphrase of the right precedent
+		//     0.021 - 0.628
+		//   near-exact match
+		//     0.847 - 0.996
+		//
+		// 0.05 sits 5x above every junk score measured and admits the whole
+		// paraphrase band except its far tail (0.021, "bagi link bacaan teknis"
+		// for a message about sharing a tech article). That tail is a real
+		// miss and is accepted: a floor low enough to catch it is 2x above the
+		// junk ceiling, which is inside the noise of a 12-sample calibration.
+		// Recall ranks correctly at EVERY score above, so the floor is an
+		// abstain gate, not a ranking threshold.
+		HINDSIGHT_MIN_RERANK: z.coerce.number().min(0).max(1).default(0.05),
+		// How often the writer drains new verdicts into the bank.
+		HINDSIGHT_WRITE_INTERVAL_MS: z.coerce
+			.number()
+			.int()
+			.positive()
+			.default(60_000),
+		// Prune ceiling for the bank. Deleting a verdict from Postgres does not
+		// delete its memory, so without a cap the bank grows forever.
+		HINDSIGHT_MAX_DOCUMENTS: z.coerce.number().int().positive().default(50000),
 	})
 	.superRefine((value, ctx) => {
 		if (!value.AI_LLM_API_KEY) {
