@@ -1,3 +1,10 @@
+## [1.14.1](https://github.com/MythEclipse/GMW/compare/v1.14.0...v1.14.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **moderation:** separate nickname display and sort enforced messages newest first ([5900d7d](https://github.com/MythEclipse/GMW/commit/5900d7daa4a28950022680c4558114eeb7184c0b))
+
 # [1.14.0](https://github.com/MythEclipse/GMW/compare/v1.13.4...v1.14.0) (2026-12-07)
 
 
