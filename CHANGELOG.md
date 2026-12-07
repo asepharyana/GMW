@@ -1,3 +1,10 @@
+## [1.15.1](https://github.com/MythEclipse/GMW/compare/v1.15.0...v1.15.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **memory:** initialize the pool in the backfill, guard its disk use ([c479659](https://github.com/MythEclipse/GMW/commit/c479659b692e7bdec6a70a7d5e2e70b3887a95ad))
+
 # [1.15.0](https://github.com/MythEclipse/GMW/compare/v1.14.7...v1.15.0) (2026-12-07)
 
 
