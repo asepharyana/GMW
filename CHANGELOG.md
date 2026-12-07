@@ -1,3 +1,10 @@
+# [1.15.0](https://github.com/MythEclipse/GMW/compare/v1.14.7...v1.15.0) (2026-12-07)
+
+
+### Features
+
+* **memory:** zero-LLM Hindsight bank for moderation precedents ([a834aad](https://github.com/MythEclipse/GMW/commit/a834aaddc7789eae597756048e76c945eb2ec86b))
+
 ## [1.14.7](https://github.com/MythEclipse/GMW/compare/v1.14.6...v1.14.7) (2026-12-07)
 
 ## [1.14.6](https://github.com/MythEclipse/GMW/compare/v1.14.5...v1.14.6) (2026-12-07)
