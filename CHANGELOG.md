@@ -1,3 +1,10 @@
+# [1.14.0](https://github.com/MythEclipse/GMW/compare/v1.13.4...v1.14.0) (2026-12-07)
+
+
+### Features
+
+* **moderation:** cache nickname analysis and skip administrators ([69bd97b](https://github.com/MythEclipse/GMW/commit/69bd97b4942ffdb11f8f51d0fa97fa251f9645e7))
+
 ## [1.13.4](https://github.com/MythEclipse/GMW/compare/v1.13.3...v1.13.4) (2026-12-07)
 
 
