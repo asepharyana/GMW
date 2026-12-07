@@ -129,8 +129,8 @@ it("the prompt says the author attribute is not message content", () => {
 	// the message got deleted over it. Without this rule the attribute invites
 	// a verdict about the person rather than the text.
 	const system = buildSystemPrompt({ mode: "text" })
-	expect(system).toContain("NAMA PENGGUNA")
-	expect(system).toContain("BUKAN BUKTI PESAN")
+	expect(system).toContain("BATAS ANALISIS PESAN")
+	expect(system).toContain("Nama pengirim diperiksa oleh proses TERPISAH")
 	expect(system).toContain("offensive_nickname")
 	expect(system).toContain("reset_nickname")
 })

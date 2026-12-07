@@ -4,6 +4,7 @@ import type { LlmRequest } from "../src/plugins/ai-moderation.js"
 import {
 	DEFAULT_WORKER_CONFIG,
 	ModerationWorker,
+	NICKNAME_SYSTEM_PROMPT,
 } from "../src/plugins/ai-moderation.js"
 
 function makeFakePool(
@@ -35,6 +36,21 @@ function makeScriptedGateway(response: string) {
 		requests: [] as LlmRequest[],
 		modelLabel: "test-model",
 		async complete(req: LlmRequest) {
+			// This fixture scripts/counts message (or vision) calls; names are clean.
+			if (req.system === NICKNAME_SYSTEM_PROMPT)
+				return JSON.stringify({
+					results: [
+						...req.user.matchAll(/<nickname message_id="([^"]+)"/g),
+					].map((m) => ({
+						message_id: m[1],
+						status: "clean",
+						flags: [],
+						categories: [],
+						confidence: 0.95,
+						score: 0,
+						analysis: "Nama biasa.",
+					})),
+				})
 			g.calls += 1
 			g.requests.push(req)
 			return response
@@ -160,6 +176,20 @@ describe("Media deduplication in ModerationWorker", () => {
 		let calls = 0
 		const llm = {
 			complete: async (req: LlmRequest) => {
+				if (req.system === NICKNAME_SYSTEM_PROMPT)
+					return JSON.stringify({
+						results: [
+							...req.user.matchAll(/<nickname message_id="([^"]+)"/g),
+						].map((m) => ({
+							message_id: m[1],
+							status: "clean",
+							categories: [],
+							flags: [],
+							confidence: 0.95,
+							score: 0,
+							analysis: "Nama biasa.",
+						})),
+					})
 				calls++
 				const id = req.user.match(/<message id="([^"]+)"/)?.[1]
 				return JSON.stringify({

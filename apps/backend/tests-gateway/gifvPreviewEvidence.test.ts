@@ -81,12 +81,29 @@ describe("a gifv preview carries its picture in thumbnail, not image", () => {
 })
 
 describe("the animation rules ship in every prompt that has a link", () => {
-	it("LINK_RULES says a suggestive preview title is nsfw on its own", () => {
+	it("LINK_RULES says an explicit sexual word in the preview title is nsfw", () => {
 		// Pinned as the whole clause: a bounded window around "kissing" would
 		// still pass if the sentence it belongs to were rewritten.
+		//
+		// This assertion USED to pin the older sentence, which listed "hot",
+		// "kissing", "sexy" and "bagian tubuh" as NSFW triggers. That list was
+		// the defect: it made a body part a sexual keyword, so a neutral
+		// description mentioning a hand became a violation. The rule now names
+		// only explicit sexual words, and the negative case is pinned below so
+		// the old reading cannot come back.
 		expect(LINK_RULES).toMatch(
-			/judulnya menyebut konten seksual atau sugestif \(misalnya "hot",\s+"kissing", "sexy", bagian tubuh, atau kata seksual\), itu NSFW/,
+			/judulnya menyebut KATA seksual eksplisit \(misalnya "porn", "sex",\s+"nude", "naked", atau nama alat kelamin\), itu NSFW/,
 		)
+	})
+
+	it("LINK_RULES refuses to treat a body part or a filename as sexual", () => {
+		// The inverse of the list above. Without this, deleting the old trigger
+		// words is an edit with no assertion behind it and the next rewrite can
+		// quietly restore them.
+		expect(LINK_RULES).toMatch(
+			/Menyebut BAGIAN TUBUH saja BUKAN kata seksual\./,
+		)
+		expect(LINK_RULES).toMatch(/NAMA FILE lampiran BUKAN bukti isi\./)
 	})
 
 	it("LINK_RULES forbids letting history or a joke label downgrade it", () => {

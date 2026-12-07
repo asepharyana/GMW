@@ -3,12 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
 	type ClaimedMessage,
 	isEligibleForAutoDelete,
+	isNameImplicated,
+	isNicknameOnlyViolation,
 	isRetryableEnforcementError,
 	type LlmGateway,
 	type LlmRequest,
 	MEDIA_RULES,
 	ModerationWorker,
+	NICKNAME_SYSTEM_PROMPT,
 	nextAutoDeleteState,
+	type ParseBatchResult,
 } from "../src/plugins/ai-moderation.js"
 
 const base: ClaimedMessage = {
@@ -43,6 +47,20 @@ function harness(
 	}))
 	const llm: LlmGateway = {
 		complete: async (req) => {
+			if (req.system === NICKNAME_SYSTEM_PROMPT)
+				return JSON.stringify({
+					results: [
+						{
+							message_id: "m1",
+							status: "clean",
+							categories: [],
+							flags: [],
+							confidence: 0.9,
+							score: 0,
+							analysis: "Nama biasa.",
+						},
+					],
+				})
 			requests.push(req)
 			return JSON.stringify({
 				results: [
@@ -72,9 +90,7 @@ async function analyze(worker: ModerationWorker, messages = [base]) {
 	// Drive the actual prompt assembly and parser without paid model calls.
 	return (
 		worker as unknown as {
-			analyze(
-				messages: ClaimedMessage[],
-			): Promise<{ result: { verdicts: Array<{ flags: string[] }> } }>
+			analyze(messages: ClaimedMessage[]): Promise<{ result: ParseBatchResult }>
 		}
 	).analyze(messages)
 }
@@ -220,5 +236,118 @@ describe("enforcement failure transitions", () => {
 				5,
 			),
 		).toBe("done")
+	})
+})
+
+describe("separate message and nickname analysis", () => {
+	const message: ClaimedMessage = {
+		...base,
+		content: "Isi pesan unik.",
+		hasMedia: false,
+		metadata: JSON.stringify({
+			author: { username: "account_unique", globalName: "Global Unique" },
+			member: { nickname: "adit cuking" },
+		}),
+	}
+	const input = {
+		id: "m1",
+		guild_id: "g",
+		channel_id: "c",
+		user_id: "u",
+		content: message.content,
+		metadata: message.metadata,
+	}
+	function setup(
+		messageDeleted: boolean,
+		nicknameDeleted: boolean,
+		nicknameRaw?: string,
+	) {
+		const requests: LlmRequest[] = []
+		const gateway: LlmGateway = {
+			complete: async (req) => {
+				requests.push(req)
+				const name = req.system === NICKNAME_SYSTEM_PROMPT
+				if (name && nicknameRaw !== undefined) return nicknameRaw
+				const deleted = name ? nicknameDeleted : messageDeleted
+				const category = name ? "offensive_nickname" : "nsfw"
+				return JSON.stringify({
+					results: [
+						{
+							message_id: "m1",
+							status: deleted ? "deleted" : "clean",
+							categories: deleted ? [category] : [],
+							flags: deleted ? [category] : [],
+							reason: deleted ? "Melanggar aturan." : undefined,
+							confidence: name ? 0.99 : 0.85,
+							score: deleted ? 0.7 : 0,
+							analysis: name ? "Deskripsi nama." : "Deskripsi pesan.",
+							evidence: deleted
+								? [name ? "adit cuking" : "Isi pesan unik."]
+								: [],
+						},
+					],
+				})
+			},
+		}
+		const pool = { query: vi.fn(async () => ({ rows: [] })) } as unknown as Pool
+		return {
+			worker: new ModerationWorker(pool, gateway, { contextWindow: 0 }),
+			requests,
+		}
+	}
+
+	it.each([
+		[false, false, "clean"],
+		[false, true, "reset_nickname"],
+		[true, false, "delete_message"],
+		[true, true, "delete_message"],
+	] as const)(
+		"message violation=%s, nickname violation=%s => %s",
+		async (bodyDeleted, nameDeleted, action) => {
+			const { worker, requests } = setup(bodyDeleted, nameDeleted)
+			const { result } = await analyze(worker, [message])
+			const verdict = result.verdicts[0]
+			expect(verdict.action).toBe(action)
+			expect(isNicknameOnlyViolation(input, verdict)).toBe(
+				nameDeleted && !bodyDeleted,
+			)
+			expect(isNameImplicated(input, verdict)).toBe(nameDeleted)
+			expect(isEligibleForAutoDelete(input, verdict)).toBe(bodyDeleted)
+			if (bodyDeleted) {
+				expect(verdict.confidence).toBe(0.85)
+				expect(verdict.evidence).toEqual(["Isi pesan unik."])
+			}
+			const names = requests.find((r) => r.system === NICKNAME_SYSTEM_PROMPT)!
+			const body = requests.find((r) => r.system !== NICKNAME_SYSTEM_PROMPT)!
+			for (const name of ["adit cuking", "account_unique", "Global Unique"]) {
+				expect(names.user).toContain(name)
+				expect(body.user).not.toContain(name)
+			}
+			expect(names.user).not.toContain(message.content)
+			expect(names.user).not.toContain("<media_analysis>")
+			expect(names.user).not.toContain("<conversation_history>")
+			expect(body.user).toContain('author="u"')
+			expect(body.user).toContain(message.content)
+		},
+	)
+
+	it("does not bless a message when nickname results are missing", async () => {
+		const { worker } = setup(false, false, '{"results":[]}')
+		const { result } = await analyze(worker, [message])
+		expect(result.verdicts).toEqual([])
+		expect(result.missing).toContain("m1")
+	})
+
+	it("does not enforce a partial result when nickname parsing fails", async () => {
+		const { worker } = setup(
+			true,
+			false,
+			JSON.stringify({ results: [{ message_id: "m1", status: "bogus" }] }),
+		)
+		const { result } = await analyze(worker, [message])
+		expect(result.verdicts.every((v) => v.status === "error")).toBe(true)
+		expect(result.verdicts.some((v) => v.action === "delete_message")).toBe(
+			false,
+		)
 	})
 })

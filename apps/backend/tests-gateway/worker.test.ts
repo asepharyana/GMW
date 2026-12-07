@@ -24,6 +24,7 @@ import {
 	escapeXmlAttr,
 	isoFromEpoch,
 	ModerationWorker,
+	NICKNAME_SYSTEM_PROMPT,
 	stickerAndEmojiUrls,
 	visionWaves,
 	type WorkerConfig,
@@ -64,6 +65,21 @@ function scriptedGateway(
 		calls: 0,
 		lastRequest: null as LlmRequest | null,
 		async complete(req: LlmRequest) {
+			// This fixture scripts/counts message (or vision) calls; names are clean.
+			if (req.system === NICKNAME_SYSTEM_PROMPT)
+				return JSON.stringify({
+					results: [
+						...req.user.matchAll(/<nickname message_id="([^"]+)"/g),
+					].map((m) => ({
+						message_id: m[1],
+						status: "clean",
+						flags: [],
+						categories: [],
+						confidence: 0.95,
+						score: 0,
+						analysis: "Nama biasa.",
+					})),
+				})
 			g.calls += 1
 			g.lastRequest = req
 			return await respond(req, g.calls)

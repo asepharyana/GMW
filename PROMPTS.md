@@ -7,8 +7,9 @@ berada di plugin pemiliknya agar tidak ada salinan kebijakan yang berbeda.
 
 | Fungsi | Lokasi | Input | Output |
 | --- | --- | --- | --- |
-| Moderasi | `apps/backend/src/plugins/ai-moderation.ts`: `buildSystemPrompt` | Pesan utama, identitas, kanal, link, deskripsi media, riwayat bila ada | JSON `results`, satu hasil per pesan utama |
+| Analisis pesan | `apps/backend/src/plugins/ai-moderation.ts`: `buildSystemPrompt` | Pesan utama, ID pengirim, kanal, link, deskripsi media, riwayat bila ada | JSON `results`, satu hasil per pesan utama |
 | Deskripsi gambar | File yang sama: `VISION_SYSTEM_PROMPT` | Satu gambar per panggilan | JSON array berisi satu deskripsi faktual |
+| Analisis nickname | File yang sama: `NICKNAME_SYSTEM_PROMPT` | Username, global display name, dan nickname; tanpa isi pesan | JSON `results`, satu hasil nama per message_id |
 | Pemeriksaan username | File yang sama: `USERNAME_SYSTEM_PROMPT` | Username calon pengganti nickname | JSON dengan boolean `offensive` |
 | Chatbot | `apps/backend/src/plugins/chatbot.ts`: `ChatbotService.buildSystemPrompt` | Pertanyaan, scope, riwayat chat, katalog tool | Jawaban berdasarkan hasil tool untuk data server |
 
@@ -19,7 +20,7 @@ Blok moderasi berada di `apps/backend/src/plugins/ai-moderation.ts`:
 
 | Blok | Tanggung jawab |
 | --- | --- |
-| `SYSTEM_RULES` | Alur penilaian, kategori, pengecualian, serta pemisahan nama dan isi pesan |
+| `SYSTEM_RULES` | Alur penilaian isi pesan, kategori, pengecualian, dan batas tugas analisis pesan |
 | `LINK_RULES` | URL, pratinjau Discord, serta keterbatasan GIF/video |
 | `CHANNEL_CONTEXT_RULES` | Tujuan kanal dan konteks thread dari metadata yang tersedia |
 | `MEDIA_RULES` | Deskripsi vision, media parsial, dan lampiran yang tidak terbaca |
@@ -48,14 +49,28 @@ mengubah kebijakan. Runtime memvalidasi hasil dan menentukan enforcement.
    bila mode mixed → `HISTORY_RULES` bila riwayat tersedia → `EXAMPLES` →
    budaya kanal bila diberikan → `OUTPUT_CONTRACT`.
    Worker saat ini tidak memberikan budaya kanal ke builder.
-5. Model menilai pesan utama. Riwayat tidak mendapat verdict baru.
-6. Parser membaca hasil per pesan. Kegagalan parsing bukan bukti pelanggaran;
+5. Dua pemeriksaan berjalan paralel: `analyzeMessages` menilai isi pesan,
+   sedangkan `analyzeNicknames` hanya menerima data nama. Prompt pesan dan
+   riwayat memakai ID pengirim sebagai identitas, tanpa nama profil.
+   Riwayat tidak mendapat verdict baru. Ini memakai dua panggilan model teks
+   per batch; pemeriksaan nickname berjalan bersamaan dengan persiapan pesan.
+   Budget lease tetap mencakup jalur terlama (vision lalu analisis pesan).
+6. Parser membaca hasil setiap pemeriksaan. `mergeAnalysisResults` menggabungkan
+   kategori untuk penyimpanan dan memberi label terpisah pada analisis pesan
+   dan nickname. Confidence, skor, alasan, dan evidence penghapusan berasal
+   dari analisis pesan; bila hanya nama melanggar, nilainya dari analisis nama.
+   Hasil yang hilang atau error pada salah satu pemeriksaan tidak dianggap clean;
+   worker memakai jalur retry/error yang sama. Kedua panggilan ditunggu selesai
+   sebelum retry. Kegagalan parsing bukan bukti pelanggaran;
    jalur retry/error ditangani worker. Enforcement mengulang kegagalan
    sementara hingga batas percobaan; kegagalan permanen ditandai `failed`,
    bukan `done`.
 7. Enforcement ditentukan dari status dan kategori, bukan pilihan `action`
    model. Kategori nama saja mereset nickname; kategori isi menghapus pesan;
    gabungan keduanya menghapus pesan dan mereset nickname, sesuai guard runtime.
+   Flag runtime `analysis_separated` menandai hasil kedua pemeriksaan; verdict
+   ini memakai kategori eksplisit, tanpa heuristik kata kasar pada nama atau
+   teks alasan. Heuristik lama tetap berlaku untuk verdict yang sudah tersimpan.
    Perubahan kategori, confidence, flag, action, atau versi kebijakan membuka
    kembali enforcement meski status dan skor tetap sama. Snapshot pesan dan
    verdict diperiksa saat claim dan sesaat sebelum tindakan; perubahan edit
