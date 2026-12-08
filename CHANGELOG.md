@@ -1,3 +1,10 @@
+## [1.15.5](https://github.com/MythEclipse/GMW/compare/v1.15.4...v1.15.5) (2026-12-08)
+
+
+### Performance Improvements
+
+* **ai-moderation:** read conversation history with LATERAL LIMIT ([e7ea1aa](https://github.com/MythEclipse/GMW/commit/e7ea1aa991b030b416c3f44997c5efc04726d206))
+
 ## [1.15.4](https://github.com/MythEclipse/GMW/compare/v1.15.3...v1.15.4) (2026-12-08)
 
 
