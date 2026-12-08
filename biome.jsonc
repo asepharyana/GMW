@@ -1,6 +1,6 @@
 {
   // Root Biome config — strict where safe, not breaking existing codebase unnecessarily
-  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",

@@ -378,38 +378,43 @@ async function loadContextHistory(
 	// re-sorted chronologically below rather than trusted from SQL, because
 	// `id`-order is chronological only by the accident that Discord snowflakes
 	// grow with time.
+	//
+	// One `LATERAL ... LIMIT` per target, not a plain join with a window: the
+	// window form had to materialise EVERY message older than the target in the
+	// channel before `row_number()` could discard all but `window` of them — a
+	// 50-message batch on a busy channel read 1.66M rows to keep 500, spilling
+	// 564 MB of temp files per retention window. `LIMIT` inside the lateral lets
+	// the backward index scan stop after `window` rows, so the cost is
+	// `window` per target instead of the whole channel history.
+	//
+	// The row comparison `(created_at, id) < (target_created_at, target_id)` is
+	// the index-usable spelling of the same predicate the OR form expressed: it
+	// matches the `(channel_id, created_at, id)` index as a single range scan,
+	// where `created_at < x OR (created_at = x AND id < y)` degrades to a
+	// bitmap-or plus a filter.
 	const { rows } = await pool.query<HistoryMessage>(
 		`WITH targets AS (
        SELECT * FROM unnest(
          $1::text[], $2::text[], $3::text[], $4::bigint[]
        ) AS t(id, "channelId", "threadId", "createdAt")
-     ),
-     reachable AS (
-       SELECT t.id AS target_id,
-              h.id, h.channel_id, h.thread_id, h.created_at,
-              h.user_id, h.username, COALESCE(h.edited_content, h.content) AS content,
-              row_number() OVER (
-                PARTITION BY t.id
-                ORDER BY h.created_at DESC, h.id DESC
-              ) AS depth
-         FROM targets t
-         JOIN messages h
-           ON (
-             h.created_at < t."createdAt"
-             OR (h.created_at = t."createdAt" AND h.id < t.id)
-           )
-          AND h.channel_id = t."channelId"
-          AND h.thread_id IS NOT DISTINCT FROM t."threadId"
-     ),
-     capped AS (
-       SELECT * FROM reachable WHERE depth <= $5
      )
-     SELECT DISTINCT ON (id)
-            id, channel_id AS "channelId", thread_id AS "threadId",
-            created_at AS "createdAt", user_id AS "authorId",
-            username, content, false AS "inBatch"
-       FROM capped
-      ORDER BY id, created_at, id`,
+     SELECT DISTINCT ON (h.id)
+            h.id, h.channel_id AS "channelId", h.thread_id AS "threadId",
+            h.created_at AS "createdAt", h.user_id AS "authorId",
+            h.username, h.content, false AS "inBatch"
+       FROM targets t
+       CROSS JOIN LATERAL (
+         SELECT m.id, m.channel_id, m.thread_id, m.created_at,
+                m.user_id, m.username,
+                COALESCE(m.edited_content, m.content) AS content
+           FROM messages m
+          WHERE m.channel_id = t."channelId"
+            AND m.thread_id IS NOT DISTINCT FROM t."threadId"
+            AND (m.created_at, m.id) < (t."createdAt", t.id)
+          ORDER BY m.created_at DESC, m.id DESC
+          LIMIT $5
+       ) h
+      ORDER BY h.id, h.created_at, h.id`,
 		[
 			targets.map((t) => t.id),
 			targets.map((t) => t.channelId),
