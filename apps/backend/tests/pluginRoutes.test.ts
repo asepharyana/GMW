@@ -26,17 +26,16 @@ function fixture(headers = new Headers()) {
 			clearChatHistory: vi.fn(async () => {}),
 			getChatHistory: vi.fn(async () => []),
 		},
-		memory: {
-			recall: {
-				isEnabled: false,
-				similarToMessage: vi.fn(async () => ({
-					entries: [],
-					used: false,
+		userSummary: {
+			repository: {
+				latest: vi.fn(async () => []),
+				status: vi.fn(async () => ({
+					newestDay: null,
+					rows: 0,
+					users: 0,
 				})),
-				search: vi.fn(async () => ({ entries: [], used: false })),
 			},
-			client: { stats: vi.fn(async () => null) },
-			writeEnabled: false,
+			writer: { modelLabel: "test-model" },
 		},
 		uiState: { updateState: vi.fn(async (state: unknown) => state) },
 	}
@@ -105,7 +104,7 @@ describe("feature plugin composition", () => {
 			],
 			chatbot: ["chat", "clearHistory", "history"],
 			config: ["get"],
-			memory: ["similar", "status"],
+			userSummary: ["latest", "status"],
 			uiState: ["get", "update"],
 		})
 	})

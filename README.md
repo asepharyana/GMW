@@ -198,6 +198,7 @@ apps/
         health.ts                  HTTP health/status/metrics routes
         ai-moderation/             policy, verdicts, enforcement and worker
         message-capture/           Discord capture and persistence
+        user-summary/              daily per-member summaries (one LLM call/member/day)
         retention.ts  monitor.ts   cleanup, digest, pipeline metrics, queue status
         attachment-upload.ts       Telegram upload of captured media
       app/                         runtime composition and transport wiring

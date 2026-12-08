@@ -115,16 +115,39 @@ export async function runMigrations(): Promise<void> {
 						ON public.media_vision_cache USING btree (resolved_at);
 					`)
 
-					// Hindsight writer cursor. Same reason as the table above:
-					// a database that already stamped 0000_baseline gets this
+					// User daily summaries. Same reason as the table above: a
+					// database that already stamped 0000_baseline gets this
 					// table from here, not from the numbered migration.
+					//
+					// The Hindsight cursor table (`memory_sync_state`) is
+					// dropped in the same breath: its writer is gone, and a
+					// table nothing writes reads as a broken writer to the
+					// next person who finds it.
 					await client.query(`
-						CREATE TABLE IF NOT EXISTS public.memory_sync_state (
-							kind text NOT NULL,
-							watermark bigint NOT NULL,
+						CREATE TABLE IF NOT EXISTS public.user_daily_summaries (
+							user_id text NOT NULL,
+							guild_id text NOT NULL,
+							day text NOT NULL,
+							username text NOT NULL,
+							summary text NOT NULL,
+							message_count integer NOT NULL,
+							deleted_count integer DEFAULT 0 NOT NULL,
+							clean_count integer DEFAULT 0 NOT NULL,
+							error_count integer DEFAULT 0 NOT NULL,
+							channel_count integer DEFAULT 0 NOT NULL,
+							top_categories text[] DEFAULT '{}'::text[] NOT NULL,
+							top_flags text[] DEFAULT '{}'::text[] NOT NULL,
+							model text,
+							created_at bigint NOT NULL,
 							updated_at bigint NOT NULL,
-							CONSTRAINT memory_sync_state_pkey PRIMARY KEY (kind)
+							CONSTRAINT user_daily_summaries_pkey
+								PRIMARY KEY (user_id, guild_id, day)
 						);
+						CREATE INDEX IF NOT EXISTS idx_user_daily_summaries_guild_day
+						ON public.user_daily_summaries USING btree (guild_id, day);
+						CREATE INDEX IF NOT EXISTS idx_user_daily_summaries_user_day
+						ON public.user_daily_summaries USING btree (user_id, day);
+						DROP TABLE IF EXISTS public.memory_sync_state;
 					`)
 				} finally {
 					client.query = originalQuery

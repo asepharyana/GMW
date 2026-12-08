@@ -144,22 +144,21 @@ export const tools: ToolDef[] = [
 	{
 		type: "function",
 		function: {
-			name: "search_similar_verdicts",
+			name: "get_user_daily_summary",
 			description:
-				"Cari kasus moderasi yang MIRIP secara makna, bukan kata kunci. Panggil untuk 'pernah ada kasus kayak gini?', 'ada preseden gak?', 'emang ini gak boleh?'. Hasilnya CAMPURAN: pesan yang dihapus DAN pesan yang dibiarkan (status clean) — keduanya preseden. Kalau semua hasil satu status, sebutkan itu keterbatasannya, jangan mengklaim pola. Kalau ada field unavailable=true, bank sedang tidak bisa dihubungi; itu BUKAN berarti tidak ada kasus serupa.",
+				"Ambil kesimpulan harian seorang user (1-3 kalimat per hari, ditulis model dari hitungan pesan/penghapusan hari itu) beserta angkanya. Panggil untuk 'gimana si A belakangan ini?', 'aktivitas dia minggu ini gimana?', 'sering kena hapus gak?'. Kosong berarti user itu tidak punya aktivitas tercatat pada rentang itu — BUKAN berarti dia bersih. Butuh user_id.",
 			parameters: {
 				type: "object",
 				properties: {
-					query: {
-						type: "string",
-						description:
-							"Deskripsi kejadiannya dalam kalimat, bukan kata kunci (wajib). Contoh: 'penawaran jual akun discord di channel umum'.",
-					},
+					userId: userIdParam,
 					guildId: guildIdParam,
-					channelId: channelIdParam,
-					limit: { type: "number", description: "Jumlah hasil (default 5)." },
+					limit: {
+						type: "number",
+						description:
+							"Jumlah hari terakhir yang diambil (default 7, maks 30).",
+					},
 				},
-				required: ["query"],
+				required: ["userId"],
 			},
 		},
 	},

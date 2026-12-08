@@ -29,7 +29,6 @@
     "discord.js-selfbot-v13": "^3.7.1",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
-    "fflate": "^0.8.4",
     "hono": "^4.13.23",
     "ioredis": "^6.1.1",
     "lru-cache": "^11.5.4",

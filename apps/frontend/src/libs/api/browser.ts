@@ -114,21 +114,16 @@ export const browserApi = {
 		// only ever be rejected — `BrowserRouterClient` types it `never` for that
 		// reason. The procedure stays mounted for an operator with the token.
 	},
-	memory: {
+	userSummary: {
 		/**
-		 * Precedents for one message.
+		 * The stored daily summaries for one member, newest first.
 		 *
-		 * `status` selects which precedent is being asked for: `deleted` for
-		 * "kenapa ini dihapus", `clean` for "emang ini gak boleh" — a message
-		 * the guild left up is what can exonerate a member.
+		 * Keyed by MEMBER, not by message: the question is "what is this
+		 * person's standing here", and a summary is written once per day, so
+		 * there is nothing to search and nothing per-message to look up.
 		 */
-		similar: (input: {
-			messageId: string
-			query: string
-			guildId?: string
-			status?: "deleted" | "flagged" | "clean"
-			limit?: number
-		}) => client().memory.similar(input),
-		status: () => client().memory.status({}),
+		latest: (input: { userId: string; guildId?: string; limit?: number }) =>
+			client().userSummary.latest(input),
+		status: () => client().userSummary.status({}),
 	},
 }

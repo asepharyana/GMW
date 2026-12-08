@@ -33,7 +33,7 @@ import {
 	userProfilesTable,
 	verdictsTable,
 } from "../../core/database/schema.js"
-import { getMemoryService } from "../memory/runtime.js"
+import { readUserSummaries } from "../user-summary/digest.js"
 import { searchPatterns, uniqueSearchTerms } from "./tool-args.js"
 
 function scopeMessages(guildId?: string, channelId?: string): SQL[] {
@@ -208,57 +208,42 @@ export async function searchMessages(
 }
 
 /**
- * Semantic search over the Hindsight bank: "have we seen something like this
- * before?". Distinct from `searchMessages`, which is a LIKE over the archive
- * and therefore only finds the words the user typed.
+ * The stored daily summaries for one member, newest first.
  *
- * Fail-open by design: when the bank is unreachable this returns an explicit
- * `unavailable: true` rather than an empty list, because "no precedent" and
- * "could not check" are different answers and only one of them is safe to
- * report as fact.
+ * Distinct from `userViolations`, which counts verdicts over ALL time: this is
+ * the day-by-day narrative, and its counts are per day. Empty is a real answer
+ * — it means no summary row exists in the window, which is what a member who
+ * never posted looks like. It is NOT evidence that the member was clean, and
+ * the payload says so rather than leaving the model to guess.
  */
-export async function searchSimilarVerdicts(
-	queries: string[],
+export async function userDailySummary(
+	userId?: string,
 	guildId?: string,
-	channelId?: string,
-	limit = 5,
+	limit = 7,
 ): Promise<string> {
-	const query = queries.join(" ").trim()
-	if (query.length === 0) return JSON.stringify({ error: "query kosong" })
-	const memory = getMemoryService()
-	// Both outcomes, always. A precedent list holding only deletions answers
-	// "has this been punished" and silently omits "we left this up for two
-	// years", which is the answer that actually settles a dispute.
-	const outcome = await memory.recall.search({
-		query,
+	if (!userId) return JSON.stringify({ error: "userId wajib" })
+	const db = getDatabase()
+	const summaries = await readUserSummaries(db, {
+		userId,
 		guildId,
-		channelId,
-		limit,
+		limit: Math.min(Math.max(1, limit), 30),
 	})
-	if (!outcome.used) {
-		return JSON.stringify({
-			unavailable: true,
-			note: "Pencarian semantik tidak tersedia saat ini; ini BUKAN bukti bahwa kasus serupa tidak pernah ada.",
-		})
-	}
-	const counts = { deleted: 0, flagged: 0, clean: 0 }
-	for (const entry of outcome.entries) {
-		const status = entry.metadata?.status
-		if (status === "deleted" || status === "flagged" || status === "clean") {
-			counts[status] += 1
-		}
-	}
 	return JSON.stringify({
-		count: outcome.entries.length,
-		// A one-sided result is a red flag the model should mention rather than
-		// report as a settled pattern.
-		summary: counts,
-		results: outcome.entries.map((entry) => ({
-			message_id: entry.metadata?.message_id ?? null,
-			status: entry.metadata?.status ?? null,
-			channel_id: entry.metadata?.channel_id ?? null,
-			score: entry.reranker,
-			text: entry.text,
+		user_id: userId,
+		count: summaries.length,
+		note:
+			summaries.length === 0
+				? "Tidak ada kesimpulan harian untuk user ini pada rentang itu — artinya tidak ada aktivitas tercatat, BUKAN berarti bersih."
+				: undefined,
+		summaries: summaries.map((summary) => ({
+			day: summary.day,
+			username: summary.username,
+			summary: summary.summary,
+			message_count: summary.messageCount,
+			deleted_count: summary.deletedCount,
+			clean_count: summary.cleanCount,
+			error_count: summary.errorCount,
+			top_categories: summary.topCategories,
 		})),
 	})
 }

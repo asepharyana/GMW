@@ -92,9 +92,8 @@ export const qk = {
 	flaggedChannels: (days: number) => ["moderation", "channels", days] as const,
 	hourly: (days: number) => ["moderation", "hourly", days] as const,
 	coverage: (days: number) => ["moderation", "coverage", days] as const,
-	similarVerdicts: (messageId: string, status: string) =>
-		["memory", "similar", messageId, status] as const,
-	memoryStatus: ["memory", "status"] as const,
+	userSummary: (userId: string, guildId: string | undefined) =>
+		["userSummary", "latest", userId, guildId ?? "all"] as const,
 } as const
 
 /** A paged list whose backend hands back an opaque resume token. */
@@ -378,50 +377,55 @@ export function useCoverage<T>(days: number) {
 	})
 }
 
-// ── Memory (Hindsight precedents) ───────────────────────────────────────────
+// ── User daily summaries ────────────────────────────────────────────────────
 
-export interface ISimilarVerdict {
-	messageId: string | null
-	text: string
-	channelId: string | null
-	status: string | null
-	score: number
+/** One stored day, as the API returns it. */
+export interface IUserDaySummary {
+	userId: string
+	guildId: string
+	/** `YYYY-MM-DD` in the database's timezone. */
+	day: string
+	username: string
+	summary: string
+	messageCount: number
+	deletedCount: number
+	cleanCount: number
+	errorCount: number
+	topCategories: string[]
+	model: string | null
+	createdAt: number
 }
 
 /**
- * Precedents for one message.
+ * The last few days for one member.
  *
- * `enabled: false` in the response is the normal state before the bank has been
- * backfilled, and it is NOT the same as "no precedent exists". The panel must
- * distinguish them or it will tell a member their case is unprecedented when the
- * feature is simply off.
+ * An empty list is a real answer and the panel renders it as one: no summary
+ * row means no recorded activity in the window, which is NOT the same as
+ * "this member was clean". Rendering both as "nothing to report" would tell a
+ * member they have a clean record when the summariser simply had no day to
+ * describe.
+ *
+ * The stored sentence is what the panel shows; the counts travel with it so a
+ * reader can check the prose against the numbers instead of trusting it.
  */
-export function useSimilarVerdicts(
-	messageId: string | null,
-	query: string | null,
-	status: "deleted" | "flagged" | "clean",
-	guildId?: string,
+export function useUserDaySummaries(
+	userId: string | null,
+	guildId: string | undefined,
+	limit = 7,
 ) {
 	return useQuery({
-		queryKey: qk.similarVerdicts(messageId ?? "", status),
+		queryKey: qk.userSummary(userId ?? "", guildId),
 		queryFn: async () => {
-			if (!messageId || !query) return null
-			return (await browserApi.memory.similar({
-				messageId,
-				query,
-				status,
+			if (!userId) return null
+			return (await browserApi.userSummary.latest({
+				userId,
 				guildId,
-				limit: 3,
-			})) as {
-				used: boolean
-				enabled: boolean
-				status: string
-				results: ISimilarVerdict[]
-			}
+				limit,
+			})) as { userId: string; summaries: IUserDaySummary[] }
 		},
-		// A precedent list does not change while the page is open, and this
-		// costs a bank round trip on every focus.
-		enabled: Boolean(messageId && query),
+		// A day summary is written once per day; it cannot change while the
+		// page is open.
+		enabled: Boolean(userId),
 		staleTime: 5 * 60_000,
 		refetchOnWindowFocus: false,
 		retry: 1,

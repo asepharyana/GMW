@@ -59,6 +59,7 @@ describe("chatbot tool definitions", () => {
 			"get_message_context",
 			"get_deleted_messages",
 			"get_user_violations",
+			"get_user_daily_summary",
 			"get_flagged_by_category",
 			"get_moderation_actions",
 			"get_message_edits",

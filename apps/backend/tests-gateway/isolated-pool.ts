@@ -65,6 +65,10 @@ const MIRRORED_TABLES = [
 	"attachments",
 	"media_vision_cache",
 	"nickname_analysis_cache",
+	// Read by `userSummaryDigest.test.ts`. The summariser's own writes go
+	// through Drizzle, so the table must exist here for that file to exercise
+	// `saveSummary` against a real Postgres rather than a stub.
+	"user_daily_summaries",
 ] as const
 
 export interface IsolatedPool {

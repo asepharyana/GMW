@@ -6,6 +6,7 @@ import {
 	index as pgIndex,
 	integer as pgInteger,
 	jsonb as pgJsonb,
+	primaryKey as pgPrimaryKey,
 	real as pgReal,
 	pgTable,
 	text as pgText,
@@ -616,26 +617,67 @@ export const pgReactionsTable = pgTable(
 export const reactionsTable = pgReactionsTable
 
 // =============================================================================
-// Memory sync state (Hindsight)
+// User daily summaries
 // =============================================================================
 
 /**
- * Where the Hindsight writer has got to.
+ * One LLM-written sentence per member per day.
  *
- * The bank itself cannot answer "what have you already been sent": re-imports
- * are idempotent by document id but the API has no per-writer cursor, and
- * `update_mode: "append"` is not a delta (it concatenates and re-embeds the
- * whole document). So the pointer lives here, one row per `kind`, holding the
- * max source timestamp already delivered.
+ * Replaces the Hindsight bank, which answered the same product question
+ * ("what is this member's standing here?") with a second service, an embedding
+ * endpoint, a reranker and a growing document store. The store here is bounded
+ * by members x days, and the write is one model call per member who posted.
  *
- * A failed import deliberately does NOT advance this, so the batch retries.
+ * `(user_id, guild_id, day)` is the primary key because a re-run must CORRECT a
+ * day, not add a second row for it: an operator backfilling a day that the cron
+ * already covered would otherwise leave two summaries the reader has to choose
+ * between.
+ *
+ * `day` is `YYYY-MM-DD` in the DATABASE's timezone, the same bucketing
+ * `core/utils/localTime.ts` uses for the dashboard's daily series. Storing an
+ * epoch would make the row's day depend on whoever reads it.
+ *
+ * The counts are stored NEXT TO the sentence, not derived from it: the model
+ * explains the numbers, and a reader can check the prose against them instead
+ * of trusting it. `message_count = 0` is not written — a day with no activity
+ * produces no row, so an absent row means "nothing happened", never "clean".
  */
-export const pgMemorySyncStateTable = pgTable("memory_sync_state", {
-	/** What is being synced — `verdict` today, room for more later. */
-	kind: pgText("kind").primaryKey(),
-	/** Max source timestamp already delivered, epoch milliseconds. */
-	watermark: pgBigint("watermark", { mode: "number" }).notNull(),
-	updated_at: pgBigint("updated_at", { mode: "number" }).notNull(),
-})
+export const pgUserDailySummariesTable = pgTable(
+	"user_daily_summaries",
+	{
+		user_id: pgText("user_id").notNull(),
+		guild_id: pgText("guild_id").notNull(),
+		day: pgText("day").notNull(),
+		/** The name the member carried at the end of that day. */
+		username: pgText("username").notNull(),
+		summary: pgText("summary").notNull(),
+		message_count: pgInteger("message_count").notNull(),
+		deleted_count: pgInteger("deleted_count").notNull().default(0),
+		clean_count: pgInteger("clean_count").notNull().default(0),
+		error_count: pgInteger("error_count").notNull().default(0),
+		channel_count: pgInteger("channel_count").notNull().default(0),
+		/** Category and flag labels, most frequent first. */
+		top_categories: pgText("top_categories").array().notNull().default([]),
+		top_flags: pgText("top_flags").array().notNull().default([]),
+		/** Which model wrote the sentence, so a bad batch can be traced. */
+		model: pgText("model"),
+		created_at: pgBigint("created_at", { mode: "number" }).notNull(),
+		updated_at: pgBigint("updated_at", { mode: "number" }).notNull(),
+	},
+	(table) => ({
+		pk: pgPrimaryKey({
+			columns: [table.user_id, table.guild_id, table.day],
+			name: "user_daily_summaries_pkey",
+		}),
+		guildDayIdx: pgIndex("idx_user_daily_summaries_guild_day").on(
+			table.guild_id,
+			table.day,
+		),
+		userDayIdx: pgIndex("idx_user_daily_summaries_user_day").on(
+			table.user_id,
+			table.day,
+		),
+	}),
+)
 
-export const memorySyncStateTable = pgMemorySyncStateTable
+export const userDailySummariesTable = pgUserDailySummariesTable

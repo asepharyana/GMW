@@ -33,8 +33,8 @@
     {
       "idx": 4,
       "version": "7",
-      "when": 1796676000000,
-      "tag": "0005_memory_sync_state",
+      "when": 1796726200000,
+      "tag": "0006_user_daily_summaries",
       "breakpoints": true
     }
   ]

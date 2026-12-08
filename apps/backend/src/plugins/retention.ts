@@ -4,7 +4,11 @@ import { inArray, lt } from "drizzle-orm"
 import type { NodePgDatabase } from "drizzle-orm/node-postgres"
 import type { DatabaseHandle } from "../core/database/handle.js"
 import type * as schema from "../core/database/schema.js"
-import { attachmentsTable, messagesTable } from "../core/database/schema.js"
+import {
+	attachmentsTable,
+	messagesTable,
+	userDailySummariesTable,
+} from "../core/database/schema.js"
 import { createChildLogger } from "../core/logger/index.js"
 import type { PluginContext } from "../core/plugins.js"
 
@@ -49,6 +53,44 @@ export class RetentionRepository {
 			days,
 			"attachments",
 		)
+	}
+	/**
+	 * Delete daily summaries older than `days`.
+	 *
+	 * Deliberately NOT routed through `prune()`: that helper assumes a table
+	 * with a string `id` and a numeric `created_at`, and this table has neither —
+	 * its key is `(user_id, guild_id, day)` and its period is `day`, a
+	 * `YYYY-MM-DD` string. Comparing `day` rather than a write timestamp is also
+	 * the correct rule: a day backfilled today still describes an old period, and
+	 * keying retention off the write time would keep it forever.
+	 */
+	async pruneSummaries(days: number | undefined): Promise<void> {
+		if (!days || days <= 0) {
+			logger.debug("Retention disabled for user_daily_summaries")
+			return
+		}
+		const now = new Date()
+		const cutoffDate = new Date(
+			now.getFullYear(),
+			now.getMonth(),
+			now.getDate() - days,
+		)
+		const cutoff = `${cutoffDate.getFullYear()}-${String(cutoffDate.getMonth() + 1).padStart(2, "0")}-${String(cutoffDate.getDate()).padStart(2, "0")}`
+		const db = this.db as unknown as GatewayDatabase
+		try {
+			const deleted = await db
+				.delete(userDailySummariesTable)
+				.where(lt(userDailySummariesTable.day, cutoff))
+				.returning({ user_id: userDailySummariesTable.user_id })
+			if (deleted.length > 0) {
+				logger.info(
+					{ count: deleted.length, days, cutoff },
+					"Deleted expired user_daily_summaries",
+				)
+			}
+		} catch (err) {
+			logger.error({ err }, "Failed to delete expired user_daily_summaries")
+		}
 	}
 	/**
 	 * Delete rows older than `days`, in batches of up to `BATCH_LIMIT` ids.
@@ -104,6 +146,8 @@ export interface RetentionSettings {
 	messagesDays?: number
 	/** Days of `attachments` to keep. Unset or `<= 0` disables that sweep. */
 	attachmentsDays?: number
+	/** Days of `user_daily_summaries` to keep. Unset or `<= 0` keeps them. */
+	summariesDays?: number
 }
 
 export interface RetentionDeps {
@@ -126,14 +170,15 @@ export function startRetentionCleanup({
 	retention,
 	settings,
 }: RetentionDeps): () => Promise<void> {
-	const { intervalMs, messagesDays, attachmentsDays } = settings
+	const { intervalMs, messagesDays, attachmentsDays, summariesDays } = settings
 	retentionLogger.info(
-		{ intervalMs, messagesDays, attachmentsDays },
+		{ intervalMs, messagesDays, attachmentsDays, summariesDays },
 		"Starting retention cleanup scheduler",
 	)
 	async function runCleanupTick(): Promise<void> {
 		await retention.pruneMessages(messagesDays)
 		await retention.pruneAttachments(attachmentsDays)
+		await retention.pruneSummaries(summariesDays)
 	}
 	let stopped = false
 	let inFlight: Promise<void> | undefined
@@ -166,6 +211,7 @@ export const retentionPlugin = {
 			intervalMs: config.RETENTION_CLEANUP_INTERVAL_MS,
 			messagesDays: config.RETENTION_MESSAGES_DAYS,
 			attachmentsDays: config.RETENTION_ATTACHMENTS_DAYS,
+			summariesDays: config.RETENTION_SUMMARIES_DAYS,
 		},
 	}),
 	start: startRetentionCleanup,

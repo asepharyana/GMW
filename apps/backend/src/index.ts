@@ -46,12 +46,15 @@ import { initializeDiscordGateway } from "./app/gateway/bootstrap.js"
 import { startHttpServer, stopHttpSurface } from "./app/http/server.js"
 import { config } from "./core/config/index.js"
 import { connectDatabase } from "./core/database/connect.js"
-import { closeDrizzleDatabase } from "./core/database/drizzle.js"
+import { closeDrizzleDatabase, getDatabase } from "./core/database/drizzle.js"
 import { createChildLogger } from "./core/logger/index.js"
 import { stopRedisBridge as stopEventBridge } from "./core/redis/redis-bridge.js"
 import { startModerationWorker } from "./plugins/ai-moderation/index.js"
-import { getMemoryService } from "./plugins/memory/runtime.js"
-import { startMemoryWriter } from "./plugins/memory/scheduler.js"
+import {
+	LlmSummaryWriter,
+	startUserSummarizer,
+	UserSummaryRepository,
+} from "./plugins/user-summary/index.js"
 
 const logger = createChildLogger("gmw")
 
@@ -62,8 +65,8 @@ let shuttingDown = false
 let destroyDiscordClient: (() => Promise<void>) | undefined
 /** Set by the worker bootstrap so shutdown can release its claims. */
 let stopWorker: (() => Promise<void>) | undefined
-/** Set by the memory writer so shutdown can await an in-flight sync. */
-let stopMemoryWriter: (() => Promise<void>) | undefined
+/** Set by the summariser so shutdown can await an in-flight day. */
+let stopUserSummarizer: (() => Promise<void>) | undefined
 
 async function main(): Promise<void> {
 	logger.info("Starting GMW — HTTP + Discord capture + moderation")
@@ -117,26 +120,27 @@ async function main(): Promise<void> {
 		)
 	}
 
-	// 4. The Hindsight writer. Started LAST and never fatal: the bank is an
-	//    augmentation, and a bank that is down must not cost capture, verdicts
-	//    or the dashboard. When `HINDSIGHT_WRITE` is false this is a no-op that
-	//    logs why, so an operator reading the startup log can tell the
-	//    difference between "off" and "broken".
+	// 4. The daily member summariser. Started LAST and never fatal: a summary
+	//    is an augmentation, and a summariser that cannot reach the model must
+	//    not cost capture, verdicts or the dashboard. When
+	//    `USER_SUMMARY_ENABLED` is false this is a no-op that logs why, so an
+	//    operator reading the startup log can tell "off" from "broken".
 	try {
-		const memory = getMemoryService()
-		stopMemoryWriter = startMemoryWriter({
-			bank: memory.bank,
+		const repository = new UserSummaryRepository(getDatabase())
+		stopUserSummarizer = startUserSummarizer({
+			repository,
+			writer: new LlmSummaryWriter(),
 			settings: {
-				enabled: memory.writeEnabled,
-				intervalMs: config.HINDSIGHT_WRITE_INTERVAL_MS,
-				maxDocuments: config.HINDSIGHT_MAX_DOCUMENTS,
-				maxBatchesPerTick: 5,
+				enabled: config.USER_SUMMARY_ENABLED,
+				intervalMs: config.USER_SUMMARY_INTERVAL_MS,
+				concurrency: config.USER_SUMMARY_CONCURRENCY,
+				maxBackfillDays: config.USER_SUMMARY_MAX_BACKFILL_DAYS,
 			},
 		})
 	} catch (err) {
 		logger.error(
 			{ err },
-			"Memory writer failed to start — verdicts are still written, but the memory bank will not be fed",
+			"User summariser failed to start — verdicts are still written, but no daily summaries will be produced",
 		)
 	}
 
@@ -174,10 +178,10 @@ async function shutdown(signal: string): Promise<void> {
 		await stopWorker?.()
 	})
 
-	await guard("stop the memory writer", async () => {
-		// Awaits an in-flight import so a deploy does not abandon a batch whose
-		// watermark has not advanced yet.
-		await stopMemoryWriter?.()
+	await guard("stop the user summariser", async () => {
+		// Awaits an in-flight day so a deploy does not abandon a round of model
+		// calls whose results have not been written yet.
+		await stopUserSummarizer?.()
 	})
 
 	await guard("stop the Redis event bridge", async () => {

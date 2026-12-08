@@ -352,72 +352,57 @@ export const configSchema = z
 		// ── Retention ───────────────────────────────────────────────────────
 		RETENTION_MESSAGES_DAYS: z.coerce.number().int().min(0).default(0),
 		RETENTION_ATTACHMENTS_DAYS: z.coerce.number().int().min(0).default(0),
+		// Daily member summaries. 0 keeps them forever, which is the default:
+		// a summary is one sentence, so the table grows by members x days and
+		// stays small — unlike the bank this replaced, whose document store was
+		// the thing that got expensive.
+		RETENTION_SUMMARIES_DAYS: z.coerce.number().int().min(0).default(0),
 		RETENTION_CLEANUP_INTERVAL_MS: z.coerce
 			.number()
 			.positive()
 			.default(24 * 60 * 60 * 1000),
 
-		// ── Hindsight memory bank ───────────────────────────────────────────
+		// ── User daily summaries ────────────────────────────────────────────
 		//
-		// A zero-LLM bank: `retain_extraction_mode: "chunks"` and
-		// `enable_observations: false` mean the only model calls are the
-		// self-hosted embedding endpoint and the local ONNX reranker. Nothing
-		// here may ever call a chat model — moderation already pays for one
-		// per message, and a second per verdict would double the bill for no
-		// extra signal.
+		// One model call per member who posted, once per day. This replaced the
+		// Hindsight bank, which needed a second service, an embedding endpoint,
+		// a reranker, a backfill script and a watermark table to answer the
+		// same product question — and whose document store grew faster than
+		// anyone read it (2356 documents for a few hundred messages a day).
 		//
-		// Default is the loopback address on the SAME host as the backend, so
-		// the integration needs no TLS hop, no auth and no open port. Writing
-		// and reading are separately gated: the writer can be on while recall
-		// is off, which is the state between the backfill and the first reader.
-		HINDSIGHT_URL: z.string().url().default("http://127.0.0.1:8890"),
-		HINDSIGHT_BANK: z.string().min(1).default("gmw"),
-		HINDSIGHT_WRITE: z
+		// The call is bounded and the input is a compact digest computed from
+		// SQL, so the sentence explains numbers the database counted rather
+		// than inventing them.
+		USER_SUMMARY_ENABLED: z
 			.string()
-			.default("false")
+			.default("true")
 			.transform((v) => v === "true"),
-		HINDSIGHT_RECALL: z
-			.string()
-			.default("false")
-			.transform((v) => v === "true"),
-		// Recall is a per-request cost on a path a member is waiting on, so the
-		// deadline is bounded — but it must clear the MEASURED latency or every
-		// call fails open and the feature is silently dead. Measured on the
-		// live bank (1453 documents, reranked, loopback): 1.4-3.6s warm, 9.4s
-		// on the first call after an idle period while the ONNX reranker
-		// reloads. The earlier 2000ms was below the warm path and made every
-		// recall time out while `memory.status` still reported healthy.
-		HINDSIGHT_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
-		// Reranker floor. CALIBRATED against this bank's own document shape
-		// (one sentence + field list), 12 probes, top-1 of each:
-		//
-		//   unrelated ("resep rendang", "harga bitcoin", "cara instal nginx")
-		//     0.000 - 0.010
-		//   paraphrase of the right precedent
-		//     0.021 - 0.628
-		//   near-exact match
-		//     0.847 - 0.996
-		//
-		// 0.05 sits 5x above every junk score measured and admits the whole
-		// paraphrase band except its far tail (0.021, "bagi link bacaan teknis"
-		// for a message about sharing a tech article). That tail is a real
-		// miss and is accepted: a floor low enough to catch it is 2x above the
-		// junk ceiling, which is inside the noise of a 12-sample calibration.
-		// Recall ranks correctly at EVERY score above, so the floor is an
-		// abstain gate, not a ranking threshold.
-		HINDSIGHT_MIN_RERANK: z.coerce.number().min(0).max(1).default(0.05),
-		// How often the writer drains new verdicts into the bank.
-		HINDSIGHT_WRITE_INTERVAL_MS: z.coerce
+		// How often the summariser looks for a day that is closed and not yet
+		// summarised. Hourly, because the work is per-day: a shorter interval
+		// would only re-ask the same question about the same closed day.
+		USER_SUMMARY_INTERVAL_MS: z.coerce
 			.number()
 			.int()
 			.positive()
-			.default(60_000),
-		// Prune ceiling for the bank. Deleting a verdict from Postgres does not
-		// delete its memory, so without a cap the bank grows forever.
-		HINDSIGHT_MAX_DOCUMENTS: z.coerce.number().int().positive().default(50000),
-		// Filesystem the bank's Postgres writes to, used by the backfill's
-		// disk guard. A path, not a device: the guard calls `statfs` on it.
-		HINDSIGHT_DISK_PATH: z.string().default("/"),
+			.default(60 * 60 * 1000),
+		// Members summarised per model call round. Each is its own call, so this
+		// is the concurrency ceiling, not a batch size.
+		USER_SUMMARY_CONCURRENCY: z.coerce.number().int().positive().default(3),
+		// Per-call deadline. A summary is 1-3 sentences; anything longer than
+		// this is a model problem, and the day is retried on the next tick.
+		USER_SUMMARY_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+		// Output ceiling. A summary that runs past this is truncated by the
+		// model rather than growing the row, and the stored sentence is what
+		// the reader sees.
+		USER_SUMMARY_MAX_TOKENS: z.coerce.number().int().positive().default(400),
+		// How far back the summariser will fill in. A fresh deployment should
+		// summarise yesterday, not backfill two years of history at one model
+		// call per member-day.
+		USER_SUMMARY_MAX_BACKFILL_DAYS: z.coerce
+			.number()
+			.int()
+			.positive()
+			.default(7),
 	})
 	.superRefine((value, ctx) => {
 		if (!value.AI_LLM_API_KEY) {

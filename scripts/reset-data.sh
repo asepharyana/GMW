@@ -15,16 +15,14 @@
 #                          The migration history is a single baseline, so an
 #                          empty database is the only supported starting point:
 #                          the backend applies the whole schema on next boot.
-#   * Hindsight bank `gmw` — DELETED and recreated with the zero-LLM config.
-#                          The bank is a copy of what Postgres held; wiping one
-#                          and not the other leaves precedent for messages that
-#                          no longer exist, pointing at message ids the
-#                          dashboard cannot resolve.
+#                          `user_daily_summaries` lives in this schema, so the
+#                          member history goes with it — there is no second
+#                          store to wipe.
 #
 # BLAST RADIUS — read before running:
 #   The Postgres server is SHARED. This script drops no database, so these
 #   siblings are untouched:
-#       airouter, boost, gitea, hermes, hindsight_db, hub, lidm, mcpedia,
+#       airouter, boost, gitea, hermes, hub, lidm, mcpedia,
 #       prisma_migrate_shadow_db_*, test, uploader
 #   Verified against prod: only `dcbot` is connected to.
 #
@@ -175,42 +173,12 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "DROP SCHEMA public CASCADE;"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "CREATE SCHEMA public;"
 echo "Postgres schema dropped (the backend rebuilds it from the baseline on next boot)"
 
-# ── 1b. The Hindsight bank ─────────────────────────────────────────────────
-# The bank holds a COPY of what this schema held, and dropping Postgres does
-# not touch it. Left alone it becomes a ghost: precedent for messages that no
-# longer exist, and — worse — a bank whose documents still carry `message_id`s
-# the dashboard will try to resolve against an empty database.
-#
-# Deleting the whole bank (rather than its documents) is deliberate: it is
-# `gmw`'s own bank, created by this project, holding nothing else. The backend
-# recreates the bank config on first write... which it does NOT — `PUT /banks`
-# is an operator step, so the config is re-applied here too, with the exact
-# zero-LLM shape the integration requires. A bank recreated with defaults would
-# re-enable observations, which silently reintroduces a chat-model call per
-# verdict.
-HINDSIGHT_URL="${HINDSIGHT_URL:-http://127.0.0.1:8890}"
-HINDSIGHT_BANK="${HINDSIGHT_BANK:-gmw}"
-echo
-echo "--- wiping the Hindsight bank ($HINDSIGHT_BANK) ---"
-if [ "$DRY_RUN" = 0 ]; then
-  # A bank that is not there is the desired end state, so a 404 is a pass.
-  code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
-    "$HINDSIGHT_URL/v1/default/banks/$HINDSIGHT_BANK" || echo "000")
-  case "$code" in
-    200|202|204|404) echo "  bank cleared (HTTP $code)" ;;
-    *)
-      # Not fatal: the wipe of Postgres already happened, and failing here
-      # would leave the writers down. Report it loudly instead, because a
-      # stale bank is a correctness problem that outlives the deploy.
-      echo "  ! could not clear the bank (HTTP $code) — stale precedents will be recalled against the new data" >&2
-      ;;
-  esac
-  created=$(curl -s -o /dev/null -w '%{http_code}' -X PUT \
-    "$HINDSIGHT_URL/v1/default/banks/$HINDSIGHT_BANK" \
-    -H 'Content-Type: application/json' \
-    -d '{"retain_extraction_mode":"chunks","enable_observations":false,"enable_auto_consolidation":false,"enable_graph_retrieval":false,"enable_temporal_retrieval":false,"enable_reranking":true,"enable_text_search":true,"retain_chunk_size":2600}' || echo "000")
-  echo "  bank recreated with the zero-LLM config (HTTP $created)"
-fi
+# ── 1b. Nothing else to wipe ───────────────────────────────────────────────
+# The Hindsight bank used to be a second copy of this data and had to be wiped
+# alongside Postgres, or it became a ghost pointing at message ids that no
+# longer existed. That bank is gone: member history is now `user_daily_summaries`,
+# a table INSIDE this schema, so the DROP above is the whole wipe. Nothing
+# outside Postgres holds a copy of GMW's data any more.
 
 # ── 2. Verify ──────────────────────────────────────────────────────────────
 # Counts must actually be zero, not merely "the command exited 0". A wipe that
