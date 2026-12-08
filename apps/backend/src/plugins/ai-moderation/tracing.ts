@@ -179,7 +179,9 @@ export function logVerdictWritten(fields: {
 			elapsedMs,
 			elapsedHuman: humanMs(elapsedMs),
 		},
-		"verdict written; message complete",
+		fields.status === "error"
+			? "error verdict recorded; automatic retry scheduled"
+			: "verdict written; message complete",
 	)
 }
 
@@ -229,7 +231,7 @@ export function logParked(fields: {
 			elapsedMs,
 			elapsedHuman: humanMs(elapsedMs),
 		},
-		"message parked as dead; needs a human",
+		"message parked as dead; awaits automatic recovery",
 	)
 }
 

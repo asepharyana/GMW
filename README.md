@@ -508,3 +508,14 @@ gh run view <run-id> --log-failed
 
 A run that published no tag is normal for a `chore` push: there was nothing to
 release, so no version was derived.
+
+### Autonomous recovery
+
+Moderation runs without a human review gate. Transport failures, omitted results,
+and per-message analysis errors retry with exponential backoff capped at 15 minutes.
+`AI_ANALYSIS_MAX_ATTEMPTS` switches failed work into a 15-minute cooldown (`dead`),
+then workers automatically reclaim it. Attempts and error evidence are preserved.
+Existing `dead` rows and older error verdicts are recovered automatically; errors
+never authorize deletion or become clean verdicts. The dashboard reports this as
+**Auto-recovery**. Provider outages remain visible while recovery continues. Failed enforcement also
+becomes eligible for another attempt after a 15-minute cooldown.

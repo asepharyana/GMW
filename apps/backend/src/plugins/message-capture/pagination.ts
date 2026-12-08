@@ -121,7 +121,7 @@ export class MessagesPagination {
 		)
 	}
 	/**
-	 * Messages awaiting a human decision.
+	 * Historical review records, independent of the autonomous queue.
 	 *
 	 * The judgement is in `verdicts.status`, not `messages.ai_status`, so this
 	 * cannot be expressed as an `ai_status` filter any more. It selects the

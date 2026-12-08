@@ -135,7 +135,9 @@ export async function claimUnenforced(
           v.categories && ARRAY['offensive_nickname','offensive_username']::text[])
         AND v.created_at <= ${notBefore}
         AND (v.${sql.raw("auto_delete_state")} IS NULL
-             OR v.${sql.raw("auto_delete_state")} = 'pending')
+             OR v.${sql.raw("auto_delete_state")} = 'pending'
+             OR (v.${sql.raw("auto_delete_state")} = 'failed'
+                 AND COALESCE(v.auto_delete_claimed_at, 0) <= ${Date.now() - 900_000}))
         -- Never delete inside a channel Discord marks NSFW. The flag lives in
         -- the metadata captured with the message, so an admin toggling the
         -- channel in Discord takes effect without a config change here.
@@ -297,7 +299,7 @@ async function tick(client: Client): Promise<void> {
 			}
 			// Successful deletions and intentional skips finish. Transport errors
 			// and unresolved resources retry up to the cap; permanent failures and
-			// exhausted retries remain visibly failed instead of looking done.
+			// exhausted retries remain visibly failed during the recovery cooldown.
 			const tries = (attempts.get(row.message_id) ?? 0) + 1
 			const nextState = nextAutoDeleteState(result, tries, MAX_ATTEMPTS)
 			if (nextState === "pending") attempts.set(row.message_id, tries)

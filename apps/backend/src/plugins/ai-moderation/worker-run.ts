@@ -31,8 +31,7 @@ export async function runOnce(ctx: ModerationWorker): Promise<boolean> {
 	} catch (e) {
 		// The whole LLM call failed (network, timeout, refusal). Every message
 		// in the batch takes the same action, and attempts increments so a
-		// permanently broken endpoint eventually parks the batch in `failed`
-		// instead of retrying forever.
+		// failing endpoint moves the batch into automatic recovery cooldown.
 		ctx.stats.llmErrors += 1
 		await handleLlmFailure(ctx, messages, e)
 		logCycleFor(ctx, before, cycleStart, trace, messages.length)

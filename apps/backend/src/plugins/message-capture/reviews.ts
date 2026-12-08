@@ -1,4 +1,4 @@
-/** message-capture reviews: the human review queue over verdicts. */
+/** message-capture reviews: historical review records; autonomous moderation does not wait on these. */
 
 import { and, desc, eq, inArray, or, type SQL } from "drizzle-orm"
 import type { NodePgDatabase } from "drizzle-orm/node-postgres"

@@ -9,6 +9,26 @@ import type { ModerationWorker } from "./worker-context.js"
 const workerLog = createChildLogger("ai-moderation")
 
 export async function claim(ctx: ModerationWorker): Promise<ClaimedMessage[]> {
+	// Recover cooled-down failures automatically, including error verdicts written
+	// by older releases. Lock a bounded batch so concurrent workers cannot race.
+	await ctx.pool.query(
+		`WITH recoverable AS (
+		  SELECT m.id FROM messages m
+		  WHERE m.deleted_at IS NULL AND (
+		    (m.ai_status = 'dead' AND m.ready_for_work_at <= (extract(epoch from now())*1000)::bigint)
+		    OR (m.ai_status = 'analyzed' AND EXISTS (
+		      SELECT 1 FROM verdicts v WHERE v.message_id = m.id AND v.status = 'error'
+		      AND v.updated_at <= (extract(epoch from now())*1000)::bigint - 900000
+		    ))
+		  )
+		  ORDER BY m.ready_for_work_at, m.id
+		  LIMIT $1 FOR UPDATE OF m SKIP LOCKED
+		)
+		UPDATE messages m SET ai_status = 'retry_wait', worker_id = NULL, lease_until = NULL,
+		  ready_for_work_at = (extract(epoch from now())*1000)::bigint
+		FROM recoverable r WHERE m.id = r.id`,
+		[ctx.config.claimBatchSize],
+	)
 	// `has_media` comes from the attachments table, NOT from inspecting
 	// message content. v1 inferred media by regexing the text
 	// (analysisLanes.ts:17 called hasMediaContent(message) with no attachments

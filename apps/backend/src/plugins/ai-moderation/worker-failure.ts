@@ -1,4 +1,4 @@
-/** ai-moderation worker failure: requeue with backoff, or park for a human. */
+/** ai-moderation worker failure: requeue with backoff, or park for automatic recovery. */
 
 import { createChildLogger } from "../../core/logger/index.js"
 import { logMessageRequeued, logParked, traceId } from "./tracing.js"
@@ -50,7 +50,7 @@ export async function handleLlmFailure(
               END,
               ready_for_work_at =
                 (extract(epoch from now())*1000)::bigint
-                + ($4::bigint * (1 << LEAST(GREATEST(attempts - 1, 0), 20))),
+                + (CASE WHEN attempts >= $3 THEN 900000 ELSE LEAST(900000, $4::bigint * (1::bigint << LEAST(GREATEST(attempts - 1, 0), 20))) END),
               worker_id = NULL,
               lease_until = NULL
         WHERE id = ANY($1::text[]) AND ai_status = 'claimed' AND worker_id = $2

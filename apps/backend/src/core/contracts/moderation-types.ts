@@ -285,7 +285,7 @@ export interface AnalysisQueueStatus {
 	 *
 	 * Only ever set from evidence in the queue: retries that are overdue (the
 	 * provider is failing and the backlog is filling behind it), or messages
-	 * that ran out of attempts and now need a human. Never a guess.
+	 * that ran out of attempts and now await automatic recovery. Never a guess.
 	 */
 	lastError: string | null
 	/** Same as `activeRequests`; kept because the browser still reads it. */
@@ -294,7 +294,7 @@ export interface AnalysisQueueStatus {
 	activeMediaRequests?: number
 	/** Retries whose `ready_for_work_at` has passed — a provider fault signal. */
 	retryOverdue?: number
-	/** Messages that exhausted their attempts and need a human. */
+	/** Messages that exhausted their attempts and await automatic recovery. */
 	dead?: number
 }
 

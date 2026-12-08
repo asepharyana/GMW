@@ -298,9 +298,7 @@ export const configSchema = z
 			.int()
 			.positive()
 			.default(2000),
-		// Attempts before a message is parked in 'dead' for a human. This is the
-		// only bound on LLM spend per message, and it replaces the old
-		// per-lane retry + parse-repair + individual-fallback cascade.
+		// Attempts before the worker switches to a 15-minute recovery cooldown.
 		AI_ANALYSIS_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
 		// Base of the exponential backoff; attempt N waits base * 2^(N-1).
 		AI_ANALYSIS_RETRY_BACKOFF_MS: z.coerce

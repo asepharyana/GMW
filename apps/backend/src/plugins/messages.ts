@@ -68,7 +68,7 @@ export interface MessageQuery {
 	channelId?: string
 	guildId?: string
 	userId?: string
-	/** Filter by pipeline position. `dead` is the one meaning "needs a human". */
+	/** Filter by pipeline position. `dead` is the one meaning "awaits automatic recovery". */
 	status?: PipelineStatus
 	/**
 	 * Filter by moderation OUTCOME. Joins `verdicts`; a message with no verdict
@@ -898,7 +898,7 @@ export const messageQuerySchema = z.object({
 	userId: z.string().optional(),
 	/**
 	 * Filter by pipeline position. `dead` is the useful one here — it is the
-	 * only state that means "a human needs to look at this".
+	 * state for automatic recovery after cooldown.
 	 */
 	status: pipelineStatusSchema.optional(),
 	/**
@@ -909,7 +909,7 @@ export const messageQuerySchema = z.object({
 	/**
 	 * Shorthand for the enforcement queue: verdict is `deleted`. The name is
 	 * historical — there is no review tier any more, so this no longer means
-	 * "needs a human to look". It is the set of messages the pipeline removed,
+	 * "awaits automatic recovery to look". It is the set of messages the pipeline removed,
 	 * kept under the old name because the frontend filter and the route both
 	 * still speak it.
 	 */

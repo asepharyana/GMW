@@ -318,3 +318,18 @@ test("an old scheduler cannot settle a verdict that changed during Discord fetch
 		vi.useRealTimers()
 	}
 })
+
+test("failed enforcement recovers automatically only after cooldown", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	await isolation.pool.query(
+		"UPDATE verdicts SET auto_delete_state='failed', auto_delete_claimed_at=$1",
+		[Date.now()],
+	)
+	expect(await claimUnenforced(1, boundary.db as never)).toHaveLength(0)
+	await isolation.pool.query("UPDATE verdicts SET auto_delete_claimed_at=$1", [
+		Date.now() - 900_001,
+	])
+	expect(await claimUnenforced(1, boundary.db as never)).toHaveLength(1)
+	expect(await claimUnenforced(1, boundary.db as never)).toHaveLength(0)
+})

@@ -69,9 +69,9 @@ export type WorkerConfig = {
 	leaseMs: number
 	/** How often to poll when the queue is empty. */
 	idlePollMs: number
-	/** Attempts before a message is parked in `failed`. */
+	/** Attempts before a message enters automatic recovery cooldown. */
 	maxAttempts: number
-	/** Backoff base; attempt N waits `retryBackoffBaseMs * 2^(N-1)`. */
+	/** Backoff base; exponential delay capped at 15 minutes. */
 	retryBackoffBaseMs: number
 	/** Deadline for a single LLM call. */
 	llmTimeoutMs: number

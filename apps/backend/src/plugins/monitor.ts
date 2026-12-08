@@ -259,7 +259,7 @@ export interface QueueSnapshot {
 	byState: Record<string, number>
 	/** Retries whose `ready_for_work_at` has already passed. */
 	retryOverdue: number
-	/** Messages that exhausted their attempts and now need a human. */
+	/** Messages that exhausted their attempts and now await automatic recovery. */
 	dead: number
 }
 
@@ -306,7 +306,7 @@ async function emitQueueGauges(logger: Logger): Promise<void> {
 		// skip list). Not backlog — a gauge that showed it as work owed would
 		// never drain for a channel that is exempt by design.
 		setGauge("moderation_queue_skipped", byState.skipped ?? 0)
-		// `dead` is the actionable number: messages only a human can resolve.
+		// `dead` is the actionable number: messages the worker automatically retries after cooldown.
 		setGauge("moderation_queue_dead", byState.dead ?? 0)
 		setGauge("moderation_queue_retry_overdue", retryOverdue)
 	} catch (err) {
@@ -349,7 +349,7 @@ export function toQueueStatus(snapshot: QueueSnapshot): AnalysisQueueStatus {
 		snapshot.retryOverdue > 0
 			? `${snapshot.retryOverdue} retry(ies) overdue — the model endpoint is failing and the queue is filling behind it.`
 			: snapshot.dead > 0
-				? `${snapshot.dead} message(s) exhausted their attempts and need a human.`
+				? `${snapshot.dead} message(s) exhausted their attempts and await automatic recovery.`
 				: null
 	return {
 		queuedConversations: pending,

@@ -123,10 +123,10 @@ function pulseLabel(
 		case "alert":
 			// `lastError` is derived from queue evidence by the backend, so this
 			// label describes what actually stalled rather than guessing a cause.
-			return queue?.dead
-				? `Needs a human · ${queue.dead}`
-				: queue?.retryOverdue
-					? `Model failing · ${queue.retryOverdue} overdue`
+			return queue?.retryOverdue
+				? `Retrying · ${queue.retryOverdue} overdue`
+				: queue?.dead
+					? `Auto-recovery · ${queue.dead}`
 					: "Worker fault"
 		case "busy":
 			return `Analyzing · ${queue?.queuedConversations ?? 0} queued`

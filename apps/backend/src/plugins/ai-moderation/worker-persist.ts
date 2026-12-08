@@ -84,17 +84,8 @@ export async function persist(
 		// Messages the model never mentioned stay queued — they are not judged.
 		// Their lease is released so another attempt can pick them up.
 		//
-		// They get the SAME capped, backed-off treatment as a batch failure.
-		// This used to set `ready_for_work_at = now` with no backoff and no
-		// attempt cap, which combined badly:
-		//   - `claim_messages` orders by created_at ASC, so a poison message is
-		//     always the oldest row and is re-sent in the FIRST batch of every
-		//     cycle;
-		//   - `runOnce` returns true after a successful persist, so `start()`
-		//     skips its idle sleep entirely;
-		//   => an unbounded tight loop of full-price LLM calls for a message
-		//      that can never be judged, and the row never reached `dead`, so
-		//      an operator had no signal at all.
+		// Omitted messages follow the same backoff and recovery cooldown as
+		// transport failures, so poison inputs cannot cause a tight retry loop.
 		if (missing.length > 0) {
 			// `deleted_at` wins over the retry: a message a moderator deleted
 			// mid-batch must not be re-pended, because `claim_messages()`
@@ -114,7 +105,7 @@ export async function persist(
                   END,
                   ready_for_work_at =
                     (extract(epoch from now())*1000)::bigint
-                    + ($4::bigint * (1 << LEAST(GREATEST(attempts - 1, 0), 20))),
+                    + (CASE WHEN attempts >= $3 THEN 900000 ELSE LEAST(900000, $4::bigint * (1::bigint << LEAST(GREATEST(attempts - 1, 0), 20))) END),
                   worker_id = NULL, lease_until = NULL
             WHERE id = ANY($1::text[]) AND ai_status = 'claimed' AND worker_id = $2
             RETURNING id, ai_status`,
@@ -271,28 +262,44 @@ export async function writeVerdictsBatch(
        VALUES ${attemptRowsSql.join(", ")}`,
 		attemptValues,
 	)
-	// 3. Batch mark messages as analyzed in a single query
+	// 3. Complete judged messages; reschedule error verdicts without enforcement.
 	const messageIds = items.map(({ msg }) => msg.id)
 	const updated = await client.query(
 		`UPDATE messages
-          SET ai_status = 'analyzed', worker_id = NULL, lease_until = NULL
+          SET ai_status = CASE WHEN id = ANY($3::text[]) THEN
+            CASE WHEN attempts >= $4 THEN 'dead' ELSE 'retry_wait' END
+            ELSE 'analyzed' END,
+            ready_for_work_at = CASE WHEN id = ANY($3::text[]) THEN
+              (extract(epoch from now())*1000)::bigint +
+              CASE WHEN attempts >= $4 THEN 900000 ELSE
+                LEAST(900000, $5::bigint * (1::bigint << LEAST(GREATEST(attempts - 1, 0), 20))) END
+              ELSE ready_for_work_at END,
+            worker_id = NULL, lease_until = NULL
         WHERE id = ANY($1::text[]) AND ai_status = 'claimed' AND worker_id = $2`,
-		[messageIds, ctx.workerId],
+		[
+			messageIds,
+			ctx.workerId,
+			items.filter(({ v }) => v.status === "error").map(({ msg }) => msg.id),
+			ctx.config.maxAttempts,
+			ctx.config.retryBackoffBaseMs,
+		],
 	)
 	// Replaces the deferred trigger dropped in 0028: every row we just flipped
 	// to `analyzed` must correspond to a verdict we wrote above.
 	if (updated.rowCount !== messageIds.length) {
 		throw new Error(
 			`invariant violated: ${messageIds.length} verdicts written but ` +
-				`${updated.rowCount} messages marked analyzed — a claimed message ` +
+				`${updated.rowCount} messages transitioned — a claimed message ` +
 				`was taken by another worker mid-batch`,
 		)
 	}
 	// 4. Update stats and write trace logs
 	for (const { msg, v } of items) {
 		const isError = v.status === "error"
-		if (isError) ctx.stats.skipped += 1
-		else ctx.stats.analyzed += 1
+		if (isError) {
+			if (msg.attempts >= ctx.config.maxAttempts) ctx.stats.dead += 1
+			else ctx.stats.retried += 1
+		} else ctx.stats.analyzed += 1
 		logVerdictWritten({
 			trace: traceId(msg.id),
 			messageId: msg.id,
@@ -306,5 +313,5 @@ export async function writeVerdictsBatch(
 }
 /**
  * The batch never produced usable results. Reschedule every message with
- * exponential backoff, or park it in `failed` once the attempt cap is hit.
+ * exponential backoff, then automatic recovery cooldown at the attempt cap.
  */

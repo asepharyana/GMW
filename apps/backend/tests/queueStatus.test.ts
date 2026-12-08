@@ -56,9 +56,9 @@ describe("toQueueStatus", () => {
 		expect(frame.lastError).toMatch(/retry/)
 	})
 
-	it("reports messages that need a human when nothing is retrying", () => {
+	it("reports automatic recovery when nothing is retrying", () => {
 		const frame = toQueueStatus({ byState: {}, retryOverdue: 0, dead: 4 })
-		expect(frame.lastError).toMatch(/4 message/)
+		expect(frame.lastError).toMatch(/4 message.*automatic recovery/)
 		expect(frame.dead).toBe(4)
 	})
 

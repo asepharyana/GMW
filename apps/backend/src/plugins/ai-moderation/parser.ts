@@ -44,12 +44,12 @@ import { POLICY_VERSION } from "./policy.js"
  * decision and the column that stores it stay one fact, not two that can drift.
  *
  * `error` remains a third value because "could not judge" is a real outcome and
- * not a synonym for "clean". An unreadable message must reach a human rather
+ * not a synonym for "clean". An unreadable message must be retried rather
  * than being deleted on no evidence or silently blessed.
  */
 export type ParsedVerdict = {
 	messageId: string
-	/** THE decision. `deleted` means "remove this"; `error` means "needs a human". */
+	/** THE decision. `deleted` means "remove this"; `error` means "awaits automatic recovery". */
 	status: "clean" | "deleted" | "error"
 	/**
 	 * WHICH enforcement applies, DERIVED from the violation category.
@@ -365,7 +365,7 @@ function errorVerdict(
 		// from a failed attempt to imply the model was sure.
 		confidence: 0,
 		score: 0,
-		analysis: `Analisis tidak dapat diselesaikan (${reason}). Perlu pemeriksaan manual. Percobaan ${attempt}.`,
+		analysis: `Analisis tidak dapat diselesaikan (${reason}). Dijadwalkan ulang otomatis. Percobaan ${attempt}.`,
 		evidence: [],
 		perMessageError: reason,
 	}

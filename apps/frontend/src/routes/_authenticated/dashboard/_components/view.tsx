@@ -464,7 +464,7 @@ export function DashboardView({ days }: { days: number }) {
           sure this should go". The histogram is over JUDGED verdicts (errors
           carry a confidence that is not a judgement), and the low-confidence
           share counts DELETIONS only — a hesitant pass costs nothing, a
-          hesitant deletion is what a human should look at.
+          hesitant deletion is a model-quality signal.
         */}
 				<Section
 					index="06"
@@ -512,8 +512,8 @@ export function DashboardView({ days }: { days: number }) {
 
 				{/*
           The verdict says "delete this"; `auto_delete_state` says whether it
-          happened. A failed enforcement is the only number here that needs a
-          human, so it is the only one that changes the section's tone.
+          happened. Failed enforcement remains visible during automatic recovery,
+          so it changes the section's tone.
         */}
 				<Section
 					index="07"

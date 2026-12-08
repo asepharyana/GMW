@@ -62,7 +62,7 @@ export interface IAnalysisQueueStatus {
 	activeMediaRequests?: number
 	/** Retries whose `ready_for_work_at` has passed. */
 	retryOverdue?: number
-	/** Messages that exhausted their attempts and need a human. */
+	/** Messages that exhausted their attempts and await automatic recovery. */
 	dead?: number
 }
 

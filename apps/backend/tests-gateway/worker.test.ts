@@ -13,7 +13,7 @@
  * `bun test tests/` run stays green on a machine without it.
  */
 
-import pg from "pg"
+import type pg from "pg"
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import type {
 	LlmGateway,
@@ -32,11 +32,9 @@ import {
 	visionWaves,
 	type WorkerConfig,
 } from "../src/plugins/ai-moderation/index.js"
+import { type IsolatedPool, tryCreateIsolatedPool } from "./isolated-pool.js"
 
 // Named DB_URL, not URL: `URL` shadows the global constructor.
-const DB_URL =
-	process.env.TEST_DATABASE_URL ??
-	"postgres://postgres:postgres@127.0.0.1:5433/gmw_mod"
 
 let pool: pg.Pool
 let reachable = false
@@ -119,21 +117,64 @@ const cfg = (over: Partial<WorkerConfig> = {}): WorkerConfig => ({
 	...over,
 })
 
+let isolated: IsolatedPool | null = null
 beforeAll(async () => {
-	pool = new pg.Pool({ connectionString: DB_URL, max: 8 })
-	try {
-		await pool.query("SELECT 1")
-		reachable = true
-	} catch {
-		reachable = false
+	isolated = await tryCreateIsolatedPool("worker", { max: 8 })
+	if (isolated) {
+		pool = isolated.pool
+		// LIKE copies constraints and indexes, but not the deletion queue triggers.
+		const { rows } = await pool.query<{ definition: string }>(
+			"SELECT pg_get_triggerdef(oid) AS definition FROM pg_trigger WHERE tgrelid = 'public.messages'::regclass AND NOT tgisinternal",
+		)
+		for (const row of rows)
+			await pool.query(
+				row.definition
+					.replace(/^CREATE TRIGGER (\S+)/, "CREATE TRIGGER worker_$1")
+					.replace(/ON public\.messages\b/, "ON messages"),
+			)
 	}
+	reachable = isolated !== null
 })
-
 afterAll(async () => {
-	if (pool) await pool.end().catch(() => {})
+	await isolated?.cleanup()
 })
 
 describe("moderation worker state machine", () => {
+	test("error verdicts retry automatically without deleting or losing successful siblings", async () => {
+		if (!reachable) return
+		await seed(2)
+		const gw = scriptedGateway((req, call) =>
+			responseFor(req, (rows) => {
+				if (call === 1)
+					(rows[0] as { analysis: string }).analysis =
+						"perlu ditinjau oleh moderator sebelum dapat ditentukan"
+			}),
+		)
+		const w = new ModerationWorker(pool as never, gw, cfg())
+		await w.runOnce()
+		expect(await statesOf()).toEqual({ analyzed: 1, retry_wait: 1 })
+		await w.runOnce()
+		expect(gw.calls).toBe(1)
+		await pool.query("UPDATE messages SET ready_for_work_at = 0")
+		await w.runOnce()
+		expect(await statesOf()).toEqual({ analyzed: 2 })
+		const { rows } = await pool.query("SELECT status FROM verdicts")
+		expect(rows.every((r) => r.status === "clean")).toBe(true)
+	})
+	test("older error verdicts recover but deleted messages stay out of the queue", async () => {
+		if (!reachable) return
+		await seed(2, "analyzed")
+		await pool.query(
+			"INSERT INTO verdicts(message_id, status, updated_at) SELECT id, 'error', 0 FROM messages",
+		)
+		await pool.query("UPDATE messages SET deleted_at = 1 WHERE id = 'w-2'")
+		const gw = scriptedGateway((req) => responseFor(req))
+		await new ModerationWorker(pool as never, gw, cfg()).runOnce()
+		expect(gw.calls).toBe(1)
+		expect(gw.lastRequest?.user).toContain('id="w-1"')
+		expect(gw.lastRequest?.user).not.toContain('id="w-2"')
+	})
+
 	test("a clean batch moves every message to analyzed with a verdict", async () => {
 		if (!reachable) return expect(true).toBe(true)
 		await seed(7)
@@ -170,7 +211,7 @@ describe("moderation worker state machine", () => {
 		// ONE call. The old pipeline re-requested the batch up to 4 times and
 		// then pushed all 10 messages into the individual fallback queue.
 		expect(gw.calls).toBe(1)
-		expect(await statesOf()).toEqual({ analyzed: 10 })
+		expect(await statesOf()).toEqual({ analyzed: 9, retry_wait: 1 })
 
 		const { rows } = await pool.query<{ errored: number; clean: number }>(
 			`SELECT count(*) FILTER (WHERE v.status='error')::int errored,
@@ -202,7 +243,7 @@ describe("moderation worker state machine", () => {
 		expect(Number(rows[0].ready)).toBeGreaterThan(Date.now())
 	})
 
-	test("a permanently failing batch is parked in dead at the attempt cap", async () => {
+	test("a permanently failing batch enters automatic recovery cooldown at the attempt cap", async () => {
 		if (!reachable) return expect(true).toBe(true)
 		await seed(2)
 		const gw = scriptedGateway(() => "still not json")
@@ -509,7 +550,7 @@ describe("moderation worker state machine", () => {
 		expect(seen).toEqual([1, 2, 3])
 	})
 
-	test("the attempt cap bounds total LLM spend on a poisoned message", async () => {
+	test("cooldown bounds retry rate and automatically recovers failed work", async () => {
 		if (!reachable) return expect(true).toBe(true)
 		await seed(1)
 		let calls = 0
@@ -519,14 +560,25 @@ describe("moderation worker state machine", () => {
 		})
 		const w = new ModerationWorker(pool as never, gw, cfg({ maxAttempts: 3 }))
 
-		for (let i = 0; i < 5; i++) {
+		for (let i = 0; i < 3; i++) {
 			await pool.query("UPDATE messages SET ready_for_work_at = 0")
 			await w.runOnce()
 		}
 
-		// 3 attempts, then terminal. The old fallback+breaker path had no bound.
+		// No new provider calls while the 15-minute cooldown is active.
+		await w.runOnce()
 		expect(calls).toBe(3)
 		expect(await statesOf()).toEqual({ dead: 1 })
+		await pool.query("UPDATE messages SET ready_for_work_at = 0")
+		const recovered = new ModerationWorker(
+			pool as never,
+			scriptedGateway((req) => responseFor(req)),
+			cfg(),
+		)
+		await recovered.runOnce()
+		expect(await statesOf()).toEqual({ analyzed: 1 })
+		const { rows } = await pool.query("SELECT attempts FROM messages")
+		expect(rows[0].attempts).toBe(4)
 	})
 
 	test("every message reaches a terminal state — nothing left in claimed", async () => {

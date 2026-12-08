@@ -223,8 +223,7 @@ export class ModerationRepository {
 	}
 	/**
 	 * Queue health from `messages` alone: how much work is outstanding, and how
-	 * much of it has been abandoned. `dead` is the only number here that needs a
-	 * human — everything else resolves on its own.
+	 * much of it has been abandoned. `dead` counts messages cooling down before automatic recovery.
 	 */
 	async getQueueStats() {
 		const groups = await this.db

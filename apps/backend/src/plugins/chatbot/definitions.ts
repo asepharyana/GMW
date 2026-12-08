@@ -248,7 +248,7 @@ export const tools: ToolDef[] = [
 		function: {
 			name: "get_message_reviews",
 			description:
-				"Ambil antrean review moderasi manual (message_reviews) berdasarkan status: pending/approved/rejected/escalated. Untuk 'ada review moderasi pending?' / cek kerjaan human moderator. guildId otomatis ter-isi.",
+				"Ambil catatan review moderasi historis (message_reviews) berdasarkan status: pending/approved/rejected/escalated. Ini arsip, bukan antrean yang menghalangi moderasi otomatis. Untuk status pemulihan agent gunakan antrean analisis pesan. guildId otomatis ter-isi.",
 			parameters: {
 				type: "object",
 				properties: {
