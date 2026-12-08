@@ -1,3 +1,10 @@
+## [1.15.4](https://github.com/MythEclipse/GMW/compare/v1.15.3...v1.15.4) (2026-12-08)
+
+
+### Bug Fixes
+
+* **moderation:** recover failed work autonomously after cooldown ([e5b4c97](https://github.com/MythEclipse/GMW/commit/e5b4c97315d2cfa470b8a4bd9fa2e5fd84d68f9c))
+
 ## [1.15.3](https://github.com/MythEclipse/GMW/compare/v1.15.2...v1.15.3) (2026-12-07)
 
 ## [1.15.2](https://github.com/MythEclipse/GMW/compare/v1.15.1...v1.15.2) (2026-12-07)
