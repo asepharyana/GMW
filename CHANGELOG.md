@@ -1,3 +1,10 @@
+## [1.15.6](https://github.com/MythEclipse/GMW/compare/v1.15.5...v1.15.6) (2026-12-10)
+
+
+### Performance Improvements
+
+* **ai-moderation:** index the four hottest queries and split recovery into indexed arms ([44f8f4e](https://github.com/MythEclipse/GMW/commit/44f8f4e3b06ac6954333c479f67dbc156963d1c6))
+
 ## [1.15.5](https://github.com/MythEclipse/GMW/compare/v1.15.4...v1.15.5) (2026-12-08)
 
 
