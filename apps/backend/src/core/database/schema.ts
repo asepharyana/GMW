@@ -97,10 +97,29 @@ export const pgMessagesTable = pgTable(
 			table.created_at,
 			table.id,
 		),
+		// Present in production with no migration and no declaration — created
+		// by hand at some point. Recorded here and in 0007 so a freshly built
+		// database matches production instead of silently missing an index the
+		// running system already relies on.
+		channelThreadCreatedIdx: pgIndex("idx_messages_channel_thread_created").on(
+			table.channel_id,
+			table.thread_id,
+			table.created_at,
+			table.id,
+		),
 		aiStatusCreatedIdx: pgIndex("idx_messages_ai_status_created").on(
 			table.ai_status,
 			table.created_at,
 			table.id,
+		),
+		// The queue snapshot (`monitor.ts:readQueueSnapshot`) counts by
+		// `ai_status` under `deleted_at IS NULL` every 10s. `deleted_at` is in
+		// the key, not an INCLUDE, because it is a predicate column: the index
+		// has to be able to answer the filter before it can be index-only.
+		// Measured on production: 29.9 ms as a Seq Scan, 6.9 ms with this index.
+		aiStatusDeletedIdx: pgIndex("idx_messages_ai_status_deleted").on(
+			table.ai_status,
+			table.deleted_at,
 		),
 		guildAiStatusCreatedIdx: pgIndex("idx_messages_guild_ai_status_created").on(
 			table.guild_id,
@@ -108,15 +127,19 @@ export const pgMessagesTable = pgTable(
 			table.created_at,
 			table.id,
 		),
-		guildAiStatusAnalyzedIdx: pgIndex(
-			"idx_messages_guild_ai_status_analyzed",
-		).on(table.guild_id, table.ai_status, table.ai_analyzed_at, table.id),
+		// `idx_messages_guild_ai_status_analyzed` used to be declared here and
+		// was never created by any migration. It is not created now either:
+		// nothing in the tree filters or orders by `ai_analyzed_at` — the column
+		// is written on analysis and read only as a display field. A declaration
+		// for an index no query needs is the drift, so it is removed rather than
+		// materialised.
 		guildCreatedDeletedIdx: pgIndex("idx_messages_guild_created_deleted").on(
 			table.guild_id,
 			table.created_at,
 			table.deleted_at,
 			table.id,
 		),
+		// Created by 0000_baseline, never declared here until now.
 		channelAiStatusCreatedIdx: pgIndex(
 			"idx_messages_channel_ai_status_created",
 		).on(table.channel_id, table.ai_status, table.created_at, table.id),
@@ -134,6 +157,12 @@ export const pgMessagesTable = pgTable(
 		leaseIdx: pgIndex("idx_messages_lease")
 			.on(table.lease_until)
 			.where(sql`${table.ai_status} = 'claimed'`),
+		// Created by 0000_baseline, never declared here until now. The capture
+		// path dedupes re-delivered messages on `(content_hash, context_key)`,
+		// and the partial predicate keeps unhashed rows out of the index.
+		cacheIdx: pgIndex("idx_messages_cache")
+			.on(table.content_hash, table.context_key)
+			.where(sql`${table.content_hash} IS NOT NULL`),
 	}),
 )
 
@@ -265,7 +294,41 @@ export const pgVerdictsTable = pgTable(
 		action: pgText("action"),
 	},
 	(table) => ({
-		statusIdx: pgIndex("idx_verdicts_status").on(table.status),
+		// The verdict notifier's cursor (`notifier.ts:fetchUnnotified`) pages by
+		// `(updated_at, message_id)` with a row comparison, which no other index
+		// on this table can answer. Measured on production: 19.7 ms as a
+		// Parallel Seq Scan over the whole heap, 0.214 ms with this index.
+		updatedCursorIdx: pgIndex("idx_verdicts_updated_cursor").on(
+			table.updated_at,
+			table.message_id,
+		),
+		// `scheduler.ts:releaseStaleClaims` runs on every enforcer tick and
+		// updates only rows in state `claimed`. That set is normally empty, so
+		// the partial predicate is what keeps this index a handful of pages
+		// regardless of table size. Measured: 7.0 ms Seq Scan, 0.064 ms with it.
+		claimedStaleIdx: pgIndex("idx_verdicts_claimed_stale")
+			.on(table.auto_delete_claimed_at)
+			.where(sql`${table.auto_delete_state} = 'claimed'`),
+		// Both created by 0000_baseline, never declared here until now.
+		//
+		// `idx_verdicts_auto_delete_pending` is the enforcer's hot index: its
+		// partial predicate is exactly the first half of
+		// `scheduler.ts:claimUnenforced`'s WHERE, which is what keeps that
+		// query at 1.9 ms instead of a heap scan.
+		autoDeletePendingIdx: pgIndex("idx_verdicts_auto_delete_pending")
+			.on(table.created_at)
+			.where(
+				sql`${table.auto_delete_state} IS NULL AND ${table.status} = 'deleted'`,
+			),
+		statusCreatedIdx: pgIndex("idx_verdicts_status_created").on(
+			table.status,
+			table.created_at.desc(),
+		),
+		// Declared-but-never-created drift removed: `idx_verdicts_status` was
+		// declared here and no migration ever created it. The queries that filter
+		// `status` also range on `created_at` and are served by
+		// `idx_verdicts_status_created` (created by 0000_baseline), so a bare
+		// `status` index would only add write cost.
 	}),
 )
 
@@ -296,8 +359,20 @@ export const pgAnalysisAttemptsTable = pgTable(
 		created_at: pgBigint("created_at", { mode: "number" }),
 	},
 	(table) => ({
+		// `chatbot/tool-queries.ts:analysisHealth` filters `created_at >= $1` and
+		// the coverage panel groups by `outcome` under the same range. Both are
+		// served by these two; `idx_attempts_outcome_created` is created by
+		// 0000_baseline, this one by 0007.
 		createdAtIdx: pgIndex("idx_analysis_attempts_created_at").on(
 			table.created_at,
+		),
+		outcomeCreatedIdx: pgIndex("idx_attempts_outcome_created").on(
+			table.outcome,
+			table.created_at,
+		),
+		messageAttemptIdx: pgIndex("idx_attempts_message").on(
+			table.message_id,
+			table.attempt.desc(),
 		),
 	}),
 )

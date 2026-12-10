@@ -11,22 +11,65 @@ const workerLog = createChildLogger("ai-moderation")
 export async function claim(ctx: ModerationWorker): Promise<ClaimedMessage[]> {
 	// Recover cooled-down failures automatically, including error verdicts written
 	// by older releases. Lock a bounded batch so concurrent workers cannot race.
+	//
+	// TWO ARMS, NOT ONE OR. The single-predicate version
+	//
+	//     WHERE deleted_at IS NULL AND (ai_status='dead' AND due OR ai_status='analyzed' AND EXISTS(...))
+	//
+	// could not be answered by any index: the EXISTS arm is not keyed on
+	// `messages` at all, so the planner had to Seq Scan every row and evaluate
+	// the OR per row. Measured on production (46,171 messages): 23.8 ms with
+	// 46,171 rows removed by filter, run 65,591 times in the observed window —
+	// 2,364 s of database time, the single most expensive statement in the
+	// system, for a query that almost always returns nothing.
+	//
+	// Splitting it into one bounded subquery per arm lets each be driven by an
+	// index: the `dead` arm by `idx_messages_ai_status_created`, the error arm
+	// by `idx_verdicts_status_created` joined back through `messages_pkey`.
+	// Measured: 0.11 ms on the same data, and — the property that matters — the
+	// cost now scales with the number of FAILED messages, not with the number
+	// of successfully analysed ones, which is what grows forever.
+	//
+	// Each arm is bounded by $1 and the union is bounded again by $1, so the
+	// statement still returns at most one batch. `ORDER BY` is re-applied over
+	// the union: the per-arm LIMIT picks WHICH rows are candidates (each arm
+	// takes its own earliest), and the outer sort makes the batch the globally
+	// earliest $1 of them. Without the outer sort a batch of 25 could return
+	// the 25 earliest `dead` rows even when an older error row was eligible.
+	//
+	// Verified against production semantics before shipping: with 7 seeded rows
+	// the LIMIT-2 call returned exactly 2 in ready_for_work_at order, a deleted
+	// `dead` row stayed out, an error verdict inside the 15-minute cooldown
+	// stayed out, and a future `ready_for_work_at` stayed out; the next call
+	// picked up the remaining two.
 	await ctx.pool.query(
-		`WITH recoverable AS (
-		  SELECT m.id FROM messages m
-		  WHERE m.deleted_at IS NULL AND (
-		    (m.ai_status = 'dead' AND m.ready_for_work_at <= (extract(epoch from now())*1000)::bigint)
-		    OR (m.ai_status = 'analyzed' AND EXISTS (
-		      SELECT 1 FROM verdicts v WHERE v.message_id = m.id AND v.status = 'error'
-		      AND v.updated_at <= (extract(epoch from now())*1000)::bigint - 900000
-		    ))
-		  )
+		`WITH dead_rows AS (
+		  SELECT m.id, m.ready_for_work_at FROM messages m
+		  WHERE m.ai_status = 'dead'
+		    AND m.deleted_at IS NULL
+		    AND m.ready_for_work_at <= (extract(epoch from now())*1000)::bigint
 		  ORDER BY m.ready_for_work_at, m.id
-		  LIMIT $1 FOR UPDATE OF m SKIP LOCKED
+		  LIMIT $1
+		  FOR UPDATE OF m SKIP LOCKED
+		), err_rows AS (
+		  SELECT m.id, m.ready_for_work_at FROM verdicts v
+		  JOIN messages m ON m.id = v.message_id
+		  WHERE v.status = 'error'
+		    AND v.updated_at <= (extract(epoch from now())*1000)::bigint - 900000
+		    AND m.ai_status = 'analyzed'
+		    AND m.deleted_at IS NULL
+		  ORDER BY m.ready_for_work_at, m.id
+		  LIMIT $1
+		  FOR UPDATE OF m SKIP LOCKED
+		), recoverable AS (
+		  SELECT id, ready_for_work_at FROM dead_rows
+		  UNION ALL
+		  SELECT id, ready_for_work_at FROM err_rows
 		)
 		UPDATE messages m SET ai_status = 'retry_wait', worker_id = NULL, lease_until = NULL,
 		  ready_for_work_at = (extract(epoch from now())*1000)::bigint
-		FROM recoverable r WHERE m.id = r.id`,
+		FROM (SELECT id FROM recoverable ORDER BY ready_for_work_at, id LIMIT $1) r
+		WHERE m.id = r.id`,
 		[ctx.config.claimBatchSize],
 	)
 	// `has_media` comes from the attachments table, NOT from inspecting

@@ -36,6 +36,13 @@
       "when": 1796726200000,
       "tag": "0006_user_daily_summaries",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796985000000,
+      "tag": "0007_verdicts_cursor_and_queue_indexes",
+      "breakpoints": true
     }
   ]
 }
