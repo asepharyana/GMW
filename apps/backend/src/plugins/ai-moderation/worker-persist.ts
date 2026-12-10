@@ -233,6 +233,21 @@ export async function writeVerdictsBatch(
            THEN NULL
            ELSE verdicts.auto_delete_claimed_at
          END,
+         -- A changed verdict is new work, so the enforcement attempt budget
+         -- starts over. Without this, a message edited and re-judged into a
+         -- genuinely retryable failure would inherit the exhausted budget of
+         -- the previous verdict and be abandoned on its first attempt.
+         auto_delete_attempts = CASE
+           WHEN verdicts.status IS DISTINCT FROM EXCLUDED.status
+             OR verdicts.score IS DISTINCT FROM EXCLUDED.score
+             OR verdicts.categories IS DISTINCT FROM EXCLUDED.categories
+             OR verdicts.flags IS DISTINCT FROM EXCLUDED.flags
+             OR verdicts.confidence IS DISTINCT FROM EXCLUDED.confidence
+             OR verdicts.action IS DISTINCT FROM EXCLUDED.action
+             OR verdicts.policy_version IS DISTINCT FROM EXCLUDED.policy_version
+           THEN 0
+           ELSE verdicts.auto_delete_attempts
+         END,
          updated_at = (extract(epoch from now())*1000)::bigint`,
 		verdictValues,
 	)

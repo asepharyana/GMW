@@ -50,6 +50,12 @@ interface Row {
 	policy_version: string | null
 	auto_delete_state: string | null
 	auto_delete_claimed_at: number | string
+	/**
+	 * Persisted enforcement attempt count. Read by the claim so the retry cap
+	 * survives a restart — see the column comment in `schema.ts` for why the
+	 * in-memory `Map` was not enough.
+	 */
+	auto_delete_attempts: number
 	verdict_updated_at: number | string
 	enforcement_version: string
 	deleted_at: number | string | null
@@ -137,6 +143,13 @@ export async function claimUnenforced(
         AND (v.${sql.raw("auto_delete_state")} IS NULL
              OR v.${sql.raw("auto_delete_state")} = 'pending'
              OR (v.${sql.raw("auto_delete_state")} = 'failed'
+                 -- A failed row is only re-admitted while it still has budget.
+                 -- Without this the persisted cap changed nothing that mattered:
+                 -- the row stayed failed forever AND was re-claimed every
+                 -- cooldown, so the Discord fetch per cycle continued
+                 -- indefinitely. Capping the attempts without capping the claim
+                 -- would have been a counter nobody reads.
+                 AND v.${sql.raw("auto_delete_attempts")} < ${MAX_ATTEMPTS}
                  AND COALESCE(v.auto_delete_claimed_at, 0) <= ${Date.now() - 900_000}))
         -- Never delete inside a channel Discord marks NSFW. The flag lives in
         -- the metadata captured with the message, so an admin toggling the
@@ -157,7 +170,8 @@ export async function claimUnenforced(
               v.categories, v.flags, v.analysis, v.evidence, v.policy_version,
               m.guild_id, m.channel_id, m.user_id, m.thread_id, m.username,
               m.content, m.edited_content, m.metadata, m.deleted_at,
-              v.auto_delete_claimed_at, v.updated_at AS verdict_updated_at,
+              v.auto_delete_claimed_at, v.auto_delete_attempts,
+              v.updated_at AS verdict_updated_at,
               md5(jsonb_build_array(m.content, m.edited_content, m.edited_at,
                 m.metadata, v.updated_at, v.status, v.categories, v.flags, v.confidence, v.score, v.action, v.policy_version)::text) AS enforcement_version
   `)
@@ -174,12 +188,18 @@ async function markState(
 	messageId: string,
 	state: string,
 	claim?: Row,
+	attempts?: number,
 ): Promise<void> {
 	const db = getDatabase()
 	await db.execute(sql`
     UPDATE verdicts
     SET ${sql.raw("auto_delete_state")} = ${state},
         ${sql.raw("auto_delete_claimed_at")} = ${Date.now()}
+        ${
+					attempts === undefined
+						? sql``
+						: sql`, ${sql.raw("auto_delete_attempts")} = ${attempts}`
+				}
     WHERE message_id = ${messageId}
       ${
 				claim?.enforcement_version
@@ -219,13 +239,6 @@ let timer: ReturnType<typeof setInterval> | null = null
 let running = false
 
 let inFlight: Promise<void> | undefined
-
-/**
- * Retry counts for rows whose target could not be resolved, so a permanently
- * bad channel id cannot be re-fetched from Discord on every tick forever.
- * Bounded, and cleared when a row settles.
- */
-const attempts = new Map<string, number>()
 
 const MAX_ATTEMPTS = 5
 
@@ -297,14 +310,20 @@ async function tick(client: Client): Promise<void> {
 				await markState(row.message_id, "failed", row)
 				continue
 			}
-			// Successful deletions and intentional skips finish. Transport errors
-			// and unresolved resources retry up to the cap; permanent failures and
-			// exhausted retries remain visibly failed during the recovery cooldown.
-			const tries = (attempts.get(row.message_id) ?? 0) + 1
+			// The attempt count comes from the row, not from a process-local Map.
+			//
+			// The Map was wrong in two independent ways: it was cleared the
+			// moment a row settled (so the cap was never reached), and it died
+			// with the process while the claim query keeps re-admitting `failed`
+			// rows after a cooldown (so every restart restarted the budget). A
+			// cap that cannot be reached and does not survive a restart is not a
+			// cap. Persisting it is what makes `MAX_ATTEMPTS` mean something.
+			const tries = Number(row.auto_delete_attempts ?? 0) + 1
 			const nextState = nextAutoDeleteState(result, tries, MAX_ATTEMPTS)
-			if (nextState === "pending") attempts.set(row.message_id, tries)
-			else attempts.delete(row.message_id)
-			await markState(row.message_id, nextState, row)
+			// The count is written on every settle, including `done`, so a row
+			// that later becomes retryable again does not inherit a stale budget.
+			// It is reset to 0 only by a re-judgement (`worker-persist.ts`).
+			await markState(row.message_id, nextState, row, tries)
 			autoDeleteEnforcerLogger.info(
 				{
 					messageId: row.message_id,
@@ -349,5 +368,4 @@ export async function stopAutoDeleteEnforcer(): Promise<void> {
 	timer = null
 	await inFlight
 	inFlight = undefined
-	attempts.clear()
 }

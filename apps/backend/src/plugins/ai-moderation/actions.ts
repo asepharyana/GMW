@@ -732,19 +732,52 @@ export async function attemptAutoDeleteFlaggedMessage(
 				await guild.channels.fetch(channelId)
 				channel = guild.channels.cache.get(channelId)
 			} catch (fetchErr) {
+				// A failed fetch is two different things, and reporting both as
+				// `channel_not_found` is what made a deleted channel retry forever.
+				//
+				// `channel_not_found` is a PERMANENT verdict: the channel is gone,
+				// so the message is unreachable and there is nothing left to
+				// enforce. `nextAutoDeleteState` settles it to `done`, which is
+				// never re-claimed. The old code also returned `channel_not_found`
+				// for a network blip or a 5xx, which meant a transient failure
+				// was recorded as a permanent one — the mirror of the same bug.
+				//
+				// `isAlreadyDeletedError` already classifies exactly the permanent
+				// set (10003 Unknown Channel, 10008, 404, the "Unknown Channel"
+				// text) and deliberately excludes 50001 Missing Access, which is
+				// an authorization failure worth retrying.
+				if (isAlreadyDeletedError(fetchErr)) {
+					autoDeleteManagerLogger.warn(
+						{
+							messageId: message.id,
+							channelId,
+							code: getErrorCode(fetchErr),
+							error:
+								fetchErr instanceof Error ? fetchErr.message : String(fetchErr),
+						},
+						"Auto-delete settled: channel no longer exists in Discord",
+					)
+					return {
+						deleted: false,
+						skipped: true,
+						reason: "channel_not_found",
+					}
+				}
 				autoDeleteManagerLogger.warn(
 					{
 						messageId: message.id,
 						channelId,
+						code: getErrorCode(fetchErr),
 						error:
 							fetchErr instanceof Error ? fetchErr.message : String(fetchErr),
 					},
-					"Auto-delete skipped: channel could not be resolved",
+					"Auto-delete retrying: channel fetch failed transiently",
 				)
 				return {
 					deleted: false,
-					skipped: true,
-					reason: "channel_not_found",
+					skipped: false,
+					reason: "error",
+					retryable: true,
 				}
 			}
 		}
@@ -915,11 +948,9 @@ export function nextAutoDeleteState(
 	const retryable =
 		result.retryable ??
 		[
-			"guild_not_found",
-			"channel_not_found",
-			"unsupported_channel",
-			"client_user_missing",
-			"error",
+			"guild_not_found", // gateway cache may be cold; can resolve later
+			"client_user_missing", // client not ready yet; can resolve later
+			"error", // transport failure; decided by retryable flag
 		].includes(result.reason)
 	if (retryable) return attempt < maxAttempts ? "pending" : "failed"
 	return result.skipped ? "done" : "failed"

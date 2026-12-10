@@ -130,6 +130,38 @@ function fakeClient(
 	}
 }
 
+/**
+ * A client whose channel cache is cold and whose channel fetch fails. The
+ * message fetch must never be reached: without a channel there is nothing to
+ * delete through.
+ */
+function fakeClientWithChannelFetchError(error: unknown) {
+	const messageFetch = vi.fn(async () => ({
+		content: "dasar goblok lu",
+		delete: vi.fn(async () => {}),
+	}))
+	const channelFetch = vi.fn(async () => {
+		throw error
+	})
+	const member = {
+		manageable: true,
+		setNickname: vi.fn(),
+		user: { username: "" },
+	}
+	const guild = {
+		channels: { cache: new Map(), fetch: channelFetch },
+		members: { fetch: async () => member },
+	}
+	return {
+		client: {
+			user: { id: "self" },
+			guilds: { cache: new Map([["g", guild]]) },
+		} as unknown as Client,
+		channelFetch,
+		messageFetch,
+	}
+}
+
 test("an edit after claim invalidates deletion before Discord is touched", async (context) => {
 	if (!isolation) return context.skip()
 	await judge()
@@ -332,4 +364,95 @@ test("failed enforcement recovers automatically only after cooldown", async (con
 	])
 	expect(await claimUnenforced(1, boundary.db as never)).toHaveLength(1)
 	expect(await claimUnenforced(1, boundary.db as never)).toHaveLength(0)
+})
+
+/**
+ * The regression this guards: a channel deleted in Discord (10003 Unknown
+ * Channel) is permanent, but it was classified retryable. Every 900s the
+ * enforcer re-claimed the row, spent a Discord fetch discovering the same
+ * permanent fact, and the retry counter lived only in memory, so a restart
+ * reset it. Production held 21 such rows across 13 deleted channels, each
+ * re-fetched on every boot.
+ */
+test("a channel deleted in Discord settles instead of retrying forever", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	const { client, channelFetch, messageFetch } =
+		fakeClientWithChannelFetchError(
+			Object.assign(new Error("Unknown Channel"), { code: 10003 }),
+		)
+	const result = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(result.reason).toBe("channel_not_found")
+	expect(result.skipped).toBe(true)
+	expect(channelFetch).toHaveBeenCalledTimes(1)
+	// No channel means no message fetch: the old code still spent one per row.
+	expect(messageFetch).not.toHaveBeenCalled()
+	// Permanent on the first attempt, not after exhausting the retry cap.
+	expect(nextAutoDeleteState(result, 1, 5)).toBe("done")
+})
+
+test("a transient channel fetch failure is retried, not settled", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const [row] = await claimUnenforced(1, boundary.db as never)
+	const { client } = fakeClientWithChannelFetchError(
+		Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+	)
+	const result = await attemptAutoDeleteFlaggedMessage(client, input(row), row)
+	expect(result.reason).toBe("error")
+	expect(result.retryable).toBe(true)
+	// The mirror of the bug above: a network blip must not be recorded as a
+	// permanent channel deletion and silently abandoned.
+	expect(nextAutoDeleteState(result, 1, 5)).toBe("pending")
+})
+
+/**
+ * The retry budget has to be on the row, because the enforcer that holds it is
+ * disposable. The old counter lived in a `Map`, which died with the process
+ * while the claim query kept re-admitting `failed` rows — so a restart handed
+ * every stuck row a fresh budget and the cap of 5 was unreachable.
+ *
+ * This asserts the persisted value directly: the claim hands it back, and a
+ * second claim sees the increment, which is the only way a restart can be
+ * survivable without the process holding any state.
+ */
+test("the enforcement attempt count is persisted on the verdict row", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	const first = await claimUnenforced(1, boundary.db as never)
+	expect(first[0]?.auto_delete_attempts).toBe(0)
+
+	await isolation.pool.query(
+		"UPDATE verdicts SET auto_delete_state='pending', auto_delete_attempts=4 WHERE message_id='m'",
+	)
+	const second = await claimUnenforced(1, boundary.db as never)
+	// The count survived a state transition and a fresh claim — no process
+	// memory was involved in either read.
+	expect(second[0]?.auto_delete_attempts).toBe(4)
+})
+
+/**
+ * The other half of the cap: a row that has spent its budget must stop being
+ * claimed. Persisting the count is useless if the claim query keeps admitting
+ * the row, because the cost being paid is the Discord fetch the claim leads to.
+ */
+test("a failed verdict with no budget left is never claimed again", async (context) => {
+	if (!isolation) return context.skip()
+	await judge()
+	// Past the cooldown, so the cooldown alone would admit it.
+	const pastCooldown = Date.now() - 900_001
+	await isolation.pool.query(
+		"UPDATE verdicts SET auto_delete_state='failed', auto_delete_claimed_at=$1, auto_delete_attempts=5 WHERE message_id='m'",
+		[pastCooldown],
+	)
+	expect(await claimUnenforced(1, boundary.db as never)).toHaveLength(0)
+
+	// One attempt of budget left: the same row is admitted, which proves the
+	// predicate is the attempt count and not something else about the row.
+	await isolation.pool.query(
+		"UPDATE verdicts SET auto_delete_state='failed', auto_delete_claimed_at=$1, auto_delete_attempts=4 WHERE message_id='m'",
+		[pastCooldown],
+	)
+	expect(await claimUnenforced(1, boundary.db as never)).toHaveLength(1)
 })

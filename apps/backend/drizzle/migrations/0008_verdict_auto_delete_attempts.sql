@@ -1,0 +1,28 @@
+-- A persisted attempt count for auto-delete enforcement.
+--
+-- WHY A COLUMN AND NOT THE EXISTING IN-MEMORY MAP
+-- `scheduler.ts` kept the retry budget in `const attempts = new Map()`. Two
+-- things made that budget meaningless:
+--
+--   1. It was cleared as soon as a row settled to `failed`
+--      (`if (nextState === "pending") attempts.set(...) else attempts.delete(...)`),
+--      so a row that kept failing reset its own counter every cycle and the cap
+--      of 5 was never reached.
+--   2. It did not survive a restart, and the claim query re-admits `failed`
+--      rows after a 900s cooldown, so every boot started a fresh unbounded
+--      round of Discord fetches.
+--
+-- Production showed the result: 21 verdicts whose channel had been deleted in
+-- Discord (10003 Unknown Channel, permanent) were re-claimed every 900s and
+-- burned 5 Discord fetches per row each time — 105 log lines in 3 minutes.
+--
+-- The primary fix is classification (`actions.ts` now settles a permanently
+-- missing channel to `done` instead of retrying it). This column is the
+-- defence for the rest of the retryable reasons: a cap only exists if the
+-- count outlives the process.
+--
+-- NOT NULL DEFAULT 0 is safe on a live table: PostgreSQL 11+ adds the column
+-- without rewriting the heap, and every existing row genuinely has zero
+-- recorded attempts.
+ALTER TABLE "verdicts"
+    ADD COLUMN IF NOT EXISTS "auto_delete_attempts" integer NOT NULL DEFAULT 0;

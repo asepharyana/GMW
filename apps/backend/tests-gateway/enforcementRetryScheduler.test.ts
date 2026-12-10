@@ -36,6 +36,12 @@ test.for(["transient", "permanent", "exhausted"])(
 		vi.useFakeTimers()
 		let state = "pending"
 		const states: string[] = []
+		// The real database carries `auto_delete_attempts` on the row, and the
+		// scheduler reads it back from the claim. A fixture that omits it would
+		// report every attempt as the first one, so the retry cap could never be
+		// reached — which is exactly the bug this column exists to fix. Model the
+		// stored value here instead of leaving it undefined.
+		let persistedAttempts = 0
 		boundary.execute.mockImplementation(async (query: SQL) => {
 			const compiled = new PgDialect().sqlToQuery(query)
 			if (compiled.sql.includes("WITH candidates")) {
@@ -56,6 +62,7 @@ test.for(["transient", "permanent", "exhausted"])(
 							content: "dasar goblok lu",
 							username: "user",
 							metadata: null,
+							auto_delete_attempts: persistedAttempts,
 						},
 					],
 				}
@@ -63,6 +70,10 @@ test.for(["transient", "permanent", "exhausted"])(
 			if (compiled.sql.includes("WHERE message_id =")) {
 				state = String(compiled.params[0])
 				states.push(state)
+				// params: [state, claimedAt, attempts, messageId, ...]
+				if (compiled.sql.includes("auto_delete_attempts")) {
+					persistedAttempts = Number(compiled.params[2])
+				}
 			}
 			return { rows: [], rowCount: 0 }
 		})

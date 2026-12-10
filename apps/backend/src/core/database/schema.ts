@@ -290,6 +290,23 @@ export const pgVerdictsTable = pgTable(
 		auto_delete_claimed_at: pgBigint("auto_delete_claimed_at", {
 			mode: "number",
 		}),
+		/**
+		 * How many enforcement attempts this verdict has had, persisted.
+		 *
+		 * The retry cap used to live in a `Map` inside the enforcer process, and
+		 * it was cleared whenever a row settled to `failed` — so a permanently
+		 * failing row reset its own budget on every cycle, and a restart reset
+		 * all of them. Combined with the claim query re-admitting `failed` rows
+		 * after a 900s cooldown, that made the retry unbounded: 21 verdicts on
+		 * deleted channels were re-fetched from Discord forever.
+		 *
+		 * The count has to outlive the process for the cap to mean anything, so
+		 * it is a column. Reset to 0 when a re-judgement changes the verdict
+		 * (see `worker-persist.ts`), because new content deserves a new budget.
+		 */
+		auto_delete_attempts: pgInteger("auto_delete_attempts")
+			.notNull()
+			.default(0),
 		reason: pgText("reason"),
 		action: pgText("action"),
 	},
