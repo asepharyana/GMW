@@ -1,3 +1,10 @@
+## [1.15.7](https://github.com/MythEclipse/GMW/compare/v1.15.6...v1.15.7) (2026-12-10)
+
+
+### Bug Fixes
+
+* **ai-moderation:** stop retrying a channel that no longer exists ([113d3bc](https://github.com/MythEclipse/GMW/commit/113d3bcb5b45a8a7e8b32862698abcf2e6c04082))
+
 ## [1.15.6](https://github.com/MythEclipse/GMW/compare/v1.15.5...v1.15.6) (2026-12-10)
 
 
