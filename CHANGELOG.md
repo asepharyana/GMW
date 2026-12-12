@@ -1,3 +1,10 @@
+# [1.17.0](https://github.com/MythEclipse/GMW/compare/v1.16.0...v1.17.0) (2026-12-12)
+
+
+### Features
+
+* **welcome:** add Koya-style member welcome message and PNG card ([332b789](https://github.com/MythEclipse/GMW/commit/332b78985fde01a0556c976a6ce9a94f287cfb37))
+
 # [1.16.0](https://github.com/MythEclipse/GMW/compare/v1.15.7...v1.16.0) (2026-12-12)
 
 
