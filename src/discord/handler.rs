@@ -11,10 +11,12 @@ use crate::discord::DiscordState;
 use crate::discord::capture::{handle_message_create, handle_message_delete, handle_message_update};
 use crate::discord::health::GatewayHealthTracker;
 use crate::discord::welcome::handle_member_join;
+use crate::support::crypto::DataCipher;
 
 pub struct GmwDiscordHandler {
     pub laravel_ctx: LaravelContext,
     pub config: GmwConfig,
+    pub cipher: DataCipher,
     pub state: DiscordState,
 }
 
@@ -52,7 +54,7 @@ impl EventHandler for GmwDiscordHandler {
         self.laravel_ctx
             .clone()
             .scope(async {
-                handle_message_create(&ctx, &self.config, &msg).await;
+                handle_message_create(&ctx, &self.config, &self.cipher, &msg).await;
             })
             .await;
     }
@@ -67,7 +69,7 @@ impl EventHandler for GmwDiscordHandler {
         self.laravel_ctx
             .clone()
             .scope(async {
-                handle_message_update(&ctx, &self.config, &event, new.as_ref()).await;
+                handle_message_update(&ctx, &self.config, &self.cipher, &event, new.as_ref()).await;
             })
             .await;
     }

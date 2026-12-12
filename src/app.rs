@@ -15,6 +15,7 @@ use crate::moderation::enforcer::{self, EnforcerState};
 use crate::moderation::notifier::{self, VerdictNotifierState};
 use crate::moderation::worker::{self, ModerationWorkerState};
 use crate::routes;
+use crate::support::crypto::{DataCipher, run_encryption_backfill};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -28,6 +29,8 @@ pub fn configure() -> ApplicationBuilder {
                 .config
                 .clone()
                 .expect("GmwEnvSection must load GmwConfig");
+            let data_cipher =
+                DataCipher::from_env_str(gmw_cfg.data_encryption_key.as_deref()).expect("invalid DATA_ENCRYPTION_KEY");
             let discord_state = DiscordState::new(gmw_cfg.effective_monitor_guild_ids.clone());
             let ai_client = AiClient::from_config(&gmw_cfg);
             let worker_state = ModerationWorkerState::new();
@@ -36,6 +39,7 @@ pub fn configure() -> ApplicationBuilder {
             let digest_state = DigestState::new();
 
             services.instance(gmw_cfg);
+            services.instance(data_cipher);
             services.instance(discord_state);
             services.instance(ai_client);
             services.instance(worker_state);
@@ -107,10 +111,15 @@ pub fn configure() -> ApplicationBuilder {
                 || std::env::args().nth(1).is_none_or(|a| a == "serve");
             if is_server {
                 let gmw_cfg = (*app.resolve::<GmwConfig>().await?).clone();
+                let data_cipher = (*app.resolve::<DataCipher>().await?).clone();
                 let discord_state = (*app.resolve::<DiscordState>().await?).clone();
                 let laravel_ctx = laravel::context::Context::current().expect("booted runs in application context");
+                let backfill_cipher = data_cipher.clone();
                 laravel::task::spawn(async move {
-                    discord::start_discord_client(laravel_ctx, gmw_cfg, discord_state).await;
+                    run_encryption_backfill(backfill_cipher).await;
+                });
+                laravel::task::spawn(async move {
+                    discord::start_discord_client(laravel_ctx, gmw_cfg, data_cipher, discord_state).await;
                 });
             }
             Ok(())
@@ -124,9 +133,10 @@ pub fn create() -> Application {
 async fn tick_moderation_worker(
     cfg: Inject<GmwConfig>,
     ai: Inject<AiClient>,
+    cipher: Inject<DataCipher>,
     state: Inject<ModerationWorkerState>,
 ) -> laravel::Result<()> {
-    if let Err(err) = worker::run_once(&cfg, &ai, &state).await {
+    if let Err(err) = worker::run_once(&cfg, &ai, &cipher, &state).await {
         tracing::error!(%err, "Moderation worker tick failed");
     }
     Ok(())
@@ -135,10 +145,11 @@ async fn tick_moderation_worker(
 async fn tick_enforcer(
     cfg: Inject<GmwConfig>,
     ai: Inject<AiClient>,
+    cipher: Inject<DataCipher>,
     discord: Inject<DiscordState>,
     enforcer: Inject<EnforcerState>,
 ) -> laravel::Result<()> {
-    if let Err(err) = enforcer::run_once(&cfg, &ai, &discord, &enforcer).await {
+    if let Err(err) = enforcer::run_once(&cfg, &ai, &cipher, &discord, &enforcer).await {
         tracing::error!(%err, "Auto-delete enforcer tick failed");
     }
     Ok(())

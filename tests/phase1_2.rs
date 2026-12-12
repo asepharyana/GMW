@@ -148,3 +148,33 @@ async fn infra_http_endpoints_respond_correctly() {
     let text = metrics_res.text();
     assert!(text.contains("bete_messages_captured_total"));
 }
+
+#[test]
+fn data_cipher_aes256_gcm_round_trip() {
+    use app::support::crypto::{DataCipher, ENC_PREFIX};
+
+    let key_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let cipher = DataCipher::from_env_str(Some(key_hex)).expect("valid 256-bit key");
+    assert!(cipher.is_enabled());
+
+    let plain = "halo dunia 🌍 test enkripsi AES-256-GCM";
+    let enc1 = cipher.encrypt(plain);
+    let enc2 = cipher.encrypt(plain);
+    assert!(enc1.starts_with(ENC_PREFIX));
+    assert!(enc2.starts_with(ENC_PREFIX));
+    assert_ne!(enc1, enc2); // unique random 96-bit nonce per encryption
+    assert_eq!(cipher.decrypt(&enc1), plain);
+    assert_eq!(cipher.decrypt(&enc2), plain);
+
+    // Idempotent encrypt & backward-compatible plaintext decrypt
+    assert_eq!(cipher.encrypt(&enc1), enc1);
+    assert_eq!(cipher.decrypt("legacy plaintext"), "legacy plaintext");
+    assert_eq!(cipher.encrypt(""), "");
+
+    let vec_enc = cipher.encrypt_string_vec(&["a".to_string(), "b".to_string()]);
+    assert!(vec_enc[0].starts_with(ENC_PREFIX));
+    assert_eq!(
+        cipher.decrypt_string_vec(vec_enc),
+        vec!["a".to_string(), "b".to_string()]
+    );
+}

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::ai::chatbot;
 use crate::ai::client::AiClient;
+use crate::support::crypto::DataCipher;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -22,8 +23,12 @@ pub struct ChatHistoryQuery {
     pub limit: Option<i64>,
 }
 
-pub async fn send(ai: Inject<AiClient>, Valid(input): Valid<SendChatInput>) -> laravel::Result<Json<Value>> {
-    let reply = chatbot::send_message(&ai, &input.user_id, &input.message).await?;
+pub async fn send(
+    ai: Inject<AiClient>,
+    cipher: Inject<DataCipher>,
+    Valid(input): Valid<SendChatInput>,
+) -> laravel::Result<Json<Value>> {
+    let reply = chatbot::send_message(&ai, &cipher, &input.user_id, &input.message).await?;
     Ok(Json(json!({ "reply": reply })))
 }
 

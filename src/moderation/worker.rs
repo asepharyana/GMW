@@ -11,6 +11,7 @@ use crate::config::gmw::GmwConfig;
 use crate::moderation::parser::{ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictStatus, parse_batch_response};
 use crate::moderation::policy::MODERATION_SYSTEM_PROMPT;
 use crate::moderation::vision::describe_media_urls;
+use crate::support::crypto::DataCipher;
 
 #[derive(Clone)]
 pub struct ModerationWorkerState {
@@ -143,7 +144,12 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerState) -> laravel::Result<()> {
+pub async fn run_once(
+    cfg: &GmwConfig,
+    ai: &AiClient,
+    cipher: &DataCipher,
+    state: &ModerationWorkerState,
+) -> laravel::Result<()> {
     if !ai.is_configured() {
         return Ok(());
     }
@@ -219,7 +225,7 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
             channel_id: r.try_get("channel_id")?,
             thread_id: r.try_get("thread_id").ok().flatten(),
             author_id: r.try_get("author_id")?,
-            content: r.try_get("content")?,
+            content: cipher.decrypt(&r.try_get::<String>("content")?),
             username: r.try_get("username")?,
             metadata: r.try_get("metadata").ok().flatten(),
             created_at: r.try_get("created_at").unwrap_or(0),
@@ -306,7 +312,7 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
                 thread_id: hr.try_get("thread_id").ok().flatten(),
                 author_id: hr.try_get("user_id").unwrap_or_default(),
                 username: hr.try_get("username").unwrap_or_default(),
-                content: hr.try_get("content").unwrap_or_default(),
+                content: cipher.decrypt(&hr.try_get::<String>("content").unwrap_or_default()),
                 created_at: hr.try_get("created_at").unwrap_or(0),
                 is_active: false,
             });
@@ -448,6 +454,7 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
                 cfg,
                 &state.worker_id,
                 ai.text_model(),
+                cipher,
                 &active,
                 &parsed.verdicts,
                 &parsed.missing,
@@ -471,6 +478,7 @@ async fn persist_verdicts(
     cfg: &GmwConfig,
     worker_id: &str,
     model_name: &str,
+    cipher: &DataCipher,
     active: &[ClaimedMessage],
     verdicts: &[ParsedVerdict],
     missing: &[String],
@@ -494,7 +502,9 @@ async fn persist_verdicts(
             let duration_i64 = i64::from(duration_ms);
             let flags_json = serde_json::to_string(&v.flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
-            let evidence_json = serde_json::to_string(&v.evidence).unwrap_or_else(|_| "[]".to_string());
+            let enc_analysis = cipher.encrypt(&v.analysis);
+            let enc_evidence_json =
+                serde_json::to_string(&cipher.encrypt_string_vec(&v.evidence)).unwrap_or_else(|_| "[]".to_string());
 
             db::query!(
                 "INSERT INTO verdicts (
@@ -505,7 +515,7 @@ async fn persist_verdicts(
                     {v.message_id}, {status_str}, {v.reason}, {score}, {confidence},
                     ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
                     ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
-                    {v.analysis}, {evidence_json}::jsonb, {model_name}, {action_str},
+                    {enc_analysis}, {enc_evidence_json}::jsonb, {model_name}, {action_str},
                     {duration_ms}, {v.policy_version}, {ts}, {ts}, 0
                  )
                  ON CONFLICT (message_id) DO UPDATE SET
@@ -579,7 +589,9 @@ async fn persist_verdicts(
             }
             let flags_json = serde_json::to_string(&promo_flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
-            let evidence_json = serde_json::to_string(&v.evidence).unwrap_or_else(|_| "[]".to_string());
+            let enc_analysis = cipher.encrypt(&v.analysis);
+            let enc_evidence_json =
+                serde_json::to_string(&cipher.encrypt_string_vec(&v.evidence)).unwrap_or_else(|_| "[]".to_string());
             let score = v.score;
             let confidence = v.confidence;
 
@@ -600,7 +612,7 @@ async fn persist_verdicts(
                         {rid}, 'deleted', {v.reason}, {score}, {confidence},
                         ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
                         ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
-                        {v.analysis}, {evidence_json}::jsonb, {model_name}, 'delete_message',
+                        {enc_analysis}, {enc_evidence_json}::jsonb, {model_name}, 'delete_message',
                         {duration_ms}, {v.policy_version}, {ts}, {ts}, 0
                      )
                      ON CONFLICT (message_id) DO UPDATE SET

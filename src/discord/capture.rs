@@ -12,6 +12,7 @@ use crate::discord::metadata::{
 };
 use crate::events::{MessageCreated, MessageDeleted, MessageUpdated};
 use crate::jobs::attachment_upload::process_attachment_upload;
+use crate::support::crypto::DataCipher;
 use crate::support::metrics::MESSAGES_CAPTURED_TOTAL;
 
 fn now_ms() -> i64 {
@@ -67,7 +68,7 @@ pub fn is_bot_excluded(cfg: &GmwConfig, is_bot: bool, channel_id: &str) -> bool 
         && (cfg.bot_excluded_channel_ids.contains(channel_id) || cfg.welcome_channel_id.as_deref() == Some(channel_id))
 }
 
-pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, msg: &Message) {
+pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &DataCipher, msg: &Message) {
     let loc = resolve_message_location(ctx, msg);
     if !should_capture_location(cfg, msg.guild_id, &loc.channel_id, loc.thread_id.as_deref()) {
         return;
@@ -84,7 +85,7 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, msg: &Message
     let user_id = msg.author.id.to_string();
     let username = msg.author.name.clone();
     let avatar_url = msg.author.avatar_url();
-    let content = get_display_content(msg);
+    let content = cipher.encrypt(&get_display_content(msg));
     let created_at = msg.timestamp.unix_timestamp() * 1000;
     let metadata_str = build_message_metadata(ctx, msg).to_string();
 
@@ -206,6 +207,7 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, msg: &Message
 pub async fn handle_message_update(
     ctx: &Context,
     cfg: &GmwConfig,
+    cipher: &DataCipher,
     event: &MessageUpdateEvent,
     new_msg: Option<&Message>,
 ) {
@@ -246,7 +248,7 @@ pub async fn handle_message_update(
     {
         Ok(Some(row)) => row,
         Ok(None) => {
-            handle_message_create(ctx, cfg, msg).await;
+            handle_message_create(ctx, cfg, cipher, msg).await;
             return;
         }
         Err(err) => {
@@ -260,6 +262,7 @@ pub async fn handle_message_update(
         .ok()
         .flatten()
         .or_else(|| existing.try_get::<String>("content").ok())
+        .map(|s| cipher.decrypt(&s))
         .unwrap_or_default();
     let new_content = get_display_content(msg);
 
@@ -284,10 +287,13 @@ pub async fn handle_message_update(
     let edited_at = now_ms();
     let refreshed_metadata = build_message_metadata(ctx, msg).to_string();
 
+    let enc_old_content = cipher.encrypt(&old_content);
+    let enc_new_content = cipher.encrypt(&new_content);
+
     if !old_content.is_empty()
         && let Err(err) = db::query!(
             "INSERT INTO message_edits (message_id, old_content, edited_at)
-             VALUES ({msg_id}, {old_content}, {edited_at})"
+             VALUES ({msg_id}, {enc_old_content}, {edited_at})"
         )
         .insert()
         .await
@@ -297,7 +303,7 @@ pub async fn handle_message_update(
 
     if let Err(err) = db::query!(
         "UPDATE messages
-         SET edited_content = {new_content},
+         SET edited_content = {enc_new_content},
              edited_at = {edited_at},
              metadata = {refreshed_metadata},
              type = 'edited',

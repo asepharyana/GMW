@@ -1,3 +1,4 @@
+pub mod crypto;
 pub mod cursor;
 pub mod lenient_json;
 pub mod local_time;

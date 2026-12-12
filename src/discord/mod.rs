@@ -17,6 +17,7 @@ use tokio::sync::RwLock;
 use crate::config::gmw::GmwConfig;
 use crate::discord::handler::{GmwDiscordHandler, PacketTracker};
 use crate::discord::health::GatewayHealthTracker;
+use crate::support::crypto::DataCipher;
 
 #[derive(Clone)]
 pub struct DiscordRuntime {
@@ -54,7 +55,12 @@ impl DiscordState {
     }
 }
 
-pub async fn start_discord_client(laravel_ctx: LaravelContext, cfg: GmwConfig, state: DiscordState) {
+pub async fn start_discord_client(
+    laravel_ctx: LaravelContext,
+    cfg: GmwConfig,
+    cipher: DataCipher,
+    state: DiscordState,
+) {
     let Some(token) = cfg.discord_token.clone() else {
         let msg = "DISCORD_TOKEN is missing; Discord capture disabled (dashboard stays up)".to_string();
         tracing::error!("{msg}");
@@ -70,6 +76,7 @@ pub async fn start_discord_client(laravel_ctx: LaravelContext, cfg: GmwConfig, s
     let handler = GmwDiscordHandler {
         laravel_ctx,
         config: cfg,
+        cipher,
         state: state.clone(),
     };
 

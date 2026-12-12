@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::config::gmw::GmwConfig;
+use crate::support::crypto::DataCipher;
 use crate::support::cursor::{decode_cursor, encode_cursor};
 
 #[laravel::query]
@@ -89,9 +90,8 @@ async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
-async fn query_messages(cfg: &GmwConfig, q: &MessagesListQuery) -> Value {
+async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQuery) -> Value {
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
-    let fetch_limit = limit + 1;
     let cursor = q.cursor.as_deref().and_then(decode_cursor);
     let cursor_ts = cursor.as_ref().map(|c| c.created_at).unwrap_or(i64::MAX);
     let cursor_id = cursor.as_ref().map(|c| c.id.clone()).unwrap_or_default();
@@ -99,13 +99,22 @@ async fn query_messages(cfg: &GmwConfig, q: &MessagesListQuery) -> Value {
 
     let guild_id = q.guild_id.clone().unwrap_or_default();
     let channel_id = q.channel_id.clone().unwrap_or_default();
-    let search_pattern = q
+    let search_str = q
         .search
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| format!("%{s}%"))
-        .unwrap_or_default();
+        .unwrap_or("");
+    let search_pattern = if search_str.is_empty() || cipher.is_enabled() {
+        String::new()
+    } else {
+        format!("%{search_str}%")
+    };
+    let fetch_limit = if !search_str.is_empty() && cipher.is_enabled() {
+        500
+    } else {
+        limit + 1
+    };
 
     let rows = db::query!(
         "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
@@ -145,6 +154,15 @@ async fn query_messages(cfg: &GmwConfig, q: &MessagesListQuery) -> Value {
                 .flatten()
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
+            let content = cipher.decrypt(&r.try_get::<String>("content").unwrap_or_default());
+            let edited_content = cipher.decrypt_opt(r.try_get("edited_content").ok().flatten());
+            if !search_str.is_empty() && cipher.is_enabled() {
+                let needle = search_str.to_lowercase();
+                let body = edited_content.as_deref().unwrap_or(&content).to_lowercase();
+                if !body.contains(&needle) {
+                    return None;
+                }
+            }
 
             Some(json!({
                 "id": r.try_get::<String>("id").unwrap_or_default(),
@@ -154,8 +172,8 @@ async fn query_messages(cfg: &GmwConfig, q: &MessagesListQuery) -> Value {
                 "user_id": r.try_get::<String>("user_id").unwrap_or_default(),
                 "username": r.try_get::<String>("username").unwrap_or_default(),
                 "avatar_url": r.try_get::<Option<String>>("avatar_url").ok().flatten(),
-                "content": r.try_get::<String>("content").unwrap_or_default(),
-                "edited_content": r.try_get::<Option<String>>("edited_content").ok().flatten(),
+                "content": content,
+                "edited_content": edited_content,
                 "created_at": r.try_get::<i64>("created_at").unwrap_or(0),
                 "edited_at": r.try_get::<Option<i64>>("edited_at").ok().flatten(),
                 "deleted_at": r.try_get::<Option<i64>>("deleted_at").ok().flatten(),
@@ -190,7 +208,7 @@ async fn query_messages(cfg: &GmwConfig, q: &MessagesListQuery) -> Value {
     })
 }
 
-pub async fn page(cfg: Inject<GmwConfig>) -> laravel::Result<Page> {
+pub async fn page(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>) -> laravel::Result<Page> {
     let default_query = MessagesListQuery {
         guild_id: None,
         channel_id: None,
@@ -201,7 +219,7 @@ pub async fn page(cfg: Inject<GmwConfig>) -> laravel::Result<Page> {
     let (guilds, channels, messages) = tokio::join!(
         query_guilds(),
         query_channels(&cfg, None),
-        query_messages(&cfg, &default_query)
+        query_messages(&cfg, &cipher, &default_query)
     );
 
     Ok(inertia::render(
@@ -223,7 +241,7 @@ pub async fn channels(cfg: Inject<GmwConfig>, request: Request) -> Json<Value> {
     Json(json!(query_channels(&cfg, gid.as_deref()).await))
 }
 
-pub async fn list(cfg: Inject<GmwConfig>, request: Request) -> Json<Value> {
+pub async fn list(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
     let q = request.query::<MessagesListQuery>().await.unwrap_or(MessagesListQuery {
         guild_id: None,
         channel_id: None,
@@ -231,10 +249,10 @@ pub async fn list(cfg: Inject<GmwConfig>, request: Request) -> Json<Value> {
         limit: Some(50),
         search: None,
     });
-    Json(query_messages(&cfg, &q).await)
+    Json(query_messages(&cfg, &cipher, &q).await)
 }
 
-pub async fn show(Params(id): Params<String>) -> laravel::Result<Json<Value>> {
+pub async fn show(cipher: Inject<DataCipher>, Params(id): Params<String>) -> laravel::Result<Json<Value>> {
     let row = db::query!(
         "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
                 m.content, m.edited_content, m.created_at, m.edited_at, m.deleted_at,
@@ -255,15 +273,15 @@ pub async fn show(Params(id): Params<String>) -> laravel::Result<Json<Value>> {
         "thread_id": row.try_get::<Option<String>>("thread_id").ok().flatten(),
         "user_id": row.try_get::<String>("user_id").unwrap_or_default(),
         "username": row.try_get::<String>("username").unwrap_or_default(),
-        "content": row.try_get::<String>("content").unwrap_or_default(),
-        "edited_content": row.try_get::<Option<String>>("edited_content").ok().flatten(),
+        "content": cipher.decrypt(&row.try_get::<String>("content").unwrap_or_default()),
+        "edited_content": cipher.decrypt_opt(row.try_get("edited_content").ok().flatten()),
         "created_at": row.try_get::<i64>("created_at").unwrap_or(0),
         "edited_at": row.try_get::<Option<i64>>("edited_at").ok().flatten(),
         "deleted_at": row.try_get::<Option<i64>>("deleted_at").ok().flatten(),
         "ai_status": row.try_get::<String>("ai_status").unwrap_or_default(),
         "verdict_status": row.try_get::<Option<String>>("verdict_status").ok().flatten(),
         "verdict_reason": row.try_get::<Option<String>>("verdict_reason").ok().flatten(),
-        "verdict_analysis": row.try_get::<Option<String>>("verdict_analysis").ok().flatten(),
+        "verdict_analysis": cipher.decrypt_opt(row.try_get("verdict_analysis").ok().flatten()),
         "verdict_confidence": row.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
     })))
 }

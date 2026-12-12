@@ -5,6 +5,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::support::crypto::DataCipher;
 use crate::support::cursor::{decode_cursor, encode_cursor};
 
 #[laravel::query]
@@ -121,7 +122,7 @@ async fn query_coverage(days: i64) -> Value {
     })
 }
 
-async fn query_verdicts(q: &VerdictsQuery) -> Value {
+async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
     let limit = q.limit.unwrap_or(25).clamp(1, 100);
     let fetch_limit = limit + 1;
     let status_filter = q.status.clone().unwrap_or_default();
@@ -165,7 +166,7 @@ async fn query_verdicts(q: &VerdictsQuery) -> Value {
                 "created_at": r.try_get::<i64>("created_at").unwrap_or(0),
                 "username": r.try_get::<String>("username").unwrap_or_default(),
                 "channel_id": r.try_get::<String>("channel_id").unwrap_or_default(),
-                "content": r.try_get::<String>("content").unwrap_or_default(),
+                "content": cipher.decrypt(&r.try_get::<String>("content").unwrap_or_default()),
             })
         })
         .collect();
@@ -223,7 +224,7 @@ async fn query_actions(limit: i64) -> Value {
     json!({ "items": items })
 }
 
-pub async fn page() -> laravel::Result<Page> {
+pub async fn page(cipher: Inject<DataCipher>) -> laravel::Result<Page> {
     let default_q = VerdictsQuery {
         status: None,
         cursor: None,
@@ -233,7 +234,7 @@ pub async fn page() -> laravel::Result<Page> {
         query_stats(),
         query_queue(),
         query_coverage(7),
-        query_verdicts(&default_q),
+        query_verdicts(&cipher, &default_q),
         query_actions(25)
     );
 
@@ -267,13 +268,13 @@ pub async fn coverage(request: Request) -> Json<Value> {
     Json(query_coverage(days).await)
 }
 
-pub async fn verdicts(request: Request) -> Json<Value> {
+pub async fn verdicts(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
     let q = request.query::<VerdictsQuery>().await.unwrap_or(VerdictsQuery {
         status: None,
         cursor: None,
         limit: Some(25),
     });
-    Json(query_verdicts(&q).await)
+    Json(query_verdicts(&cipher, &q).await)
 }
 
 pub async fn actions(request: Request) -> Json<Value> {

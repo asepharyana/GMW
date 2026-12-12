@@ -4,6 +4,7 @@ use laravel::db;
 use serde_json::{Value, json};
 
 use crate::ai::client::AiClient;
+use crate::support::crypto::DataCipher;
 
 pub fn tool_definitions() -> Vec<Value> {
     vec![
@@ -81,7 +82,7 @@ pub fn tool_catalog() -> String {
     )
 }
 
-async fn execute_tool(name: &str, args_json: &str) -> Value {
+async fn execute_tool(cipher: &DataCipher, name: &str, args_json: &str) -> Value {
     let args: Value = serde_json::from_str(args_json).unwrap_or_default();
     match name {
         "get_server_stats" => {
@@ -161,29 +162,41 @@ async fn execute_tool(name: &str, args_json: &str) -> Value {
         }
         "search_messages" => {
             let q = args.get("query").and_then(Value::as_str).unwrap_or("").trim();
-            let pattern = format!("%{q}%");
+            let pattern = if cipher.is_enabled() {
+                "%".to_string()
+            } else {
+                format!("%{q}%")
+            };
             let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1, 20);
+            let is_encrypted = cipher.is_enabled();
+            let fetch_limit = if is_encrypted { 500 } else { limit };
             let rows = db::query!(
                 "SELECT id, username, COALESCE(edited_content, content) AS content, created_at
                  FROM messages
-                 WHERE COALESCE(edited_content, content) ILIKE {pattern}
+                 WHERE ({is_encrypted} OR COALESCE(edited_content, content) ILIKE {pattern})
                  ORDER BY created_at DESC
-                 LIMIT {limit}"
+                 LIMIT {fetch_limit}"
             )
             .select()
             .await
             .unwrap_or_default();
 
+            let needle = q.to_lowercase();
             let items: Vec<Value> = rows
                 .into_iter()
-                .map(|r| {
-                    json!({
+                .filter_map(|r| {
+                    let content = cipher.decrypt(&r.try_get::<String>("content").unwrap_or_default());
+                    if cipher.is_enabled() && !needle.is_empty() && !content.to_lowercase().contains(&needle) {
+                        return None;
+                    }
+                    Some(json!({
                         "id": r.try_get::<String>("id").unwrap_or_default(),
                         "username": r.try_get::<String>("username").unwrap_or_default(),
-                        "content": r.try_get::<String>("content").unwrap_or_default(),
+                        "content": content,
                         "created_at": r.try_get::<i64>("created_at").unwrap_or(0),
-                    })
+                    }))
                 })
+                .take(limit as usize)
                 .collect();
             json!({ "messages": items })
         }
@@ -191,7 +204,12 @@ async fn execute_tool(name: &str, args_json: &str) -> Value {
     }
 }
 
-pub async fn send_message(ai: &AiClient, user_id: &str, user_message: &str) -> laravel::Result<String> {
+pub async fn send_message(
+    ai: &AiClient,
+    cipher: &DataCipher,
+    user_id: &str,
+    user_message: &str,
+) -> laravel::Result<String> {
     if !ai.is_configured() {
         return Ok("AI_LLM_API_KEY belum dikonfigurasi.".to_string());
     }
@@ -236,7 +254,7 @@ pub async fn send_message(ai: &AiClient, user_id: &str, user_message: &str) -> l
         }));
 
         for tc in resp.tool_calls {
-            let result = execute_tool(&tc.name, &tc.arguments).await;
+            let result = execute_tool(cipher, &tc.name, &tc.arguments).await;
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": tc.id,

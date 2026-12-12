@@ -15,6 +15,7 @@ use crate::moderation::eligibility::{
     is_nickname_only_violation,
 };
 use crate::moderation::policy::USERNAME_SYSTEM_PROMPT;
+use crate::support::crypto::DataCipher;
 use crate::support::lenient_json::extract_lenient_json;
 
 const MAX_ATTEMPTS: i32 = 5;
@@ -104,6 +105,7 @@ enum NicknameOutcome {
 pub async fn run_once(
     cfg: &GmwConfig,
     ai: &AiClient,
+    cipher: &DataCipher,
     discord: &DiscordState,
     enforcer: &EnforcerState,
 ) -> laravel::Result<()> {
@@ -177,8 +179,8 @@ pub async fn run_once(
         let thread_id: Option<String> = row.try_get("thread_id").ok().flatten();
         let user_id: String = row.try_get("user_id")?;
         let username: Option<String> = row.try_get("username").ok().flatten();
-        let content: String = row.try_get("content").unwrap_or_default();
-        let edited_content: Option<String> = row.try_get("edited_content").ok().flatten();
+        let content: String = cipher.decrypt(&row.try_get::<String>("content").unwrap_or_default());
+        let edited_content: Option<String> = cipher.decrypt_opt(row.try_get("edited_content").ok().flatten());
         let deleted_at: Option<i64> = row.try_get("deleted_at").ok().flatten();
         let metadata_str: Option<String> = row.try_get("metadata").ok().flatten();
         let metadata = metadata_str
@@ -203,7 +205,7 @@ pub async fn run_once(
             .unwrap_or_default();
         let evidence_json: Option<String> = row.try_get::<Option<String>>("evidence_json").ok().flatten();
         let policy_version: Option<String> = row.try_get::<Option<String>>("policy_version").ok().flatten();
-        let analysis: String = row.try_get("analysis").unwrap_or_default();
+        let analysis: String = cipher.decrypt(&row.try_get::<String>("analysis").unwrap_or_default());
         let attempts: i32 = row.try_get("auto_delete_attempts").unwrap_or(0);
 
         let audit = ActionAudit {

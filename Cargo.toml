@@ -29,6 +29,7 @@ regex = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 ab_glyph = "0.2"
+aes-gcm = "0.10"
 
 [profile.dev]
 debug = "line-tables-only"

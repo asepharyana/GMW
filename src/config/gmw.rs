@@ -37,6 +37,7 @@ pub struct GmwConfig {
     pub webserver_host: String,
     pub webserver_port: u16,
     pub mutation_token: String,
+    pub data_encryption_key: Option<String>,
     pub webhook_urls: Vec<String>,
 
     // Backlog sync
@@ -229,6 +230,7 @@ impl GmwConfig {
             webserver_host: str_or("WEBSERVER_HOST", "127.0.0.1"),
             webserver_port,
             mutation_token,
+            data_encryption_key: opt_non_empty("DATA_ENCRYPTION_KEY"),
             webhook_urls: split_vec("WEBHOOK_URLS", ""),
             backlog_sync_hours: parse_u64("BACKLOG_SYNC_HOURS", 24)?,
             backlog_sync_batch_size: parse_usize("BACKLOG_SYNC_BATCH_SIZE", 100)?.min(100),
