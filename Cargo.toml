@@ -28,15 +28,15 @@ tracing = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
 futures-util = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
-base64 = "0.22"
+base64 = "0.23"
 prometheus = "0.14"
 moka = { version = "0.12", features = ["future"] }
-md-5 = "0.10"
+md-5 = "0.11"
 regex = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 ab_glyph = "0.2"
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 
 [profile.dev]
 debug = "line-tables-only"
