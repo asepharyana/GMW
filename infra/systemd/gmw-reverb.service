@@ -1,0 +1,25 @@
+[Unit]
+Description=GMW Reverb — WebSocket Server
+After=network-online.target gmw.service
+Wants=gmw.service
+Requires=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/gmw/current
+ExecStart=/usr/local/bin/bws-exec gmw /opt/gmw/current/gmw reverb:start
+Restart=always
+RestartSec=5
+
+User=gmw
+Group=gmw
+
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+MemoryMax=128M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

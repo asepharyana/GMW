@@ -1,0 +1,350 @@
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use laravel::db;
+use serenity::all::{ChannelId, GuildId, Message, MessageId, MessageUpdateEvent};
+use serenity::client::Context;
+
+use crate::config::gmw::GmwConfig;
+use crate::discord::metadata::{
+    build_message_metadata, embed_evidence_signature, extract_embeds_json, get_display_content,
+    resolve_message_location,
+};
+use crate::events::{MessageCreated, MessageDeleted, MessageUpdated};
+use crate::jobs::attachment_upload::process_attachment_upload;
+use crate::support::metrics::MESSAGES_CAPTURED_TOTAL;
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn should_capture_location(
+    cfg: &GmwConfig,
+    guild_id: Option<GuildId>,
+    channel_id: &str,
+    thread_id: Option<&str>,
+) -> bool {
+    let Some(gid) = guild_id else {
+        return false;
+    };
+    let gid_str = gid.to_string();
+
+    if cfg.excluded_channel_ids.contains(channel_id) {
+        return false;
+    }
+    if let Some(tid) = thread_id
+        && cfg.excluded_thread_ids.contains(tid)
+    {
+        return false;
+    }
+
+    let targets = if !cfg.effective_monitor_guild_ids.is_empty() {
+        cfg.effective_monitor_guild_ids.as_slice()
+    } else if let Some(ref g) = cfg.effective_text_guild_id {
+        std::slice::from_ref(g)
+    } else {
+        return false;
+    };
+
+    if !targets.iter().any(|t| t == &gid_str) {
+        return false;
+    }
+    if let Some(ref target_channel) = cfg.text_channel_id
+        && channel_id != target_channel
+        && thread_id != Some(target_channel.as_str())
+    {
+        return false;
+    }
+
+    true
+}
+
+pub fn is_bot_excluded(cfg: &GmwConfig, is_bot: bool, channel_id: &str) -> bool {
+    is_bot && cfg.bot_excluded_channel_ids.contains(channel_id)
+}
+
+pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, msg: &Message) {
+    let loc = resolve_message_location(ctx, msg);
+    if !should_capture_location(cfg, msg.guild_id, &loc.channel_id, loc.thread_id.as_deref()) {
+        return;
+    }
+    if is_bot_excluded(cfg, msg.author.bot, &loc.channel_id) {
+        return;
+    }
+
+    let guild_id = match msg.guild_id {
+        Some(g) => g.to_string(),
+        None => return,
+    };
+    let msg_id = msg.id.to_string();
+    let user_id = msg.author.id.to_string();
+    let username = msg.author.name.clone();
+    let avatar_url = msg.author.avatar_url();
+    let content = get_display_content(msg);
+    let created_at = msg.timestamp.unix_timestamp() * 1000;
+    let metadata_str = build_message_metadata(ctx, msg).to_string();
+
+    let (is_reply, is_forward, is_crosspost, ref_msg_id, ref_ch_id, ref_guild_id) =
+        if let Some(ref r) = msg.message_reference {
+            let is_fwd = !msg.message_snapshots.is_empty();
+            (
+                if is_fwd { None } else { Some(true) },
+                if is_fwd { Some(true) } else { None },
+                None::<bool>,
+                r.message_id.map(|id| id.to_string()),
+                Some(r.channel_id.to_string()),
+                r.guild_id.map(|id| id.to_string()),
+            )
+        } else {
+            (None, None, None, None, None, None)
+        };
+
+    let attachments: Vec<_> = msg
+        .attachments
+        .iter()
+        .map(|a| {
+            (
+                a.id.to_string(),
+                a.filename.clone(),
+                a.size as i32,
+                a.content_type
+                    .clone()
+                    .unwrap_or_else(|| "application/octet-stream".to_string()),
+                a.url.clone(),
+            )
+        })
+        .collect();
+
+    let tx_res = db::transaction(async |_tx| {
+        let inserted = db::query!(
+            "INSERT INTO messages (
+                id, guild_id, channel_id, thread_id, user_id, username, avatar_url,
+                content, created_at, type, is_reply, is_forward, is_crosspost,
+                reference_message_id, reference_channel_id, reference_guild_id, metadata
+             ) VALUES (
+                {msg_id}, {guild_id}, {loc.channel_id}, {loc.thread_id}, {user_id}, {username}, {avatar_url},
+                {content}, {created_at}, 'text', {is_reply}, {is_forward}, {is_crosspost},
+                {ref_msg_id}, {ref_ch_id}, {ref_guild_id}, {metadata_str}
+             ) ON CONFLICT (id) DO NOTHING"
+        )
+        .insert()
+        .await?;
+
+        if inserted.rows_affected() == 0 {
+            return Ok(false);
+        }
+
+        let att_created_at = now_ms();
+        for (att_id, filename, size, content_type, discord_url) in &attachments {
+            db::query!(
+                "INSERT INTO attachments (
+                    id, message_id, guild_id, channel_id, thread_id, user_id,
+                    filename, size, type, discord_url, upload_status, created_at
+                 ) VALUES (
+                    {att_id}, {msg_id}, {guild_id}, {loc.channel_id}, {loc.thread_id}, {user_id},
+                    {filename}, {size}, {content_type}, {discord_url}, 'pending', {att_created_at}
+                 ) ON CONFLICT (id) DO NOTHING"
+            )
+            .insert()
+            .await?;
+        }
+
+        Ok(true)
+    })
+    .await;
+
+    match tx_res {
+        Ok(true) => {
+            MESSAGES_CAPTURED_TOTAL.inc();
+            if let Err(err) = (MessageCreated {
+                id: msg_id.clone(),
+                guild_id,
+                channel_id: loc.channel_id,
+                thread_id: loc.thread_id,
+                user_id,
+                username,
+                created_at,
+            })
+            .dispatch()
+            .await
+            {
+                tracing::warn!(%msg_id, %err, "Failed to broadcast message_created");
+            }
+
+            let http = Arc::clone(&ctx.http);
+            for (att_id, filename, _size, content_type, discord_url) in attachments {
+                let cfg_clone = cfg.clone();
+                let http_clone = Arc::clone(&http);
+                let ch_id = msg.channel_id;
+                let m_id = msg.id;
+                laravel::task::spawn(async move {
+                    process_attachment_upload(
+                        &cfg_clone,
+                        http_clone,
+                        att_id,
+                        ch_id,
+                        m_id,
+                        discord_url,
+                        filename,
+                        content_type,
+                    )
+                    .await;
+                });
+            }
+        }
+        Ok(false) => {}
+        Err(err) => {
+            tracing::error!(%msg_id, %err, "Failed to persist captured message");
+        }
+    }
+}
+
+pub async fn handle_message_update(
+    ctx: &Context,
+    cfg: &GmwConfig,
+    event: &MessageUpdateEvent,
+    new_msg: Option<&Message>,
+) {
+    let Some(msg) = new_msg else {
+        return;
+    };
+    let loc = resolve_message_location(ctx, msg);
+    if !should_capture_location(cfg, msg.guild_id, &loc.channel_id, loc.thread_id.as_deref()) {
+        return;
+    }
+    if is_bot_excluded(cfg, msg.author.bot, &loc.channel_id) {
+        return;
+    }
+
+    let msg_id = event.id.to_string();
+    let existing = match db::query!("SELECT content, edited_content, metadata FROM messages WHERE id = {msg_id}")
+        .select_one()
+        .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            handle_message_create(ctx, cfg, msg).await;
+            return;
+        }
+        Err(err) => {
+            tracing::error!(%msg_id, %err, "Failed to query message for update");
+            return;
+        }
+    };
+
+    let old_content: String = existing
+        .try_get::<Option<String>>("edited_content")
+        .ok()
+        .flatten()
+        .or_else(|| existing.try_get::<String>("content").ok())
+        .unwrap_or_default();
+    let new_content = get_display_content(msg);
+
+    let existing_meta_str: String = existing
+        .try_get::<Option<String>>("metadata")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let existing_meta: serde_json::Value = serde_json::from_str(&existing_meta_str).unwrap_or_default();
+    let existing_embeds = existing_meta
+        .get("embeds")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let new_embeds = extract_embeds_json(msg);
+
+    if new_content == old_content && embed_evidence_signature(&new_embeds) == embed_evidence_signature(&existing_embeds)
+    {
+        return;
+    }
+
+    let edited_at = now_ms();
+    let refreshed_metadata = build_message_metadata(ctx, msg).to_string();
+
+    if !old_content.is_empty()
+        && let Err(err) = db::query!(
+            "INSERT INTO message_edits (message_id, old_content, edited_at)
+             VALUES ({msg_id}, {old_content}, {edited_at})"
+        )
+        .insert()
+        .await
+    {
+        tracing::error!(%msg_id, %err, "Failed to save message edit history");
+    }
+
+    if let Err(err) = db::query!(
+        "UPDATE messages
+         SET edited_content = {new_content},
+             edited_at = {edited_at},
+             metadata = {refreshed_metadata},
+             type = 'edited',
+             ai_status = 'pending',
+             ai_moderation_flags = NULL,
+             ai_moderation_score = NULL,
+             ai_analysis = NULL,
+             ai_categories = NULL,
+             ai_confidence = NULL,
+             ai_analyzed_at = NULL,
+             ai_error = NULL
+         WHERE id = {msg_id}"
+    )
+    .update()
+    .await
+    {
+        tracing::error!(%msg_id, %err, "Failed to update edited message");
+        return;
+    }
+
+    if let Err(err) = (MessageUpdated {
+        id: msg_id.clone(),
+        edited_content: new_content,
+        edited_at,
+        ai_status: "pending".to_string(),
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(%msg_id, %err, "Failed to broadcast message_updated");
+    }
+}
+
+pub async fn handle_message_delete(
+    cfg: &GmwConfig,
+    channel_id: ChannelId,
+    deleted_message_id: MessageId,
+    guild_id: Option<GuildId>,
+) {
+    let ch_str = channel_id.to_string();
+    if !should_capture_location(cfg, guild_id, &ch_str, None) {
+        return;
+    }
+
+    let msg_id = deleted_message_id.to_string();
+    let deleted_at = now_ms();
+    match db::query!(
+        "UPDATE messages SET deleted_at = {deleted_at}, type = 'deleted'
+         WHERE id = {msg_id} AND deleted_at IS NULL"
+    )
+    .update()
+    .await
+    {
+        Ok(affected) if affected > 0 => {
+            if let Err(err) = (MessageDeleted {
+                id: msg_id.clone(),
+                deleted_at,
+            })
+            .dispatch()
+            .await
+            {
+                tracing::warn!(%msg_id, %err, "Failed to broadcast message_deleted");
+            }
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::error!(%msg_id, %err, "Failed to mark message deleted");
+        }
+    }
+}

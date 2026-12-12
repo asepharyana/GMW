@@ -1,0 +1,99 @@
+use laravel::context::Context as LaravelContext;
+use serenity::all::{
+    ChannelId, Context, Event, EventHandler, GuildId, Message, MessageId, MessageUpdateEvent, RawEventHandler, Ready,
+    ResumedEvent, ShardStageUpdateEvent,
+};
+use serenity::async_trait;
+use serenity::gateway::ConnectionStage;
+
+use crate::config::gmw::GmwConfig;
+use crate::discord::DiscordState;
+use crate::discord::capture::{handle_message_create, handle_message_delete, handle_message_update};
+use crate::discord::health::GatewayHealthTracker;
+
+pub struct GmwDiscordHandler {
+    pub laravel_ctx: LaravelContext,
+    pub config: GmwConfig,
+    pub state: DiscordState,
+}
+
+#[async_trait]
+impl EventHandler for GmwDiscordHandler {
+    async fn ready(&self, ctx: Context, ready: Ready) {
+        self.state.health.set_cache(ctx.cache.clone()).await;
+        self.state.health.mark_ready().await;
+        self.state.set_ready_info(ctx.cache.clone(), ready.user.id).await;
+        tracing::info!(user = %ready.user.name, "Discord bot connected and ready");
+    }
+
+    async fn resume(&self, _ctx: Context, _: ResumedEvent) {
+        self.state.health.mark_ready().await;
+        tracing::info!("Discord gateway session resumed");
+    }
+
+    async fn shard_stage_update(&self, _ctx: Context, event: ShardStageUpdateEvent) {
+        match event.new {
+            ConnectionStage::Connected => self.state.health.mark_ready().await,
+            ConnectionStage::Connecting | ConnectionStage::Resuming | ConnectionStage::Identifying => {
+                self.state.health.mark_reconnecting().await;
+            }
+            ConnectionStage::Disconnected | ConnectionStage::Handshake => {
+                self.state
+                    .health
+                    .mark_disconnected(0, format!("stage: {:?}", event.new))
+                    .await;
+            }
+            _ => {}
+        }
+    }
+
+    async fn message(&self, ctx: Context, msg: Message) {
+        self.laravel_ctx
+            .clone()
+            .scope(async {
+                handle_message_create(&ctx, &self.config, &msg).await;
+            })
+            .await;
+    }
+
+    async fn message_update(
+        &self,
+        ctx: Context,
+        _old_if_available: Option<Message>,
+        new: Option<Message>,
+        event: MessageUpdateEvent,
+    ) {
+        self.laravel_ctx
+            .clone()
+            .scope(async {
+                handle_message_update(&ctx, &self.config, &event, new.as_ref()).await;
+            })
+            .await;
+    }
+
+    async fn message_delete(
+        &self,
+        _ctx: Context,
+        channel_id: ChannelId,
+        deleted_message_id: MessageId,
+        guild_id: Option<GuildId>,
+    ) {
+        self.laravel_ctx
+            .clone()
+            .scope(async {
+                handle_message_delete(&self.config, channel_id, deleted_message_id, guild_id).await;
+            })
+            .await;
+    }
+}
+
+pub struct PacketTracker {
+    pub health: GatewayHealthTracker,
+}
+
+#[async_trait]
+impl RawEventHandler for PacketTracker {
+    async fn raw_event(&self, _ctx: Context, _ev: Event) {
+        self.health.mark_packet().await;
+    }
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=GMW — Laravel for Rust + Serenity Discord Bot + Inertia Dashboard
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/gmw/current
+ExecStart=/usr/local/bin/bws-exec gmw /opt/gmw/current/gmw
+Restart=always
+RestartSec=10
+
+User=gmw
+Group=gmw
+
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+MemoryMax=512M
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

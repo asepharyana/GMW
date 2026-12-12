@@ -1,0 +1,321 @@
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::moderation::policy::POLICY_VERSION;
+use crate::support::lenient_json::extract_lenient_json;
+
+pub const SEPARATED_ANALYSIS_FLAG: &str = "analysis_separated";
+pub const NAME_ONLY_CATEGORIES: &[&str] = &["offensive_nickname", "offensive_username"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictAction {
+    Clean,
+    DeleteMessage,
+    ResetNickname,
+}
+
+impl VerdictAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::DeleteMessage => "delete_message",
+            Self::ResetNickname => "reset_nickname",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictStatus {
+    Clean,
+    Deleted,
+    Error,
+}
+
+impl VerdictStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Deleted => "deleted",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedVerdict {
+    pub message_id: String,
+    pub status: VerdictStatus,
+    pub action: VerdictAction,
+    pub reason: Option<String>,
+    pub flags: Vec<String>,
+    pub categories: Vec<String>,
+    pub confidence: f64,
+    pub score: f64,
+    pub analysis: String,
+    pub evidence: Vec<String>,
+    pub policy_version: String,
+    pub per_message_error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParseBatchResult {
+    pub verdicts: Vec<ParsedVerdict>,
+    pub missing: Vec<String>,
+    pub batch_failed: bool,
+    pub batch_error: Option<String>,
+}
+
+pub fn action_for_categories(categories: &[String], status: &str) -> VerdictAction {
+    if status == "error" {
+        return VerdictAction::Clean;
+    }
+    let non_empty: Vec<&str> = categories.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+
+    if !non_empty.is_empty() && non_empty.iter().all(|cat| NAME_ONLY_CATEGORIES.contains(cat)) {
+        return VerdictAction::ResetNickname;
+    }
+
+    if status == "deleted" {
+        VerdictAction::DeleteMessage
+    } else {
+        VerdictAction::Clean
+    }
+}
+
+pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchResult {
+    let Some(json_val) = extract_lenient_json(raw) else {
+        return ParseBatchResult {
+            verdicts: Vec::new(),
+            missing: expected_ids.to_vec(),
+            batch_failed: true,
+            batch_error: Some("Model response is not valid JSON".to_string()),
+        };
+    };
+
+    let items = if let Some(arr) = json_val.as_array() {
+        arr.clone()
+    } else if let Some(arr) = json_val.get("verdicts").and_then(Value::as_array) {
+        arr.clone()
+    } else {
+        return ParseBatchResult {
+            verdicts: Vec::new(),
+            missing: expected_ids.to_vec(),
+            batch_failed: true,
+            batch_error: Some("Model JSON has no verdicts array".to_string()),
+        };
+    };
+
+    let expected_set: HashSet<&str> = expected_ids.iter().map(String::as_str).collect();
+    let mut seen = HashSet::new();
+    let mut verdicts = Vec::new();
+
+    for item in items {
+        let Some(msg_id) = item
+            .get("message_id")
+            .or_else(|| item.get("messageId"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        if !expected_set.contains(msg_id) || !seen.insert(msg_id.to_string()) {
+            continue;
+        }
+
+        let raw_status = item
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("error")
+            .trim()
+            .to_lowercase();
+
+        let status = match raw_status.as_str() {
+            "clean" => VerdictStatus::Clean,
+            "deleted" => VerdictStatus::Deleted,
+            _ => VerdictStatus::Error,
+        };
+
+        let categories = extract_string_array(item.get("categories"));
+        let flags = extract_string_array(item.get("flags"));
+        let effective = if !categories.is_empty() { &categories } else { &flags };
+        let action = action_for_categories(effective, status.as_str());
+
+        let confidence = item
+            .get("confidence")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        let score = item
+            .get("score")
+            .and_then(Value::as_f64)
+            .unwrap_or(confidence)
+            .clamp(0.0, 1.0);
+
+        let reason = item
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                if status == VerdictStatus::Deleted {
+                    Some("Melanggar aturan server".to_string())
+                } else {
+                    None
+                }
+            });
+
+        let analysis = item
+            .get("analysis")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        let evidence = extract_string_array(item.get("evidence"));
+
+        verdicts.push(ParsedVerdict {
+            message_id: msg_id.to_string(),
+            status,
+            action,
+            reason,
+            flags,
+            categories,
+            confidence,
+            score,
+            analysis,
+            evidence,
+            policy_version: POLICY_VERSION.to_string(),
+            per_message_error: if status == VerdictStatus::Error {
+                Some("Invalid or missing status".to_string())
+            } else {
+                None
+            },
+        });
+    }
+
+    let missing: Vec<String> = expected_ids
+        .iter()
+        .filter(|id| !seen.contains(id.as_str()))
+        .cloned()
+        .collect();
+
+    ParseBatchResult {
+        verdicts,
+        missing,
+        batch_failed: false,
+        batch_error: None,
+    }
+}
+
+pub fn merge_analysis_results(messages: ParseBatchResult, nicknames: ParseBatchResult) -> ParseBatchResult {
+    let names_by_id: HashMap<String, ParsedVerdict> = nicknames
+        .verdicts
+        .into_iter()
+        .map(|v| (v.message_id.clone(), v))
+        .collect();
+    let mut missing: HashSet<String> = messages.missing.into_iter().chain(nicknames.missing).collect();
+    let mut verdicts = Vec::new();
+
+    for message in messages.verdicts {
+        let Some(nickname) = names_by_id.get(&message.message_id) else {
+            missing.insert(message.message_id);
+            continue;
+        };
+        if missing.contains(&message.message_id) {
+            continue;
+        }
+        if message.status == VerdictStatus::Error || nickname.status == VerdictStatus::Error {
+            verdicts.push(if message.status == VerdictStatus::Error {
+                message
+            } else {
+                nickname.clone()
+            });
+            continue;
+        }
+
+        let mut categories: Vec<String> = message
+            .categories
+            .iter()
+            .filter(|c| !NAME_ONLY_CATEGORIES.contains(&c.as_str()))
+            .cloned()
+            .collect();
+
+        if message.status == VerdictStatus::Deleted && categories.is_empty() {
+            missing.insert(message.message_id);
+            continue;
+        }
+
+        let name_deleted = nickname.status == VerdictStatus::Deleted;
+        let message_deleted = message.status == VerdictStatus::Deleted;
+        if name_deleted {
+            categories.push("offensive_nickname".to_string());
+        }
+
+        let status = if message_deleted || name_deleted {
+            VerdictStatus::Deleted
+        } else {
+            VerdictStatus::Clean
+        };
+        let action = action_for_categories(&categories, status.as_str());
+
+        let mut flags: Vec<String> = message
+            .flags
+            .iter()
+            .filter(|f| !NAME_ONLY_CATEGORIES.contains(&f.as_str()) && !f.starts_with("analysis_"))
+            .cloned()
+            .collect();
+        if name_deleted {
+            flags.push("offensive_nickname".to_string());
+        }
+        flags.push(SEPARATED_ANALYSIS_FLAG.to_string());
+
+        let primary = if message_deleted {
+            &message
+        } else if name_deleted {
+            nickname
+        } else {
+            &message
+        };
+
+        verdicts.push(ParsedVerdict {
+            message_id: message.message_id.clone(),
+            status,
+            action,
+            reason: primary.reason.clone(),
+            flags,
+            categories,
+            confidence: primary.confidence,
+            score: primary.score,
+            analysis: format!("Pesan: {}\nNickname: {}", message.analysis, nickname.analysis),
+            evidence: primary.evidence.clone(),
+            policy_version: primary.policy_version.clone(),
+            per_message_error: None,
+        });
+    }
+
+    ParseBatchResult {
+        verdicts,
+        missing: missing.into_iter().collect(),
+        batch_failed: messages.batch_failed || nicknames.batch_failed,
+        batch_error: messages.batch_error.or(nicknames.batch_error),
+    }
+}
+
+fn extract_string_array(val: Option<&Value>) -> Vec<String> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
