@@ -1,3 +1,12 @@
+## [1.19.2](https://github.com/MythEclipse/GMW/compare/v1.19.1...v1.19.2) (2026-12-12)
+
+## [1.19.1](https://github.com/MythEclipse/GMW/compare/v1.19.0...v1.19.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **worker:** log when moderation runs without context or images ([660ff7e](https://github.com/MythEclipse/GMW/commit/660ff7eb2d2c1bd08cd610620f2516542493bc89))
+
 # [1.19.0](https://github.com/MythEclipse/GMW/compare/v1.18.0...v1.19.0) (2026-12-12)
 
 
