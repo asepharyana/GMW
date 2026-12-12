@@ -159,7 +159,7 @@ async fn query_verdicts(q: &VerdictsQuery) -> Value {
                 "message_id": r.try_get::<String>("message_id").unwrap_or_default(),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
                 "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
-                "confidence": r.try_get::<f32>("confidence").unwrap_or(0.0),
+                "confidence": r.try_get::<f64>("confidence").unwrap_or(0.0),
                 "action": r.try_get::<Option<String>>("action").ok().flatten(),
                 "categories": cats,
                 "created_at": r.try_get::<i64>("created_at").unwrap_or(0),

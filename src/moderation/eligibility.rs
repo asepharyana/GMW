@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::config::gmw::GmwConfig;
-use crate::moderation::parser::{VerdictAction, action_for_categories};
+use crate::moderation::parser::{SPLIT_MESSAGE_BYPASS_FLAG, VerdictAction, action_for_categories};
 
 const NICKNAME_FLAGS: &[&str] = &["offensive_username", "offensive_nickname"];
 const INSULT_TERMS: &[&str] = &[
@@ -90,6 +90,9 @@ fn nickname_carries_insult(msg: &EligibilityMessage) -> bool {
 }
 
 pub fn is_nickname_only_violation(msg: &EligibilityMessage, verdict: &EligibilityVerdict) -> bool {
+    if verdict.flags.iter().any(|f| f == SPLIT_MESSAGE_BYPASS_FLAG) {
+        return false;
+    }
     let cats = effective_categories(verdict);
     if action_for_categories(&cats, &verdict.status) == VerdictAction::ResetNickname && !body_carries_insult(msg) {
         return true;

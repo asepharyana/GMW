@@ -188,7 +188,7 @@ pub async fn insights(request: Request) -> Json<Value> {
                 "channelId": r.try_get::<String>("channel_id").unwrap_or_default(),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
                 "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
-                "confidence": r.try_get::<f32>("confidence").unwrap_or(0.0),
+                "confidence": r.try_get::<f64>("confidence").unwrap_or(0.0),
                 "createdAt": r.try_get::<i64>("created_at").unwrap_or(0),
             })
         })

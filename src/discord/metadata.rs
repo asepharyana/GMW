@@ -105,6 +105,12 @@ pub fn build_message_metadata(ctx: &Context, msg: &Message) -> Value {
         }
     }
 
+    if member_roles.is_empty()
+        && let Some(ref member) = msg.member
+    {
+        member_roles = member.roles.iter().map(|r| r.to_string()).collect();
+    }
+
     if member_display_name.is_none() {
         member_display_name = msg
             .member

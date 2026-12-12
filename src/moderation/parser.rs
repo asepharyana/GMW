@@ -7,6 +7,7 @@ use crate::moderation::policy::POLICY_VERSION;
 use crate::support::lenient_json::extract_lenient_json;
 
 pub const SEPARATED_ANALYSIS_FLAG: &str = "analysis_separated";
+pub const SPLIT_MESSAGE_BYPASS_FLAG: &str = "split_message_bypass";
 pub const NAME_ONLY_CATEGORIES: &[&str] = &["offensive_nickname", "offensive_username"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +58,7 @@ pub struct ParsedVerdict {
     pub score: f64,
     pub analysis: String,
     pub evidence: Vec<String>,
+    pub related_message_ids: Vec<String>,
     pub policy_version: String,
     pub per_message_error: Option<String>,
 }
@@ -179,6 +181,14 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
             .to_string();
 
         let evidence = extract_string_array(item.get("evidence"));
+        let mut related_seen = HashSet::new();
+        let related_message_ids: Vec<String> = extract_string_array(
+            item.get("related_message_ids")
+                .or_else(|| item.get("relatedMessageIds")),
+        )
+        .into_iter()
+        .filter(|id| id != msg_id && related_seen.insert(id.clone()))
+        .collect();
 
         verdicts.push(ParsedVerdict {
             message_id: msg_id.to_string(),
@@ -191,6 +201,7 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
             score,
             analysis,
             evidence,
+            related_message_ids,
             policy_version: POLICY_VERSION.to_string(),
             per_message_error: if status == VerdictStatus::Error {
                 Some("Invalid or missing status".to_string())
@@ -295,6 +306,7 @@ pub fn merge_analysis_results(messages: ParseBatchResult, nicknames: ParseBatchR
             score: primary.score,
             analysis: format!("Pesan: {}\nNickname: {}", message.analysis, nickname.analysis),
             evidence: primary.evidence.clone(),
+            related_message_ids: message.related_message_ids.clone(),
             policy_version: primary.policy_version.clone(),
             per_message_error: None,
         });

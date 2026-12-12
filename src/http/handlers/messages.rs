@@ -163,7 +163,7 @@ async fn query_messages(cfg: &GmwConfig, q: &MessagesListQuery) -> Value {
                 "ai_status": r.try_get::<String>("ai_status").unwrap_or_else(|_| "pending".to_string()),
                 "verdict_status": r.try_get::<Option<String>>("verdict_status").ok().flatten(),
                 "verdict_reason": r.try_get::<Option<String>>("verdict_reason").ok().flatten(),
-                "verdict_confidence": r.try_get::<Option<f32>>("verdict_confidence").ok().flatten(),
+                "verdict_confidence": r.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
                 "verdict_categories": cats,
             }))
         })
@@ -264,6 +264,6 @@ pub async fn show(Params(id): Params<String>) -> laravel::Result<Json<Value>> {
         "verdict_status": row.try_get::<Option<String>>("verdict_status").ok().flatten(),
         "verdict_reason": row.try_get::<Option<String>>("verdict_reason").ok().flatten(),
         "verdict_analysis": row.try_get::<Option<String>>("verdict_analysis").ok().flatten(),
-        "verdict_confidence": row.try_get::<Option<f32>>("verdict_confidence").ok().flatten(),
+        "verdict_confidence": row.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
     })))
 }

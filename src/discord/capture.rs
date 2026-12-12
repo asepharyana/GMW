@@ -208,8 +208,27 @@ pub async fn handle_message_update(
     event: &MessageUpdateEvent,
     new_msg: Option<&Message>,
 ) {
-    let Some(msg) = new_msg else {
-        return;
+    let fetched_msg;
+    let msg = match new_msg {
+        Some(m) => m,
+        None => {
+            if !should_capture_location(cfg, event.guild_id, &event.channel_id.to_string(), None) {
+                return;
+            }
+            match ctx.http.get_message(event.channel_id, event.id).await {
+                Ok(mut m) => {
+                    if m.guild_id.is_none() {
+                        m.guild_id = event.guild_id;
+                    }
+                    fetched_msg = m;
+                    &fetched_msg
+                }
+                Err(err) => {
+                    tracing::debug!(msg_id = %event.id, %err, "Failed to fetch uncached updated message");
+                    return;
+                }
+            }
+        }
     };
     let loc = resolve_message_location(ctx, msg);
     if !should_capture_location(cfg, msg.guild_id, &loc.channel_id, loc.thread_id.as_deref()) {
@@ -282,6 +301,10 @@ pub async fn handle_message_update(
              metadata = {refreshed_metadata},
              type = 'edited',
              ai_status = 'pending',
+             ready_for_work_at = (extract(epoch from now()) * 1000)::bigint,
+             worker_id = NULL,
+             lease_until = NULL,
+             attempts = 0,
              ai_moderation_flags = NULL,
              ai_moderation_score = NULL,
              ai_analysis = NULL,

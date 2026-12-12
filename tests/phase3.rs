@@ -125,3 +125,117 @@ fn chatbot_tools_and_app_boot_cleanly() {
     assert!(tool_catalog().contains("get_server_stats"));
     let _app = app::testing::create();
 }
+
+#[test]
+fn enforcer_nickname_fallbacks_and_permission_guards() {
+    use app::moderation::enforcer::{
+        display_name_fallbacks, is_permanent_permission_discord_error, parse_offensive_flag,
+    };
+
+    let names = display_name_fallbacks(Some("DICKYNSON."), Some("iqbalnetwork"), Some("DICKYNSON."));
+    assert_eq!(names, vec!["DICKYNSON.".to_string(), "iqbalnetwork".to_string()]);
+
+    assert_eq!(
+        parse_offensive_flag(r#"{"offensive": false, "reason": "true statement"}"#),
+        Some(false)
+    );
+    assert_eq!(parse_offensive_flag(r#"{"is_offensive": "true"}"#), Some(true));
+    assert_eq!(parse_offensive_flag("not json"), None);
+
+    assert!(is_permanent_permission_discord_error("Missing Permissions (50013)"));
+    assert!(is_permanent_permission_discord_error("50001 Missing Access"));
+    assert!(!is_permanent_permission_discord_error("429 Too Many Requests"));
+}
+
+#[test]
+fn multi_message_sequences_and_split_bypass_guards() {
+    use app::moderation::eligibility::{EligibilityMessage, EligibilityVerdict, is_nickname_only_violation};
+    use app::moderation::parser::{SPLIT_MESSAGE_BYPASS_FLAG, parse_batch_response};
+    use app::moderation::worker::{SequenceMessage, build_multi_message_sequences};
+    use serde_json::json;
+
+    let msgs = vec![
+        SequenceMessage {
+            id: "1".into(),
+            channel_id: "ch1".into(),
+            thread_id: None,
+            author_id: "u1".into(),
+            username: "user1".into(),
+            content: "k".into(),
+            created_at: 1000,
+            is_active: false,
+        },
+        SequenceMessage {
+            id: "2".into(),
+            channel_id: "ch1".into(),
+            thread_id: None,
+            author_id: "u1".into(),
+            username: "user1".into(),
+            content: "o".into(),
+            created_at: 2000,
+            is_active: false,
+        },
+        SequenceMessage {
+            id: "3".into(),
+            channel_id: "ch1".into(),
+            thread_id: None,
+            author_id: "u1".into(),
+            username: "user1".into(),
+            content: "n".into(),
+            created_at: 3000,
+            is_active: true,
+        },
+        // Cross-author interruption
+        SequenceMessage {
+            id: "4".into(),
+            channel_id: "ch1".into(),
+            thread_id: None,
+            author_id: "u2".into(),
+            username: "user2".into(),
+            content: "hi".into(),
+            created_at: 4000,
+            is_active: false,
+        },
+        // Stale gap > 120s
+        SequenceMessage {
+            id: "5".into(),
+            channel_id: "ch1".into(),
+            thread_id: None,
+            author_id: "u1".into(),
+            username: "user1".into(),
+            content: "t".into(),
+            created_at: 200_000,
+            is_active: true,
+        },
+    ];
+
+    let seqs = build_multi_message_sequences(&msgs, 120_000);
+    assert_eq!(seqs.len(), 1);
+    assert_eq!(seqs[0].joined_compact, "kon");
+    assert_eq!(seqs[0].joined_spaced, "k o n");
+    assert_eq!(seqs[0].history_message_ids, vec!["1", "2"]);
+    assert_eq!(seqs[0].active_message_ids, vec!["3"]);
+
+    let raw = r#"[{"message_id":"3","status":"deleted","categories":["harassment"],"flags":["split_message_bypass"],"confidence":0.95,"reason":"split","related_message_ids":["1","2","3","1"]}]"#;
+    let parsed = parse_batch_response(raw, &["3".to_string()]);
+    assert_eq!(parsed.verdicts.len(), 1);
+    assert_eq!(parsed.verdicts[0].related_message_ids, vec!["1", "2"]);
+
+    let emsg = EligibilityMessage {
+        id: "3".into(),
+        guild_id: "g1".into(),
+        channel_id: "ch1".into(),
+        user_id: "u1".into(),
+        content: "n".into(),
+        edited_content: None,
+        metadata: Some(json!({"member": {"displayName": "anjing"}})),
+    };
+    let everdict = EligibilityVerdict {
+        status: "deleted".into(),
+        confidence: 0.95,
+        categories: vec!["offensive_nickname".into()],
+        flags: vec![SPLIT_MESSAGE_BYPASS_FLAG.into()],
+        analysis: String::new(),
+    };
+    assert!(!is_nickname_only_violation(&emsg, &everdict));
+}

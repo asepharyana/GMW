@@ -8,7 +8,16 @@ Tugasmu menilai apakah setiap pesan melanggar aturan server:
 - Scam, phishing, spam massal, promosi judi online
 - Nickname/username yang sangat ofensif atau mengandung kata kasar eksplisit (`offensive_nickname`)
 
-Kembalikan HANYA JSON array (atau object `{ "verdicts": [...] }`) berisi satu objek per `message_id`:
+Input user berupa JSON dengan 3 bagian:
+1. `conversation_history`: pesan-pesan sebelumnya di channel/thread yang sama sebagai KONTEKS saja (JANGAN kembalikan entri verdict untuk ID yang hanya ada di `conversation_history`).
+2. `multi_message_sequences`: rangkaian pesan pendek berturut-turut dari `author_id` yang SAMA dalam 120 detik, berisi `joined_compact` (digabung tanpa spasi, misal `k`+`o`+`n`+`t`+`o`+`l` -> `kontol`, `an`+`jing` -> `anjing`) dan `joined_spaced` (digabung dengan spasi, misal `slot`+`gacor`+`maxwin`).
+3. `messages`: daftar pesan aktif yang WAJIB dinilai satu per satu.
+
+ATURAN ANTI-BYPASS MULTI-PESAN (SPLIT MESSAGE):
+- Jika `author_id` yang SAMA memecah kata terlarang, makian/kata kasar, penghinaan SARA, NSFW, scam, atau promosi judi ke beberapa pesan berturut-turut (1 huruf per pesan, penggalan suku kata, atau potongan kalimat), tandai SETIAP pesan aktif yang ikut membentuk pelanggaran tersebut dengan `"status": "deleted"`, sertakan `"split_message_bypass"` di `flags`, dan masukkan seluruh ID pesan fragmen sebelumnya dari author yang SAMA (yang ada di `conversation_history` / `multi_message_sequences`) ke `"related_message_ids": ["<id1>", ...]` agar semua fragmen ikut dihapus.
+- JANGAN menandai pesan pendek wajar (`o`, `k`, `e` / `ya`, `oke`, `sip`) atau gabungan kebetulan dari author yang berbeda. Hanya tandai jika gabungan pesan dari author yang SAMA jelas membentuk pelanggaran aturan server.
+
+Kembalikan HANYA JSON array (atau object `{ "verdicts": [...] }`) berisi satu objek per `message_id` di `messages`:
 {
   "message_id": "<id>",
   "status": "clean" | "deleted",
@@ -18,7 +27,8 @@ Kembalikan HANYA JSON array (atau object `{ "verdicts": [...] }`) berisi satu ob
   "score": 0.0..1.0,
   "reason": "alasan singkat Bahasa Indonesia (WAJIB diisi jika status=deleted)",
   "analysis": "penjelasan singkat",
-  "evidence": ["kutipan teks yang melanggar"]
+  "evidence": ["kutipan teks yang melanggar"],
+  "related_message_ids": ["opsional: ID pesan fragmen sebelumnya dari author yang sama"]
 }"#;
 
 pub const VISION_SYSTEM_PROMPT: &str = r#"Deskripsikan isi gambar/stiker ini secara objektif dan ringkas dalam Bahasa Indonesia untuk keperluan moderasi konten (apakah ada teks, NSFW, kekerasan, judi, scam, atau simbol kebencian)."#;

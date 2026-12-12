@@ -1,13 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use laravel::db;
+use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::ai::client::AiClient;
 use crate::config::gmw::GmwConfig;
-use crate::moderation::parser::{ParsedVerdict, parse_batch_response};
+use crate::moderation::parser::{ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictStatus, parse_batch_response};
 use crate::moderation::policy::MODERATION_SYSTEM_PROMPT;
 use crate::moderation::vision::describe_media_urls;
 
@@ -39,9 +40,100 @@ struct ClaimedMessage {
     content: String,
     username: String,
     metadata: Option<String>,
+    created_at: i64,
     attempts: i32,
     has_media: bool,
     is_nsfw: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SequenceMessage {
+    pub id: String,
+    pub channel_id: String,
+    pub thread_id: Option<String>,
+    pub author_id: String,
+    pub username: String,
+    pub content: String,
+    pub created_at: i64,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MultiMessageSequence {
+    pub channel_id: String,
+    pub thread_id: Option<String>,
+    pub author_id: String,
+    pub username: String,
+    pub message_ids: Vec<String>,
+    pub history_message_ids: Vec<String>,
+    pub active_message_ids: Vec<String>,
+    pub joined_compact: String,
+    pub joined_spaced: String,
+}
+
+pub fn build_multi_message_sequences(messages: &[SequenceMessage], max_gap_ms: i64) -> Vec<MultiMessageSequence> {
+    let mut by_channel: BTreeMap<(String, Option<String>), Vec<&SequenceMessage>> = BTreeMap::new();
+    for m in messages {
+        by_channel
+            .entry((m.channel_id.clone(), m.thread_id.clone()))
+            .or_default()
+            .push(m);
+    }
+
+    let mut sequences = Vec::new();
+    for ((channel_id, thread_id), mut list) in by_channel {
+        list.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+
+        let mut run: Vec<&SequenceMessage> = Vec::new();
+        let flush_run = |run: &mut Vec<&SequenceMessage>, out: &mut Vec<MultiMessageSequence>| {
+            if run.len() >= 2 && run.iter().any(|m| m.is_active) {
+                let first = run[0];
+                let mut message_ids = Vec::with_capacity(run.len());
+                let mut history_message_ids = Vec::new();
+                let mut active_message_ids = Vec::new();
+                let mut parts = Vec::with_capacity(run.len());
+                for m in run.iter() {
+                    message_ids.push(m.id.clone());
+                    if m.is_active {
+                        active_message_ids.push(m.id.clone());
+                    } else {
+                        history_message_ids.push(m.id.clone());
+                    }
+                    parts.push(m.content.trim());
+                }
+                out.push(MultiMessageSequence {
+                    channel_id: channel_id.clone(),
+                    thread_id: thread_id.clone(),
+                    author_id: first.author_id.clone(),
+                    username: first.username.clone(),
+                    message_ids,
+                    history_message_ids,
+                    active_message_ids,
+                    joined_compact: parts.join(""),
+                    joined_spaced: parts.join(" "),
+                });
+            }
+            run.clear();
+        };
+
+        for msg in list {
+            let trimmed_len = msg.content.trim().chars().count();
+            if trimmed_len == 0 || trimmed_len > 80 {
+                flush_run(&mut run, &mut sequences);
+                continue;
+            }
+            let can_continue = run.last().is_some_and(|prev| {
+                prev.author_id == msg.author_id && (msg.created_at - prev.created_at).abs() <= max_gap_ms
+            });
+            if !can_continue {
+                flush_run(&mut run, &mut sequences);
+            }
+            run.push(msg);
+        }
+        flush_run(&mut run, &mut sequences);
+    }
+
+    sequences
 }
 
 fn now_ms() -> i64 {
@@ -101,6 +193,7 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
                 COALESCE(m.edited_content, m.content) AS content,
                 m.username,
                 m.metadata,
+                m.created_at,
                 c.attempts::int AS attempts,
                 (a.n IS NOT NULL) AS has_media,
                 COALESCE((m.metadata::jsonb -> 'channel' ->> 'nsfw')::boolean, false) AS is_nsfw
@@ -129,6 +222,7 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
             content: r.try_get("content")?,
             username: r.try_get("username")?,
             metadata: r.try_get("metadata").ok().flatten(),
+            created_at: r.try_get("created_at").unwrap_or(0),
             attempts: r.try_get("attempts").unwrap_or(1),
             has_media: r.try_get("has_media").unwrap_or(false),
             is_nsfw: r.try_get("is_nsfw").unwrap_or(false),
@@ -163,6 +257,106 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
     if active.is_empty() {
         return Ok(());
     }
+
+    active.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+
+    // 2b. Load recent non-deleted channel history for multi-message / split-message context
+    let active_id_set: HashSet<String> = active.iter().map(|m| m.id.clone()).collect();
+    let mut channel_min_ts: BTreeMap<(String, Option<String>), i64> = BTreeMap::new();
+    for m in &active {
+        let key = (m.channel_id.clone(), m.thread_id.clone());
+        channel_min_ts
+            .entry(key)
+            .and_modify(|ts| *ts = (*ts).min(m.created_at))
+            .or_insert(m.created_at);
+    }
+
+    let history_limit = cfg.ai_moderation_context_window.max(10) as i64;
+    let mut history_msgs: Vec<SequenceMessage> = Vec::new();
+    let mut history_seen: HashSet<String> = HashSet::new();
+
+    for ((ch_id, th_id), min_ts) in channel_min_ts {
+        let cutoff = min_ts - 300_000;
+        let hist_rows = db::query!(
+            "SELECT id, channel_id, thread_id, user_id, username,
+                    COALESCE(edited_content, content) AS content, created_at
+             FROM messages
+             WHERE channel_id = {ch_id}
+               AND thread_id IS NOT DISTINCT FROM {th_id}
+               AND deleted_at IS NULL
+               AND created_at >= {cutoff}
+             ORDER BY created_at DESC, id DESC
+             LIMIT {history_limit}"
+        )
+        .select()
+        .await
+        .unwrap_or_default();
+
+        for hr in hist_rows {
+            let hid: String = match hr.try_get("id") {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            if active_id_set.contains(&hid) || !history_seen.insert(hid.clone()) {
+                continue;
+            }
+            history_msgs.push(SequenceMessage {
+                id: hid,
+                channel_id: hr.try_get("channel_id").unwrap_or_default(),
+                thread_id: hr.try_get("thread_id").ok().flatten(),
+                author_id: hr.try_get("user_id").unwrap_or_default(),
+                username: hr.try_get("username").unwrap_or_default(),
+                content: hr.try_get("content").unwrap_or_default(),
+                created_at: hr.try_get("created_at").unwrap_or(0),
+                is_active: false,
+            });
+        }
+    }
+
+    history_msgs.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+
+    let mut all_seq_msgs: Vec<SequenceMessage> = history_msgs.clone();
+    for m in &active {
+        all_seq_msgs.push(SequenceMessage {
+            id: m.id.clone(),
+            channel_id: m.channel_id.clone(),
+            thread_id: m.thread_id.clone(),
+            author_id: m.author_id.clone(),
+            username: m.username.clone(),
+            content: m.content.clone(),
+            created_at: m.created_at,
+            is_active: true,
+        });
+    }
+
+    let multi_message_sequences = build_multi_message_sequences(&all_seq_msgs, 120_000);
+    let mut allowed_related_by_active: HashMap<String, HashSet<String>> = HashMap::new();
+    for seq in &multi_message_sequences {
+        let hist_set: HashSet<String> = seq.history_message_ids.iter().cloned().collect();
+        if hist_set.is_empty() {
+            continue;
+        }
+        for aid in &seq.active_message_ids {
+            allowed_related_by_active
+                .entry(aid.clone())
+                .or_default()
+                .extend(hist_set.iter().cloned());
+        }
+    }
+
+    let history_json: Vec<Value> = history_msgs
+        .iter()
+        .map(|h| {
+            json!({
+                "message_id": h.id,
+                "channel_id": h.channel_id,
+                "author_id": h.author_id,
+                "username": h.username,
+                "content": h.content,
+                "created_at": h.created_at,
+            })
+        })
+        .collect();
 
     // 3. Build prompt items (with vision pre-pass)
     let mut prompt_items = Vec::with_capacity(active.len());
@@ -205,14 +399,22 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
 
         prompt_items.push(json!({
             "message_id": msg.id,
+            "channel_id": msg.channel_id,
+            "author_id": msg.author_id,
             "username": msg.username,
             "display_name": display_nick,
             "content": msg.content,
+            "created_at": msg.created_at,
             "media_descriptions": media_notes,
         }));
     }
 
-    let user_prompt = serde_json::to_string(&prompt_items).unwrap_or_else(|_| "[]".to_string());
+    let user_prompt = serde_json::to_string(&json!({
+        "conversation_history": history_json,
+        "multi_message_sequences": multi_message_sequences,
+        "messages": prompt_items,
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
     let timeout = Duration::from_millis(cfg.ai_analysis_llm_timeout_ms);
     let started = Instant::now();
 
@@ -249,6 +451,7 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, state: &ModerationWorkerSt
                 &active,
                 &parsed.verdicts,
                 &parsed.missing,
+                &allowed_related_by_active,
                 duration_ms,
                 resp.prompt_tokens,
             )
@@ -271,6 +474,7 @@ async fn persist_verdicts(
     active: &[ClaimedMessage],
     verdicts: &[ParsedVerdict],
     missing: &[String],
+    allowed_related_by_active: &HashMap<String, HashSet<String>>,
     duration_ms: i32,
     prompt_tokens: Option<i32>,
 ) -> laravel::Result<()> {
@@ -285,8 +489,8 @@ async fn persist_verdicts(
             } else {
                 Some(v.action.as_str())
             };
-            let score = v.score as f32;
-            let confidence = v.confidence as f32;
+            let score = v.score;
+            let confidence = v.confidence;
             let duration_i64 = i64::from(duration_ms);
             let flags_json = serde_json::to_string(&v.flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
@@ -318,6 +522,8 @@ async fn persist_verdicts(
                     duration_ms = EXCLUDED.duration_ms,
                     policy_version = EXCLUDED.policy_version,
                     updated_at = EXCLUDED.updated_at,
+                    auto_delete_state = NULL,
+                    auto_delete_claimed_at = NULL,
                     auto_delete_attempts = 0"
             )
             .insert()
@@ -350,6 +556,82 @@ async fn persist_verdicts(
             )
             .insert()
             .await?;
+        }
+
+        // Retroactively promote validated earlier split-message fragments to deleted
+        let already_deleted_in_batch: HashSet<&str> = verdicts
+            .iter()
+            .filter(|v| v.status == VerdictStatus::Deleted)
+            .map(|v| v.message_id.as_str())
+            .collect();
+        let mut promoted_ids: HashSet<String> = HashSet::new();
+
+        for v in verdicts {
+            if v.status != VerdictStatus::Deleted || v.related_message_ids.is_empty() {
+                continue;
+            }
+            let Some(allowed) = allowed_related_by_active.get(&v.message_id) else {
+                continue;
+            };
+            let mut promo_flags = v.flags.clone();
+            if !promo_flags.iter().any(|f| f == SPLIT_MESSAGE_BYPASS_FLAG) {
+                promo_flags.push(SPLIT_MESSAGE_BYPASS_FLAG.to_string());
+            }
+            let flags_json = serde_json::to_string(&promo_flags).unwrap_or_else(|_| "[]".to_string());
+            let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
+            let evidence_json = serde_json::to_string(&v.evidence).unwrap_or_else(|_| "[]".to_string());
+            let score = v.score;
+            let confidence = v.confidence;
+
+            for rid in &v.related_message_ids {
+                if !allowed.contains(rid)
+                    || already_deleted_in_batch.contains(rid.as_str())
+                    || !promoted_ids.insert(rid.clone())
+                {
+                    continue;
+                }
+
+                db::query!(
+                    "INSERT INTO verdicts (
+                        message_id, status, reason, score, confidence, flags, categories,
+                        analysis, evidence, model, action, duration_ms, policy_version,
+                        created_at, updated_at, auto_delete_attempts
+                     ) VALUES (
+                        {rid}, 'deleted', {v.reason}, {score}, {confidence},
+                        ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
+                        ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
+                        {v.analysis}, {evidence_json}::jsonb, {model_name}, 'delete_message',
+                        {duration_ms}, {v.policy_version}, {ts}, {ts}, 0
+                     )
+                     ON CONFLICT (message_id) DO UPDATE SET
+                        status = 'deleted',
+                        reason = EXCLUDED.reason,
+                        score = EXCLUDED.score,
+                        confidence = EXCLUDED.confidence,
+                        flags = EXCLUDED.flags,
+                        categories = EXCLUDED.categories,
+                        analysis = EXCLUDED.analysis,
+                        evidence = EXCLUDED.evidence,
+                        model = EXCLUDED.model,
+                        action = 'delete_message',
+                        policy_version = EXCLUDED.policy_version,
+                        updated_at = EXCLUDED.updated_at,
+                        auto_delete_state = NULL,
+                        auto_delete_claimed_at = NULL,
+                        auto_delete_attempts = 0"
+                )
+                .insert()
+                .await?;
+
+                db::query!(
+                    "UPDATE messages
+                     SET ai_status = 'analyzed',
+                         ai_analyzed_at = COALESCE(ai_analyzed_at, {ts})
+                     WHERE id = {rid} AND deleted_at IS NULL"
+                )
+                .update()
+                .await?;
+            }
         }
 
         for msg in active {
