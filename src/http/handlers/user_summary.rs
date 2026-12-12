@@ -14,7 +14,7 @@ pub struct UserSummaryQuery {
     pub limit: Option<i64>,
 }
 
-pub async fn list(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
+pub async fn list(cipher: Inject<DataCipher>, request: Request) -> laravel::Result<Json<Value>> {
     let q = request.query::<UserSummaryQuery>().await.ok();
     let user_id = q.as_ref().and_then(|v| v.user_id.clone()).unwrap_or_default();
     let guild_id = q.as_ref().and_then(|v| v.guild_id.clone()).unwrap_or_default();
@@ -30,8 +30,7 @@ pub async fn list(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
          LIMIT {limit}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let items: Vec<Value> = rows
         .into_iter()
@@ -51,7 +50,7 @@ pub async fn list(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
         })
         .collect();
 
-    Json(json!({ "items": items }))
+    Ok(Json(json!({ "items": items })))
 }
 
 pub async fn status(cfg: Inject<GmwConfig>) -> Json<Value> {

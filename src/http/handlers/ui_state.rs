@@ -21,11 +21,8 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub async fn get_state() -> Json<Value> {
-    let rows = db::query!("SELECT key, value FROM ui_state")
-        .select()
-        .await
-        .unwrap_or_default();
+pub async fn get_state() -> laravel::Result<Json<Value>> {
+    let rows = db::query!("SELECT key, value FROM ui_state").select().await?;
 
     let mut map = HashMap::new();
     for r in rows {
@@ -33,7 +30,7 @@ pub async fn get_state() -> Json<Value> {
             map.insert(k, v);
         }
     }
-    Json(json!(map))
+    Ok(Json(json!(map)))
 }
 
 pub async fn update_state(Valid(input): Valid<UiStateUpdateInput>) -> laravel::Result<Json<Value>> {

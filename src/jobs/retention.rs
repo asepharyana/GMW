@@ -52,8 +52,7 @@ pub async fn run_retention_cleanup(cfg: &GmwConfig) -> laravel::Result<()> {
                  )"
             )
             .delete()
-            .await
-            .unwrap_or(0);
+            .await?;
             if deleted < DELETE_BATCH as u64 {
                 break;
             }
@@ -63,9 +62,9 @@ pub async fn run_retention_cleanup(cfg: &GmwConfig) -> laravel::Result<()> {
     if cfg.retention_summaries_days > 0 {
         let cutoff_ms = now - cfg.retention_summaries_days as i64 * MS_PER_DAY;
         let cutoff_day = local_day(cutoff_ms);
-        let _ = db::query!("DELETE FROM user_daily_summaries WHERE day < {cutoff_day}")
+        db::query!("DELETE FROM user_daily_summaries WHERE day < {cutoff_day}")
             .delete()
-            .await;
+            .await?;
     }
 
     Ok(())

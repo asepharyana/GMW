@@ -295,16 +295,12 @@ pub async fn run_once(
         }
 
         if deleted_at.is_some() {
-            let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
-                .update()
-                .await;
+            mark_enforcement_done(&msg_id).await;
             continue;
         }
 
         if !is_eligible_for_auto_delete(cfg, &emsg, &everdict) {
-            let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
-                .update()
-                .await;
+            mark_enforcement_done(&msg_id).await;
             continue;
         }
 
@@ -319,9 +315,7 @@ pub async fn run_once(
             .await
         {
             Ok(()) => {
-                let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
-                    .update()
-                    .await;
+                mark_enforcement_done(&msg_id).await;
                 record_moderation_action(
                     cipher,
                     &msg_id,
@@ -338,21 +332,25 @@ pub async fn run_once(
             Err(err) => {
                 let err_str = err.to_string();
                 if is_already_deleted_discord_error(&err_str) {
-                    let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
-                        .update()
-                        .await;
+                    mark_enforcement_done(&msg_id).await;
                 } else {
                     let next_attempts = if is_permanent_permission_discord_error(&err_str) {
                         MAX_ATTEMPTS
                     } else {
                         attempts + 1
                     };
-                    let _ = db::query!(
+                    if let Err(err) = db::query!(
                         "UPDATE verdicts SET auto_delete_state = 'failed', auto_delete_attempts = {next_attempts}
                          WHERE message_id = {msg_id}"
                     )
                     .update()
-                    .await;
+                    .await
+                    {
+                        // Losing this write leaves the verdict claimed with a
+                        // stale attempt count, so the next tick may re-execute
+                        // a delete that already failed.
+                        tracing::error!(%msg_id, %err, "Failed to record enforcement failure");
+                    }
                     record_moderation_action(
                         cipher,
                         &msg_id,
@@ -498,6 +496,20 @@ async fn try_reset_nickname(
     )
     .await;
     NicknameOutcome::Reset
+}
+
+/// Mark a verdict as enforced.
+///
+/// This write decides whether the enforcer looks at the verdict again: losing
+/// it silently leaves the row claimed, so the next tick re-runs enforcement on
+/// a message that was already handled. Log the failure instead of discarding it.
+async fn mark_enforcement_done(msg_id: &str) {
+    if let Err(err) = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
+        .update()
+        .await
+    {
+        tracing::error!(%msg_id, %err, "Failed to mark verdict enforced");
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

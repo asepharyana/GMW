@@ -32,13 +32,13 @@ pub async fn send(
     Ok(Json(json!({ "reply": reply })))
 }
 
-pub async fn history(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
+pub async fn history(cipher: Inject<DataCipher>, request: Request) -> laravel::Result<Json<Value>> {
     let q = request.query::<ChatHistoryQuery>().await.ok();
     let user_id = q.as_ref().and_then(|v| v.user_id.clone()).unwrap_or_default();
     let limit = q.and_then(|v| v.limit).unwrap_or(50).clamp(1, 100);
 
     if user_id.is_empty() {
-        return Json(json!({ "items": [] }));
+        return Ok(Json(json!({ "items": [] })));
     }
 
     let rows = db::query!(
@@ -49,8 +49,7 @@ pub async fn history(cipher: Inject<DataCipher>, request: Request) -> Json<Value
          LIMIT {limit}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let items: Vec<Value> = rows
         .into_iter()
@@ -65,10 +64,10 @@ pub async fn history(cipher: Inject<DataCipher>, request: Request) -> Json<Value
         })
         .collect();
 
-    Json(json!({ "items": items }))
+    Ok(Json(json!({ "items": items })))
 }
 
-pub async fn clear(request: Request) -> Json<Value> {
+pub async fn clear(request: Request) -> laravel::Result<Json<Value>> {
     let user_id = request
         .query::<ChatHistoryQuery>()
         .await
@@ -77,10 +76,13 @@ pub async fn clear(request: Request) -> Json<Value> {
         .unwrap_or_default();
 
     if !user_id.is_empty() {
-        let _ = db::query!("DELETE FROM chatbot_messages WHERE user_id = {user_id}")
+        // A failed delete used to be discarded while the response still said
+        // `cleared: true`, so the UI reported success for a history that was
+        // still there. Propagate it instead.
+        db::query!("DELETE FROM chatbot_messages WHERE user_id = {user_id}")
             .delete()
-            .await;
+            .await?;
     }
 
-    Json(json!({ "cleared": true }))
+    Ok(Json(json!({ "cleared": true })))
 }

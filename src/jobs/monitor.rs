@@ -95,6 +95,10 @@ pub async fn run_weekly_digest(cfg: &GmwConfig) -> laravel::Result<()> {
     }
 
     let since = now - WEEK_MS;
+    // A failed coverage read used to become an empty result set, which the
+    // digest then rendered as "0% coverage" — a number that looks like a real
+    // measurement of a broken pipeline. Fail the tick instead so the operator
+    // sees the error rather than a false zero.
     let coverage_rows = db::query!(
         "SELECT outcome, COUNT(*)::int AS c
          FROM analysis_attempts
@@ -102,8 +106,7 @@ pub async fn run_weekly_digest(cfg: &GmwConfig) -> laravel::Result<()> {
          GROUP BY outcome"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let mut total = 0i32;
     let mut completed = 0i32;

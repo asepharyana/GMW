@@ -265,12 +265,17 @@ pub async fn send_message(
 
     let enc_user = cipher.encrypt(user_message);
     let enc_reply = cipher.encrypt(&final_reply);
-    let _ = db::query!(
+    if let Err(err) = db::query!(
         "INSERT INTO chatbot_messages (user_id, user_message, bot_response)
          VALUES ({user_id}, {enc_user}, {enc_reply})"
     )
     .insert()
-    .await;
+    .await
+    {
+        // The reply already reached the user; losing this write silently means
+        // the conversation history quietly stops growing.
+        tracing::error!(%user_id, %err, "Failed to persist chatbot message");
+    }
 
     Ok(final_reply)
 }

@@ -151,9 +151,13 @@ pub async fn process_attachment_upload(
             Ok(fresh_msg) => {
                 if let Some(att) = fresh_msg.attachments.iter().find(|a| a.id.to_string() == attachment_id) {
                     current_url = att.url.clone();
-                    let _ = db::query!("UPDATE attachments SET discord_url = {current_url} WHERE id = {attachment_id}")
-                        .update()
-                        .await;
+                    if let Err(err) =
+                        db::query!("UPDATE attachments SET discord_url = {current_url} WHERE id = {attachment_id}")
+                            .update()
+                            .await
+                    {
+                        tracing::warn!(%attachment_id, %err, "Failed to refresh attachment URL");
+                    }
                     match download_with_limit(&client, &current_url, timeout, max_bytes, retries).await {
                         Ok(b) => b,
                         Err(e) => {
@@ -209,9 +213,14 @@ pub async fn process_attachment_upload(
 
 async fn mark_failed(attachment_id: &str, error_msg: &str) {
     tracing::error!(%attachment_id, error = %error_msg, "Attachment upload failed");
-    let _ = db::query!(
+    if let Err(err) = db::query!(
         "UPDATE attachments SET upload_status = 'failed', upload_error = {error_msg} WHERE id = {attachment_id}"
     )
     .update()
-    .await;
+    .await
+    {
+        // Losing this write leaves the row stuck in its previous state, so it
+        // must be visible in the log rather than swallowed.
+        tracing::error!(%attachment_id, %err, "Failed to record attachment failure");
+    }
 }

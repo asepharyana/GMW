@@ -113,7 +113,7 @@ async fn summarize_one(
     let model_name = ai.text_model();
     let enc_username = cipher.encrypt(&username);
     let enc_summary = cipher.encrypt(&summary);
-    let _ = db::query!(
+    if let Err(err) = db::query!(
         "INSERT INTO user_daily_summaries (
             user_id, guild_id, day, username, summary, message_count,
             deleted_count, clean_count, error_count, channel_count,
@@ -135,5 +135,10 @@ async fn summarize_one(
             updated_at = EXCLUDED.updated_at"
     )
     .insert()
-    .await;
+    .await
+    {
+        // The summary was already generated; a dropped write leaves the
+        // dashboard showing stale counts for this user without any signal.
+        tracing::error!(%user_id, %guild_id, %err, "Failed to persist user daily summary");
+    }
 }
