@@ -285,17 +285,20 @@ bukan gate.
 
 ### Tes
 
-Suite Rust ada di `tests/`. Tes yang membutuhkan Postgres membaca `DATABASE_URL`;
-tanpa database, tes itu gagal, bukan diam-diam skip. Untuk menjalankannya lokal,
-arahkan `DATABASE_URL` ke database uji sekali pakai:
+Suite Rust ada di `tests/`. Tes yang membaca database memakai `DATABASE_URL` dan
+**membangun skemanya sendiri**: `app::testing::ensure_schema` menerapkan
+`database/sql/0000_baseline.sql` bila tabel belum ada, dijaga advisory lock
+Postgres supaya beberapa binary tes yang berjalan paralel tidak saling balap.
+Artinya database kosong sudah cukup, dan CI (yang hanya menyediakan
+`postgres:18` tanpa langkah migrasi) menjalankan suite yang sama dengan lokal:
 
 ```bash
 DATABASE_URL=postgres://postgres:verify@127.0.0.1:55432/gmw_verify cargo test
 ```
 
-`tests/phase4_api.rs` memuat regresi untuk endpoint aktivitas: jumlah bucket
-harus tepat sama dengan `days` yang diminta dan setiap bucket berurutan satu
-hari.
+`tests/phase4_api.rs` memuat regresi untuk endpoint aktivitas dan tren moderasi:
+jumlah bucket harus tepat sama dengan `days` yang diminta, setiap bucket
+berurutan satu hari, dan tren menghasilkan satu baris per hari per status.
 
 ---
 
