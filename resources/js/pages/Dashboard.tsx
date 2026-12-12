@@ -240,8 +240,10 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             aria-label="Jumlah pesan harian yang belum dihapus selama 14 hari terakhir"
                         >
                             <div className="chart-y-axis">
-                                {yTicks.map((value) => (
-                                    <span key={value}>{formatNumber(value)}</span>
+                                {yTicks.map((value, index) => (
+                                    <span key={value} style={{ top: `${(index / (yTicks.length - 1)) * 100}%` }}>
+                                        {formatNumber(value)}
+                                    </span>
                                 ))}
                             </div>
                             <div className="chart-plot">

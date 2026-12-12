@@ -659,15 +659,24 @@ svg {
     height: 190px;
 }
 .chart-y-axis {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    align-items: flex-end;
+    position: relative;
+    flex-shrink: 0;
     min-width: 28px;
-    padding-bottom: 24px;
+    /* Same 24px bottom inset as .chart-grid, so a label placed at 0% or 100%
+       lands on the top and bottom gridlines instead of the axis box edges. */
+    margin-bottom: 24px;
     color: var(--muted);
     font-size: 8px;
     font-family: var(--font-mono);
+}
+.chart-y-axis > span {
+    position: absolute;
+    right: 0;
+    /* -50% centres the text on the gridline; without it each label sat a
+       half-line off, drifting further from its line the further from the
+       middle it was. */
+    transform: translateY(-50%);
+    line-height: 1;
 }
 .chart-plot {
     flex: 1;
