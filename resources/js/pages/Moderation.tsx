@@ -115,7 +115,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
             if (status) params.set('status', status);
             if (cursor) params.set('cursor', cursor);
             const response = await fetch(`/api/v1/moderation/verdicts?${params}`, { signal: controller.signal });
-            if (!response.ok) throw new Error('Verdicts could not be loaded. Please try again.');
+            if (!response.ok) throw new Error('Keputusan tidak dapat dimuat. Coba lagi.');
             const data = (await response.json()) as ModerationProps['verdicts'];
             if (request !== requestNumber.current) return;
             setVerdictItems((previous) =>
@@ -130,7 +130,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
         } catch (cause) {
             if (!controller.signal.aborted && request === requestNumber.current) {
                 failedRequest.current = { status, cursor };
-                setError(cause instanceof Error ? cause.message : 'Verdicts could not be loaded. Please try again.');
+                setError(cause instanceof Error ? cause.message : 'Keputusan tidak dapat dimuat. Coba lagi.');
             }
         } finally {
             if (request === requestNumber.current) {
@@ -387,7 +387,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                 {filters.find((filter) => filter.value === displayedStatus)?.label.toLowerCase() ??
                                     'verdicts'}
                                 {loading && statusFilter !== displayedStatus
-                                    ? ' · Loading selected filter; showing previous results'
+                                    ? ' · Memuat filter yang dipilih; menampilkan hasil sebelumnya'
                                     : ''}
                             </span>
                             <span>Terbaru dulu</span>

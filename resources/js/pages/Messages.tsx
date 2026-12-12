@@ -130,7 +130,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
         } catch (cause) {
             if (!controller.signal.aborted && request === requestNumber.current) {
                 failedRequest.current = { filters, cursor };
-                setError(cause instanceof Error ? cause.message : 'Messages could not be loaded. Please try again.');
+                setError(cause instanceof Error ? cause.message : 'Pesan tidak dapat dimuat. Coba lagi.');
             }
         } finally {
             if (request === requestNumber.current) {
