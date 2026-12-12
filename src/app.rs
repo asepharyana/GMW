@@ -51,12 +51,20 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
-            middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests));
-            });
-            middleware.api(|api| {
-                api.append(no_store);
-            });
+            middleware
+                .trust_proxies(["127.0.0.1", "::1"])
+                .trust_hosts([
+                    "gmw.asepharyana.my.id",
+                    "imphnen.asepharyana.my.id",
+                    "127.0.0.1",
+                    "localhost",
+                ])
+                .web(|web| {
+                    web.append(inertia::middleware(HandleInertiaRequests));
+                })
+                .api(|api| {
+                    api.append(no_store);
+                });
         })
         .with_ticks(|ticks, _| {
             ticks

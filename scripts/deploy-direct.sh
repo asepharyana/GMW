@@ -37,18 +37,27 @@ log "Switching $CURRENT_LINK -> $RELEASE_DIR"
 sudo ln -sfn "$RELEASE_DIR" "$CURRENT_LINK"
 sudo chown -R gmw:gmw "$RELEASE_DIR"
 sudo chown -h gmw:gmw "$CURRENT_LINK"
+sudo rm -f "$ARTIFACT_TAR"
+
+log "Running idempotent database migrations"
+sudo -u gmw /usr/local/bin/bws-exec gmw "$CURRENT_LINK/gmw" migrate --force
 
 log "Enabling and restarting services"
 sudo systemctl enable gmw gmw-reverb
 sudo systemctl restart gmw gmw-reverb
 
-# Retire legacy Node/monorepo units
+# Retire legacy Node/monorepo units & wrapper scripts
 sudo systemctl disable --now gmw-backend gmw-frontend gmw-proxy gmw-discord-gateway gmw-discord-gateway-worker 2>/dev/null || true
 sudo rm -f /etc/systemd/system/gmw-backend.service \
            /etc/systemd/system/gmw-frontend.service \
            /etc/systemd/system/gmw-proxy.service \
            /etc/systemd/system/gmw-discord-gateway.service \
-           /etc/systemd/system/gmw-discord-gateway-worker.service
+           /etc/systemd/system/gmw-discord-gateway-worker.service \
+           /opt/gmw/bin/gmw-backend \
+           /opt/gmw/bin/gmw-frontend \
+           /opt/gmw/bin/gmw-proxy \
+           /opt/gmw/bin/gmw-discord-gateway \
+           /opt/gmw/bin/gmw-discord-gateway-worker
 sudo systemctl daemon-reload
 
 check_http() {
@@ -63,8 +72,9 @@ check_surfaces() {
   local origin="gmw.asepharyana.my.id"
   check_http "health"     "http://127.0.0.1:4001/api/health"     || http_ok=0
   check_http "dashboard"  "http://127.0.0.1:4001/dashboard"      || http_ok=0
-  check_http "public/api" "https://$origin/api/health"           || http_ok=0
-  check_http "public/mod" "https://$origin/moderation"           || http_ok=0
+  check_http "public/api"    "https://$origin/api/health"              || http_ok=0
+  check_http "public/mod"    "https://$origin/moderation"              || http_ok=0
+  check_http "public/imphnen" "https://imphnen.asepharyana.my.id/api/health" || http_ok=0
   return $((1 - http_ok))
 }
 
