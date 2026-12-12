@@ -1,21 +1,21 @@
 {
-  "name": "bete",
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
-  "forwardPorts": [4017, 5173],
-  "portsAttributes": {
-    "4017": {
-      "label": "Frontend static server",
-      "onAutoForward": "notify"
+    "name": "bete",
+    "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+    "forwardPorts": [4017, 5173],
+    "portsAttributes": {
+        "4017": {
+            "label": "Frontend static server",
+            "onAutoForward": "notify"
+        },
+        "5173": {
+            "label": "Vite dev server",
+            "onAutoForward": "notify"
+        }
     },
-    "5173": {
-      "label": "Vite dev server",
-      "onAutoForward": "notify"
+    "postCreateCommand": "pnpm install",
+    "customizations": {
+        "vscode": {
+            "extensions": ["biomejs.biome"]
+        }
     }
-  },
-  "postCreateCommand": "pnpm install",
-  "customizations": {
-    "vscode": {
-      "extensions": ["biomejs.biome"]
-    }
-  }
 }

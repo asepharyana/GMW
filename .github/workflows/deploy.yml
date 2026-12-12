@@ -1,154 +1,154 @@
 name: Build & Deploy
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+    push:
+        branches: [main]
+    workflow_dispatch:
 
 concurrency:
-  group: gmw-deploy
-  cancel-in-progress: false
+    group: gmw-deploy
+    cancel-in-progress: false
 
 permissions:
-  contents: read
+    contents: read
 
 env:
-  VPS_HOST: ${{ secrets.VPS_HOST }}
-  VPS_USER: ${{ secrets.VPS_USER }}
+    VPS_HOST: ${{ secrets.VPS_HOST }}
+    VPS_USER: ${{ secrets.VPS_USER }}
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+    test:
+        runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:18
+        services:
+            postgres:
+                image: postgres:18
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_USER: postgres
+                    POSTGRES_DB: gmw_test
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd pg_isready
+                    --health-interval 10s
+                    --health-timeout 5s
+                    --health-retries 5
+
         env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_USER: postgres
-          POSTGRES_DB: gmw_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+            DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/gmw_test
 
-    env:
-      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/gmw_test
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+                  submodules: false
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: false
+            - name: Setup Node
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
 
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
+            - name: Frontend format, lint, typecheck & build
+              run: |
+                  npm ci
+                  npm run check
+                  npm run types:check
+                  npm run build
 
-      - name: Frontend format, lint, typecheck & build
-        run: |
-          npm ci
-          npm run check
-          npm run types:check
-          npm run build
+            - name: Setup Rust
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+            - name: Rust cache
+              uses: Swatinem/rust-cache@v2
 
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+            - name: Rust fmt, clippy & test
+              run: |
+                  cargo fmt --check
+                  cargo clippy --all-targets -- -D warnings
+                  cargo test
 
-      - name: Rust fmt, clippy & test
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          cargo test
+    build:
+        needs: test
+        if: ${{ github.ref == 'refs/heads/main' }}
+        runs-on: ubuntu-latest
 
-  build:
-    needs: test
-    if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+                  submodules: false
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: false
+            - name: Setup Node
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
 
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
+            - name: Build frontend assets
+              run: |
+                  npm ci
+                  npm run build
 
-      - name: Build frontend assets
-        run: |
-          npm ci
-          npm run build
+            - name: Setup Rust
+              uses: dtolnay/rust-toolchain@stable
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+            - name: Rust cache
+              uses: Swatinem/rust-cache@v2
 
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+            - name: Build release binary
+              run: cargo build --release --locked
 
-      - name: Build release binary
-        run: cargo build --release --locked
+            - name: Package release tarball
+              run: |
+                  mkdir -p dist-pkg
+                  cp target/release/gmw dist-pkg/gmw
+                  cp -r public dist-pkg/public
+                  mkdir -p dist-pkg/resources
+                  cp -r resources/views dist-pkg/resources/views
+                  mkdir -p dist-pkg/infra
+                  cp -r infra/systemd dist-pkg/infra/systemd
+                  tar -czf gmw-release.tar.gz -C dist-pkg .
 
-      - name: Package release tarball
-        run: |
-          mkdir -p dist-pkg
-          cp target/release/gmw dist-pkg/gmw
-          cp -r public dist-pkg/public
-          mkdir -p dist-pkg/resources
-          cp -r resources/views dist-pkg/resources/views
-          mkdir -p dist-pkg/infra
-          cp -r infra/systemd dist-pkg/infra/systemd
-          tar -czf gmw-release.tar.gz -C dist-pkg .
+            - name: Upload release artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: gmw-release
+                  path: gmw-release.tar.gz
 
-      - name: Upload release artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: gmw-release
-          path: gmw-release.tar.gz
+    deploy:
+        needs: build
+        if: ${{ github.ref == 'refs/heads/main' }}
+        runs-on: ubuntu-latest
 
-  deploy:
-    needs: build
-    if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+            - name: Download release artifact
+              uses: actions/download-artifact@v4
+              with:
+                  name: gmw-release
 
-      - name: Download release artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: gmw-release
+            - name: Setup SSH key
+              env:
+                  SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+              run: |
+                  mkdir -p ~/.ssh
+                  echo "$SSH_KEY" > ~/.ssh/id_ed25519
+                  chmod 600 ~/.ssh/id_ed25519
+                  sed -i 's/\r$//' ~/.ssh/id_ed25519
+                  ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
+                  ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Setup SSH key
-        env:
-          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          sed -i 's/\r$//' ~/.ssh/id_ed25519
-          ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-
-      - name: Deploy artifact to VPS
-        run: |
-          scp -q scripts/deploy-direct.sh "$VPS_USER@$VPS_HOST:/tmp/deploy-direct.sh"
-          scp -q gmw-release.tar.gz "$VPS_USER@$VPS_HOST:/tmp/gmw-release.tar.gz"
-          ssh "$VPS_USER@$VPS_HOST" \
-            "sed -i 's/\r$//' /tmp/deploy-direct.sh && bash /tmp/deploy-direct.sh ${{ github.sha }} /tmp/gmw-release.tar.gz"
+            - name: Deploy artifact to VPS
+              run: |
+                  scp -q scripts/deploy-direct.sh "$VPS_USER@$VPS_HOST:/tmp/deploy-direct.sh"
+                  scp -q gmw-release.tar.gz "$VPS_USER@$VPS_HOST:/tmp/gmw-release.tar.gz"
+                  ssh "$VPS_USER@$VPS_HOST" \
+                    "sed -i 's/\r$//' /tmp/deploy-direct.sh && bash /tmp/deploy-direct.sh ${{ github.sha }} /tmp/gmw-release.tar.gz"

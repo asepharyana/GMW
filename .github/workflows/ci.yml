@@ -1,74 +1,74 @@
 name: CI
 
 on:
-  pull_request:
-  push:
-    branches-ignore: [main]
+    pull_request:
+    push:
+        branches-ignore: [main]
 
 concurrency:
-  group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+    group: ci-${{ github.head_ref || github.ref }}
+    cancel-in-progress: true
 
 permissions:
-  contents: read
+    contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+    test:
+        runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:18
+        services:
+            postgres:
+                image: postgres:18
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_USER: postgres
+                    POSTGRES_DB: gmw_test
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd pg_isready
+                    --health-interval 10s
+                    --health-timeout 5s
+                    --health-retries 5
+
         env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_USER: postgres
-          POSTGRES_DB: gmw_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+            DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/gmw_test
 
-    env:
-      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/gmw_test
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+                  submodules: false
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: false
+            - name: Setup Node
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
 
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
+            # `check` is `vp check` — the repo's single source of truth for formatting
+            # and lint. It was missing from CI, so 29 files (workflows, Cargo.toml,
+            # .releaserc, biome.jsonc) shipped unformatted: `npm run check` failed for
+            # every contributor while CI stayed green. A gate the deploy never runs is
+            # not a gate.
+            - name: Frontend format, lint, typecheck & build
+              run: |
+                  npm ci
+                  npm run check
+                  npm run types:check
+                  npm run build
 
-      # `check` is `vp check` — the repo's single source of truth for formatting
-      # and lint. It was missing from CI, so 29 files (workflows, Cargo.toml,
-      # .releaserc, biome.jsonc) shipped unformatted: `npm run check` failed for
-      # every contributor while CI stayed green. A gate the deploy never runs is
-      # not a gate.
-      - name: Frontend format, lint, typecheck & build
-        run: |
-          npm ci
-          npm run check
-          npm run types:check
-          npm run build
+            - name: Setup Rust
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+            - name: Rust cache
+              uses: Swatinem/rust-cache@v2
 
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-
-      - name: Rust fmt, clippy & test
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          cargo test
+            - name: Rust fmt, clippy & test
+              run: |
+                  cargo fmt --check
+                  cargo clippy --all-targets -- -D warnings
+                  cargo test

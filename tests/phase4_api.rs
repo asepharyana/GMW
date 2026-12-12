@@ -41,6 +41,64 @@ async fn ui_state_mutation_requires_valid_token() {
 }
 
 #[tokio::test]
+async fn activity_returns_exactly_the_requested_bucket_count() {
+    // Regression: `days=14` used to return 15 rows because the query filtered
+    // `created_at >= now - 14 days` and then grouped by calendar day, so the
+    // partial first day plus today made 15 buckets. The chart labelled that
+    // "14 hari terakhir". Whatever the row count of the DB, the number of
+    // buckets must equal the requested window.
+    let app = app::testing::create();
+
+    for days in [1_i64, 7, 14, 30] {
+        let res = app.get(format!("/api/v1/dashboard/activity?days={days}")).await;
+        res.assert_status(200);
+        let body: serde_json::Value = res.json();
+        let rows = body.as_array().expect("activity must be a JSON array");
+        assert_eq!(
+            rows.len() as i64,
+            days,
+            "days={days} must yield exactly {days} buckets, got {}",
+            rows.len()
+        );
+
+        // Buckets are ordered oldest-first and consecutive, so the UI can rely
+        // on the last element being today. A single-day window has one bucket,
+        // so there is nothing to order against.
+        let first = rows[0]["day"].as_str().expect("day is a string");
+        let last = rows[rows.len() - 1]["day"].as_str().expect("day is a string");
+        if days > 1 {
+            assert!(first < last, "buckets must be ordered oldest-first ({first} < {last})");
+        }
+    }
+}
+
+#[tokio::test]
+async fn activity_bucket_bounds_are_consecutive_days() {
+    // Each bucket must be exactly one day after the previous one; a gap would
+    // mean the series silently skipped a day.
+    let app = app::testing::create();
+    let res = app.get("/api/v1/dashboard/activity?days=14").await;
+    res.assert_status(200);
+    let body: serde_json::Value = res.json();
+    let rows = body.as_array().expect("activity must be a JSON array");
+
+    let days: Vec<chrono::NaiveDate> = rows
+        .iter()
+        .map(|row| chrono::NaiveDate::parse_from_str(row["day"].as_str().unwrap(), "%Y-%m-%d").expect("valid day"))
+        .collect();
+
+    for pair in days.windows(2) {
+        assert_eq!(
+            pair[1] - pair[0],
+            chrono::TimeDelta::try_days(1).unwrap(),
+            "bucket {} must be one day after {}",
+            pair[1],
+            pair[0]
+        );
+    }
+}
+
+#[tokio::test]
 async fn inertia_pages_render_html() {
     let app = app::testing::create();
 

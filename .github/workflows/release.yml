@@ -19,69 +19,69 @@ name: Release
 # fails identically — the tag is pushed with the same token. Keeping it in one
 # workflow needs no PAT.
 on:
-  push:
-    branches: [main, master]
-  workflow_dispatch:
+    push:
+        branches: [main, master]
+    workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+    contents: write
+    pull-requests: write
+    issues: write
 
 jobs:
-  release:
-    # Dependabot's conventional commits are dependency churn, not intent.
-    if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # One release at a time, repo-wide, and never cancel one half-published. A
-    # per-ref group would let two pushes both read the same "latest tag" and
-    # race to create the same version.
-    concurrency:
-      group: semantic-release
-      cancel-in-progress: false
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          # semantic-release reads every commit since the last tag to decide the
-          # bump, so a shallow clone makes it see nothing and publish nothing.
-          # Depth 0 is a requirement here, not an optimisation.
-          fetch-depth: 0
-          persist-credentials: true
+    release:
+        # Dependabot's conventional commits are dependency churn, not intent.
+        if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        # One release at a time, repo-wide, and never cancel one half-published. A
+        # per-ref group would let two pushes both read the same "latest tag" and
+        # race to create the same version.
+        concurrency:
+            group: semantic-release
+            cancel-in-progress: false
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  # semantic-release reads every commit since the last tag to decide the
+                  # bump, so a shallow clone makes it see nothing and publish nothing.
+                  # Depth 0 is a requirement here, not an optimisation.
+                  fetch-depth: 0
+                  persist-credentials: true
 
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
+            - name: Setup Node
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 24
 
-      # Installed with --prefix, not as a devDependency: it must not touch
-      # package.json or the lockfile, because semantic-release commits
-      # package.json and a lockfile churn here would fight that commit.
-      - name: Install semantic-release
-        run: |
-          npm install --prefix "$RUNNER_TEMP/sr" --no-save \
-            semantic-release@^24 \
-            @semantic-release/changelog@^6 \
-            @semantic-release/exec@^6 \
-            @semantic-release/git@^10 \
-            @semantic-release/npm@^12
-          echo "$RUNNER_TEMP/sr/node_modules/.bin" >> "$GITHUB_PATH"
-          # @semantic-release/release-notes-generator loads the writer with
-          # `require`, so it must be CommonJS even though the generator package
-          # itself is ESM. The .cjs extension is what makes that work.
-          test -f scripts/release-notes-writer.cjs \
-            || { echo "::error::scripts/release-notes-writer.cjs is missing — the release fails on a module resolution error"; exit 1; }
+            # Installed with --prefix, not as a devDependency: it must not touch
+            # package.json or the lockfile, because semantic-release commits
+            # package.json and a lockfile churn here would fight that commit.
+            - name: Install semantic-release
+              run: |
+                  npm install --prefix "$RUNNER_TEMP/sr" --no-save \
+                    semantic-release@^24 \
+                    @semantic-release/changelog@^6 \
+                    @semantic-release/exec@^6 \
+                    @semantic-release/git@^10 \
+                    @semantic-release/npm@^12
+                  echo "$RUNNER_TEMP/sr/node_modules/.bin" >> "$GITHUB_PATH"
+                  # @semantic-release/release-notes-generator loads the writer with
+                  # `require`, so it must be CommonJS even though the generator package
+                  # itself is ESM. The .cjs extension is what makes that work.
+                  test -f scripts/release-notes-writer.cjs \
+                    || { echo "::error::scripts/release-notes-writer.cjs is missing — the release fails on a module resolution error"; exit 1; }
 
-      # successCmd in .releaserc.json runs only when a release was really
-      # published, and writes the version to GITHUB_OUTPUT. Nothing downstream
-      # reads it any more; it stays because the release job's own log is where a
-      # "did this push release?" question gets answered.
-      - name: Run semantic-release
-        id: publish
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -Eeuo pipefail
-          semantic-release
-          echo "release version: ${version:-<none — this push needs no release>}"
+            # successCmd in .releaserc.json runs only when a release was really
+            # published, and writes the version to GITHUB_OUTPUT. Nothing downstream
+            # reads it any more; it stays because the release job's own log is where a
+            # "did this push release?" question gets answered.
+            - name: Run semantic-release
+              id: publish
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  set -Eeuo pipefail
+                  semantic-release
+                  echo "release version: ${version:-<none — this push needs no release>}"
