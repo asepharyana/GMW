@@ -47,7 +47,7 @@ async fn activity_returns_exactly_the_requested_bucket_count() {
     // partial first day plus today made 15 buckets. The chart labelled that
     // "14 hari terakhir". Whatever the row count of the DB, the number of
     // buckets must equal the requested window.
-    let app = app::testing::create();
+    let app = app::testing::create_with_schema().await;
 
     for days in [1_i64, 7, 14, 30] {
         let res = app.get(format!("/api/v1/dashboard/activity?days={days}")).await;
@@ -76,7 +76,7 @@ async fn activity_returns_exactly_the_requested_bucket_count() {
 async fn activity_bucket_bounds_are_consecutive_days() {
     // Each bucket must be exactly one day after the previous one; a gap would
     // mean the series silently skipped a day.
-    let app = app::testing::create();
+    let app = app::testing::create_with_schema().await;
     let res = app.get("/api/v1/dashboard/activity?days=14").await;
     res.assert_status(200);
     let body: serde_json::Value = res.json();
@@ -104,7 +104,7 @@ async fn moderation_trends_cover_exactly_the_requested_window() {
     // now - days` produced `days + 1` calendar days. Trends must emit exactly
     // `days` distinct days, each with one row per status, so the chart can plot
     // a zero rather than drop a bar.
-    let app = app::testing::create();
+    let app = app::testing::create_with_schema().await;
 
     for days in [7_i64, 14, 30] {
         let res = app.get(format!("/api/v1/moderation/trends?days={days}")).await;
@@ -135,7 +135,7 @@ async fn message_listing_endpoints_answer_json() {
     // They used to swallow query errors and return an empty array, which made a
     // database outage look like a guild with no channels. They must answer a
     // JSON payload (and therefore propagate a failure as 5xx rather than 200).
-    let app = app::testing::create();
+    let app = app::testing::create_with_schema().await;
 
     for path in ["/api/v1/messages/guilds", "/api/v1/messages/channels"] {
         let res = app.get(path).await;
@@ -154,7 +154,7 @@ async fn message_listing_endpoints_answer_json() {
 
 #[tokio::test]
 async fn inertia_pages_render_html() {
-    let app = app::testing::create();
+    let app = app::testing::create_with_schema().await;
 
     for (path, component) in [
         ("/dashboard", "Dashboard"),
