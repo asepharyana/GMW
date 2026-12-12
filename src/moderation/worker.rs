@@ -158,6 +158,45 @@ pub async fn run_once(
     let batch_limit = cfg.ai_analysis_max_batch_size as i64;
     let lease_ms = cfg.ai_analysis_processing_timeout_ms as i64;
 
+    // 0. Reclaim leases abandoned by a worker that died mid-flight.
+    //
+    // `claim_messages()` hands out a time-boxed lease and nothing swept the
+    // expired ones: a process killed while holding a batch left those rows
+    // `claimed` forever — invisible to `claim_messages()` (pending/retry_wait
+    // only) and to every counter. The SQL function existed with no caller.
+    // `abandoned` is the honest outcome, not `llm_error`, which blames the model.
+    if let Err(err) = db::query!(
+        "WITH expired AS (
+            SELECT id FROM messages
+            WHERE ai_status = 'claimed'
+              AND lease_until IS NOT NULL
+              AND lease_until < (extract(epoch from now())*1000)::bigint
+            ORDER BY lease_until
+            FOR UPDATE SKIP LOCKED
+            LIMIT 200
+        )
+        INSERT INTO analysis_attempts (
+            message_id, worker_id, attempt, outcome, error_message, created_at
+        )
+        SELECT m.id, m.worker_id, m.attempts, 'abandoned',
+               'Pemrosesan sebelumnya terhenti sebelum selesai dan perlu dicoba kembali.',
+               (extract(epoch from now())*1000)::bigint
+        FROM messages m
+        JOIN expired e ON e.id = m.id"
+    )
+    .insert()
+    .await
+    {
+        tracing::warn!(%err, "Failed to record abandoned analysis attempts");
+    }
+
+    if let Err(err) = db::query!("SELECT reclaim_expired_claims(200) AS reclaimed")
+        .select_one()
+        .await
+    {
+        tracing::warn!(%err, "Failed to reclaim expired moderation leases");
+    }
+
     // 1. Two-arm CTE recovery for dead & cooled-down error verdicts
     db::query!(
         "WITH dead_rows AS (

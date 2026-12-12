@@ -16,7 +16,6 @@ pub struct MessageCreated {
 #[event(broadcast(name = "message_updated", public = "gmw", immediately))]
 pub struct MessageUpdated {
     pub id: String,
-    pub edited_content: String,
     pub edited_at: i64,
     pub ai_status: String,
 }

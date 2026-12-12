@@ -263,9 +263,11 @@ pub async fn send_message(
         }
     }
 
+    let enc_user = cipher.encrypt(user_message);
+    let enc_reply = cipher.encrypt(&final_reply);
     let _ = db::query!(
         "INSERT INTO chatbot_messages (user_id, user_message, bot_response)
-         VALUES ({user_id}, {user_message}, {final_reply})"
+         VALUES ({user_id}, {enc_user}, {enc_reply})"
     )
     .insert()
     .await;

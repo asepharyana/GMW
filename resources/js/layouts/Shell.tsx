@@ -26,6 +26,25 @@ const navIcons = {
 
 const mobileQuery = '(max-width: 767px)';
 
+const CHAT_USER_KEY = 'gmw-chat-user';
+
+/**
+ * A stable id for this browser, so the assistant's history is per-visitor
+ * instead of one shared `public-reader` conversation that anyone's Clear wipes.
+ */
+function chatUserId() {
+    try {
+        const existing = localStorage.getItem(CHAT_USER_KEY);
+        if (existing) return existing;
+        const id = `visitor-${crypto.randomUUID()}`;
+        localStorage.setItem(CHAT_USER_KEY, id);
+        return id;
+    } catch {
+        // Private mode / storage blocked: a per-tab id still beats one global.
+        return `visitor-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    }
+}
+
 function subscribeMobile(callback: () => void) {
     const media = window.matchMedia(mobileQuery);
     media.addEventListener('change', callback);
@@ -151,9 +170,12 @@ export function Shell({ children }: { children: ReactNode }) {
         const controller = beginRequest('history');
         if (!controller) return;
         try {
-            const response = await fetch('/api/v1/chatbot/history?userId=public-reader&limit=20', {
-                signal: controller.signal,
-            });
+            const response = await fetch(
+                `/api/v1/chatbot/history?userId=${encodeURIComponent(chatUserId())}&limit=20`,
+                {
+                    signal: controller.signal,
+                },
+            );
             if (!response.ok) throw new Error('History request failed');
             const data = (await response.json()) as { items: ChatMessage[] };
             setChatHistory([...data.items].reverse());
@@ -193,7 +215,7 @@ export function Shell({ children }: { children: ReactNode }) {
             const response = await fetch('/api/v1/chatbot/send', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId: 'public-reader', message }),
+                body: JSON.stringify({ userId: chatUserId(), message }),
                 signal: controller.signal,
             });
             if (!response.ok) throw new Error('Send request failed');
@@ -218,7 +240,7 @@ export function Shell({ children }: { children: ReactNode }) {
         const controller = beginRequest('clear');
         if (!controller) return;
         try {
-            const response = await fetch('/api/v1/chatbot/history?userId=public-reader', {
+            const response = await fetch(`/api/v1/chatbot/history?userId=${encodeURIComponent(chatUserId())}`, {
                 method: 'DELETE',
                 signal: controller.signal,
             });

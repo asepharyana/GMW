@@ -250,10 +250,51 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
         tokio::task::yield_now().await;
     }
 
+    let mut total_chatbot = 0usize;
+    loop {
+        let rows = match db::query!(
+            "SELECT id::text AS id, user_message, bot_response
+             FROM chatbot_messages
+             WHERE (user_message <> '' AND user_message NOT LIKE 'enc:v1:%')
+                OR (bot_response <> '' AND bot_response NOT LIKE 'enc:v1:%')
+             LIMIT 500"
+        )
+        .select()
+        .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::warn!(%err, "Encryption backfill failed querying chatbot_messages");
+                break;
+            }
+        };
+        if rows.is_empty() {
+            break;
+        }
+        for row in &rows {
+            let id: String = match row.try_get("id") {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let user_message: String = row.try_get("user_message").unwrap_or_default();
+            let bot_response: String = row.try_get("bot_response").unwrap_or_default();
+            let enc_user = cipher.encrypt(&user_message);
+            let enc_reply = cipher.encrypt(&bot_response);
+            let _ = db::query!(
+                "UPDATE chatbot_messages SET user_message = {enc_user}, bot_response = {enc_reply} WHERE id = {id}::uuid"
+            )
+            .update()
+            .await;
+            total_chatbot += 1;
+        }
+        tokio::task::yield_now().await;
+    }
+
     tracing::info!(
         total_messages,
         total_edits,
         total_verdicts,
+        total_chatbot,
         "AES-256-GCM encryption backfill completed"
     );
 }

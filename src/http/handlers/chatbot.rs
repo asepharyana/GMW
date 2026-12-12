@@ -32,7 +32,7 @@ pub async fn send(
     Ok(Json(json!({ "reply": reply })))
 }
 
-pub async fn history(request: Request) -> Json<Value> {
+pub async fn history(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
     let q = request.query::<ChatHistoryQuery>().await.ok();
     let user_id = q.as_ref().and_then(|v| v.user_id.clone()).unwrap_or_default();
     let limit = q.and_then(|v| v.limit).unwrap_or(50).clamp(1, 100);
@@ -58,8 +58,8 @@ pub async fn history(request: Request) -> Json<Value> {
             json!({
                 "id": r.try_get::<String>("id").unwrap_or_default(),
                 "userId": r.try_get::<String>("user_id").unwrap_or_default(),
-                "userMessage": r.try_get::<String>("user_message").unwrap_or_default(),
-                "botResponse": r.try_get::<String>("bot_response").unwrap_or_default(),
+                "userMessage": cipher.decrypt(&r.try_get::<String>("user_message").unwrap_or_default()),
+                "botResponse": cipher.decrypt(&r.try_get::<String>("bot_response").unwrap_or_default()),
                 "createdAt": r.try_get::<String>("created_at").unwrap_or_default(),
             })
         })

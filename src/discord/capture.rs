@@ -318,7 +318,8 @@ pub async fn handle_message_update(
              ai_categories = NULL,
              ai_confidence = NULL,
              ai_analyzed_at = NULL,
-             ai_error = NULL
+             ai_error = NULL,
+             last_error = NULL
          WHERE id = {msg_id}"
     )
     .update()
@@ -330,7 +331,6 @@ pub async fn handle_message_update(
 
     if let Err(err) = (MessageUpdated {
         id: msg_id.clone(),
-        edited_content: new_content,
         edited_at,
         ai_status: "pending".to_string(),
     })
