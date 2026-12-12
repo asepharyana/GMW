@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use laravel::Application;
 use laravel::foundation::{self, ApplicationBuilder};
 use laravel::inertia;
@@ -68,9 +70,22 @@ pub fn configure() -> ApplicationBuilder {
                     api.append(no_store);
                 });
         })
-        .with_ticks(|ticks, _| {
+        .with_ticks(|ticks, config| {
+            // Intervals come from GmwConfig, not literals. `AI_ANALYSIS_POLL_INTERVAL_MS`,
+            // `RETENTION_CLEANUP_INTERVAL_MS` and `USER_SUMMARY_INTERVAL_MS` were
+            // parsed, validated and documented in .env.example but never read —
+            // changing them did nothing while the tick kept its hardcoded period.
+            let gmw = config
+                .section::<crate::config::gmw::GmwEnvSection>()
+                .config
+                .clone()
+                .expect("GmwEnvSection must load GmwConfig");
+            let worker_interval = Duration::from_millis(gmw.ai_analysis_poll_interval_ms.max(250));
+            let retention_interval = Duration::from_millis(gmw.retention_cleanup_interval_ms.max(60_000));
+            let summary_interval = Duration::from_millis(gmw.user_summary_interval_ms.max(60_000));
+
             ticks
-                .every(2.seconds(), tick_moderation_worker)
+                .every(worker_interval, tick_moderation_worker)
                 .name("moderation-worker")
                 .when(|host| host.is_server());
 
@@ -90,12 +105,12 @@ pub fn configure() -> ApplicationBuilder {
                 .when(|host| host.is_server());
 
             ticks
-                .every(60.minutes(), tick_user_summarizer)
+                .every(summary_interval, tick_user_summarizer)
                 .name("user-summarizer")
                 .when(|host| host.is_server());
 
             ticks
-                .every(24.hours(), tick_retention_cleanup)
+                .every(retention_interval, tick_retention_cleanup)
                 .name("retention-cleanup")
                 .when(|host| host.is_server());
 

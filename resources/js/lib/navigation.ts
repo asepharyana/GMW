@@ -9,23 +9,23 @@ export interface INavItem {
 export const navItems: readonly INavItem[] = [
     {
         href: '/dashboard',
-        label: 'Overview',
-        shortLabel: 'Home',
-        description: 'Community at a glance',
+        label: 'Ringkasan',
+        shortLabel: 'Ringkasan',
+        description: 'Komunitas dalam satu pandang',
         order: 1,
     },
     {
         href: '/messages',
-        label: 'Messages',
-        shortLabel: 'Messages',
-        description: 'The conversation archive',
+        label: 'Pesan',
+        shortLabel: 'Pesan',
+        description: 'Arsip percakapan',
         order: 2,
     },
     {
         href: '/moderation',
-        label: 'Moderation',
-        shortLabel: 'Moderation',
-        description: 'Decisions & enforcement',
+        label: 'Moderasi',
+        shortLabel: 'Moderasi',
+        description: 'Keputusan & penegakan',
         order: 3,
     },
 ] as const;

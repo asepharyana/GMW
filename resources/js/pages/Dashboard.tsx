@@ -38,10 +38,26 @@ interface RecentDecision {
     content: string;
 }
 
-const dayFormatter = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' });
+const dayFormatter = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' });
 
 function dayLabel(day: string) {
     return dayFormatter.format(new Date(`${day}T12:00:00+07:00`));
+}
+
+/**
+ * Round an axis maximum up so its quarters are whole numbers.
+ *
+ * A chart peak of 5 produced tick labels 5, 4, 3, 1, 0 because each quarter was
+ * rounded independently. Picking a top that is divisible by 4 keeps the labels
+ * evenly spaced, and adding headroom stops the tallest bar from touching the
+ * top gridline.
+ */
+function niceAxisTop(max: number): number {
+    if (max <= 4) return 4;
+    const step = Math.ceil(max / 4);
+    const magnitude = 10 ** Math.max(0, String(step).length - 1);
+    const roundedStep = Math.ceil(step / magnitude) * magnitude;
+    return roundedStep * 4;
 }
 
 export default function Dashboard({ stats, activity, leaderboards }: DashboardProps) {
@@ -52,6 +68,14 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
     const refreshDecisionsRef = useRef<() => void>(() => {});
     const days = activity;
     const maxActivity = Math.max(1, ...days.map((item) => item.count));
+    // The y-axis needs a round top and evenly spaced ticks. Scaling bars to the
+    // raw maximum made the four quarter-ticks round to uneven values (a peak of
+    // 5 rendered 5,4,3,1,0) and left no headroom, so the tallest bar touched the
+    // top gridline. Round the axis up to a "nice" number and divide it into
+    // quarters that are guaranteed to be whole numbers.
+    const axisTop = niceAxisTop(maxActivity);
+    const tickStep = axisTop / 4;
+    const yTicks = [4, 3, 2, 1, 0].map((i) => i * tickStep);
     const totalActivity = days.reduce((sum, item) => sum + item.count, 0);
     const totalVerdicts = stats.cleanVerdicts + stats.deletedVerdicts + stats.errorVerdicts;
     const cleanPercent = totalVerdicts ? Math.round((stats.cleanVerdicts / totalVerdicts) * 100) : 0;
@@ -125,15 +149,15 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
 
     return (
         <Shell>
-            <Head title="Overview · Nous" />
+            <Head title="Ringkasan · GMW" />
             <div className="page-stack">
                 <div className="page-heading">
                     <div>
                         <div className="eyebrow">
-                            <span className="eyebrow-line" /> THE BIG PICTURE
+                            <span className="eyebrow-line" /> GAMBARAN BESAR
                         </div>
                         <h1>
-                            Community, in focus<span className="heading-period">.</span>
+                            Komunitas, dalam fokus<span className="heading-period">.</span>
                         </h1>
                         <p>Ringkasan arsip dan keputusan moderasi, dengan alasan di balik setiap hasil.</p>
                     </div>
@@ -142,7 +166,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             <CalendarDays size={15} /> Ringkasan seluruh waktu
                         </span>
                         <Link href="/moderation" className="button button-primary">
-                            Open moderation <ArrowRight size={15} />
+                            Buka moderasi <ArrowRight size={15} />
                         </Link>
                     </div>
                 </div>
@@ -150,28 +174,28 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                 <div className="stats-grid">
                     {[
                         {
-                            label: 'Messages in archive',
+                            label: 'Pesan di arsip',
                             value: stats.totalMessages,
                             icon: MessageSquare,
                             note: 'Seluruh waktu · pesan belum dihapus',
                             className: '',
                         },
                         {
-                            label: 'Active members',
+                            label: 'Member aktif',
                             value: stats.activeUsers,
                             icon: Users,
                             note: 'Seluruh waktu · member dalam arsip',
                             className: '',
                         },
                         {
-                            label: 'Active channels',
+                            label: 'Channel aktif',
                             value: stats.activeChannels,
                             icon: Hash,
                             note: 'Seluruh waktu · channel dalam arsip',
                             className: '',
                         },
                         {
-                            label: 'Verdicts requiring action',
+                            label: 'Hasil butuh tindakan',
                             value: stats.deletedVerdicts,
                             icon: Trash2,
                             note: 'Status deleted · bukan jumlah eksekusi bot',
@@ -195,16 +219,16 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                     <section className="panel activity-panel">
                         <div className="panel-heading">
                             <div>
-                                <div className="panel-kicker">COMMUNITY PULSE</div>
-                                <h2 className="panel-title">Message activity</h2>
+                                <div className="panel-kicker">DENYUT KOMUNITAS</div>
+                                <h2 className="panel-title">Aktivitas pesan</h2>
                             </div>
                             <span className="chart-legend">
-                                <span /> Messages
+                                <span /> Pesan
                             </span>
                         </div>
                         <div className="activity-summary">
                             <strong>{formatNumber(totalActivity)}</strong>
-                            <span>pesan belum dihapus · 14 hari terakhir</span>
+                            <span>pesan dalam 14 hari terakhir · belum dihapus</span>
                             {selected && (
                                 <div className="chart-selection">
                                     {dayLabel(selected.day)} <b>{formatNumber(selected.count)}</b>
@@ -213,16 +237,16 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         </div>
                         <div
                             className={`activity-chart ${days.length === 0 ? 'activity-chart-empty' : ''}`}
-                            aria-label="Daily non-deleted message counts for the last 14 days"
+                            aria-label="Jumlah pesan harian yang belum dihapus selama 14 hari terakhir"
                         >
                             <div className="chart-y-axis">
-                                {[1, 0.75, 0.5, 0.25, 0].map((fraction) => (
-                                    <span key={fraction}>{formatNumber(Math.round(maxActivity * fraction))}</span>
+                                {yTicks.map((value) => (
+                                    <span key={value}>{formatNumber(value)}</span>
                                 ))}
                             </div>
                             <div className="chart-plot">
                                 {days.length === 0 && (
-                                    <div className="chart-no-data">No activity recorded in this period.</div>
+                                    <div className="chart-no-data">Belum ada aktivitas pada periode ini.</div>
                                 )}
                                 <div className="chart-grid" aria-hidden>
                                     {[0, 1, 2, 3, 4].map((line) => (
@@ -237,14 +261,14 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                             className={`chart-bar-column ${index === days.length - 1 ? 'chart-bar-current' : ''} ${hovered === item.day ? 'chart-bar-selected' : ''}`}
                                             style={
                                                 {
-                                                    '--bar-height': `${(item.count / maxActivity) * 100}%`,
+                                                    '--bar-height': `${(item.count / axisTop) * 100}%`,
                                                 } as CSSProperties
                                             }
                                             onMouseEnter={() => setHovered(item.day)}
                                             onMouseLeave={() => setHovered(null)}
                                             onFocus={() => setHovered(item.day)}
                                             onBlur={() => setHovered(null)}
-                                            aria-label={`${dayLabel(item.day)}: ${formatNumber(item.count)} messages`}
+                                            aria-label={`${dayLabel(item.day)}: ${formatNumber(item.count)} pesan`}
                                         >
                                             <span className="chart-bar" />
                                             <span className="chart-x-label">
@@ -265,7 +289,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                 dari total arsip
                             </span>
                             <Link href="/messages">
-                                Explore archive <ArrowRight size={13} />
+                                Jelajahi arsip <ArrowRight size={13} />
                             </Link>
                         </div>
                     </section>
@@ -273,8 +297,8 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                     <section className="panel verdict-panel">
                         <div className="panel-heading">
                             <div>
-                                <div className="panel-kicker">AUTOMATED REVIEW</div>
-                                <h2 className="panel-title">Verdict breakdown</h2>
+                                <div className="panel-kicker">TINJAUAN OTOMATIS</div>
+                                <h2 className="panel-title">Rincian hasil</h2>
                             </div>
                             <ShieldCheck size={19} className="muted-icon" />
                         </div>
@@ -298,8 +322,8 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         </div>
                         <div className="verdict-legend">
                             {[
-                                { label: 'Clean · tidak melanggar', value: stats.cleanVerdicts, tone: 'good' },
-                                { label: 'Deleted · perlu tindakan', value: stats.deletedVerdicts, tone: 'danger' },
+                                { label: 'Bersih · tidak melanggar', value: stats.cleanVerdicts, tone: 'good' },
+                                { label: 'Dihapus · perlu tindakan', value: stats.deletedVerdicts, tone: 'danger' },
                                 { label: 'Error · analisis gagal', value: stats.errorVerdicts, tone: 'error' },
                             ].map((item) => (
                                 <div key={item.label}>
@@ -316,15 +340,15 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         </div>
                         <div className="panel-footnote overview-analysis-explanation">
                             <p>
-                                {formatNumber(stats.cleanVerdicts)} hasil clean dari {formatNumber(totalVerdicts)} hasil
-                                tercatat ({cleanPercent}%) · seluruh waktu.
+                                {formatNumber(stats.cleanVerdicts)} hasil bersih dari {formatNumber(totalVerdicts)}{' '}
+                                hasil tercatat ({cleanPercent}%) · seluruh waktu.
                             </p>
                             <p>
-                                Persentase memakai total clean + deleted + error, bukan jumlah pesan atau tingkat
+                                Persentase memakai total bersih + dihapus + error, bukan jumlah pesan atau tingkat
                                 keamanan komunitas. Error belum menghasilkan keputusan valid.
                             </p>
                             <p>
-                                Status deleted menandakan perlu tindakan; rekomendasinya dapat berupa hapus pesan atau
+                                Status dihapus menandakan perlu tindakan; rekomendasinya dapat berupa hapus pesan atau
                                 reset nickname. Eksekusi bot dicatat terpisah.
                             </p>
                         </div>
@@ -422,14 +446,16 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                     <section className="panel ranking-panel">
                         <div className="panel-heading">
                             <div>
-                                <div className="panel-kicker">WHERE CONVERSATIONS HAPPEN</div>
-                                <h2 className="panel-title">Active channels</h2>
+                                <div className="panel-kicker">TEMPAT PERCAKAPAN</div>
+                                <h2 className="panel-title">Channel aktif</h2>
                             </div>
-                            <span className="count-label">{leaderboards.topChannels.length} channels · all time</span>
+                            <span className="count-label">
+                                {leaderboards.topChannels.length} channel · seluruh waktu
+                            </span>
                         </div>
                         <div className="ranking-columns">
                             <span>CHANNEL</span>
-                            <span>MESSAGES</span>
+                            <span>PESAN</span>
                         </div>
                         {leaderboards.topChannels.map((channel, index) => (
                             <Link
@@ -444,7 +470,11 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                 <div className="rank-main">
                                     <strong>{channel.name}</strong>
                                     <div className="rank-meter">
-                                        <span style={{ width: `${(channel.messageCount / maxChannel) * 100}%` }} />
+                                        <span
+                                            style={{
+                                                width: `${(channel.messageCount / maxChannel) * 100}%`,
+                                            }}
+                                        />
                                     </div>
                                 </div>
                                 <span className="rank-value">{formatNumber(channel.messageCount)}</span>
@@ -454,25 +484,25 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         {leaderboards.topChannels.length === 0 && (
                             <div className="empty-state empty-state-compact">
                                 <Hash size={24} />
-                                <strong>Room for conversation</strong>
-                                <p>Active channels will appear as messages arrive.</p>
+                                <strong>Ruang untuk percakapan</strong>
+                                <p>Channel aktif akan muncul seiring pesan datang.</p>
                             </div>
                         )}
                         <Link href="/messages" className="panel-bottom-link">
-                            Browse messages <ArrowRight size={14} />
+                            Telusuri pesan <ArrowRight size={14} />
                         </Link>
                     </section>
                     <section className="panel ranking-panel">
                         <div className="panel-heading">
                             <div>
-                                <div className="panel-kicker">THE PEOPLE BEHIND THE SIGNAL</div>
-                                <h2 className="panel-title">Active members</h2>
+                                <div className="panel-kicker">ORANG DI BALIK SINYAL</div>
+                                <h2 className="panel-title">Member aktif</h2>
                             </div>
-                            <span className="count-label">{leaderboards.topUsers.length} members · all time</span>
+                            <span className="count-label">{leaderboards.topUsers.length} member · seluruh waktu</span>
                         </div>
                         <div className="ranking-columns">
                             <span>MEMBER</span>
-                            <span>MESSAGES</span>
+                            <span>PESAN</span>
                         </div>
                         {leaderboards.topUsers.map((user, index) => (
                             <div className="ranking-row" key={user.userId}>
@@ -492,20 +522,20 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         {leaderboards.topUsers.length === 0 && (
                             <div className="empty-state empty-state-compact">
                                 <Users size={24} />
-                                <strong>Your community starts here</strong>
-                                <p>Member activity will appear as messages arrive.</p>
+                                <strong>Komunitas Anda dimulai di sini</strong>
+                                <p>Aktivitas member akan muncul seiring pesan datang.</p>
                             </div>
                         )}
                         <div className="panel-bottom-note">
-                            Peringkat seluruh waktu · pesan dalam arsip yang belum dihapus
+                            Peringkat seluruh waktu · pesan di arsip yang belum dihapus
                         </div>
                     </section>
                 </div>
                 <div className="overview-note">
                     <ShieldCheck size={15} />
-                    <span>Context first. Every moderation decision keeps its reason and evidence.</span>
+                    <span>Konteks dulu. Setiap keputusan moderasi menyimpan alasan dan buktinya.</span>
                     <Link href="/moderation">
-                        View verdicts <ArrowRight size={13} />
+                        Lihat keputusan <ArrowRight size={13} />
                     </Link>
                 </div>
             </div>

@@ -232,15 +232,15 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
 
     return (
         <Shell>
-            <Head title="Moderation — Nous" />
+            <Head title="Moderasi — GMW" />
             <div className="page-stack">
                 <div className="page-heading">
                     <div>
-                        <span className="eyebrow">CLEAR DECISIONS. COMPLETE CONTEXT.</span>
+                        <span className="eyebrow">KEPUTUSAN JELAS. KONTEKS LENGKAP.</span>
                         <h1>
-                            Moderation<span className="heading-period">.</span>
+                            Moderasi<span className="heading-period">.</span>
                         </h1>
-                        <p>Follow the pipeline from analysis to action, with the reasoning always in view.</p>
+                        <p>Ikuti alur dari analisis ke tindakan, dengan alasan yang selalu terlihat.</p>
                     </div>
                     <div className="heading-actions">
                         <button type="button" className="button button-quiet" disabled={loading} onClick={refreshAll}>
@@ -348,7 +348,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                         </div>
                         {refreshAvailable && (
                             <div className="refresh-banner" role="status">
-                                <span>New decisions are available.</span>
+                                <span>Keputusan baru tersedia.</span>
                                 <button
                                     type="button"
                                     className="button button-quiet"
@@ -377,7 +377,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                         if (failed) void loadVerdicts(failed.status, failed.cursor);
                                     }}
                                 >
-                                    Try again
+                                    Coba lagi
                                 </button>
                             </div>
                         )}
@@ -390,7 +390,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                     ? ' · Loading selected filter; showing previous results'
                                     : ''}
                             </span>
-                            <span>Newest first</span>
+                            <span>Terbaru dulu</span>
                         </div>
                         <div className="record-list" aria-busy={loading}>
                             {verdictItems.map((verdict, index) => {
@@ -450,11 +450,15 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                             {verdictItems.length === 0 && (
                                 <div className="empty-state">
                                     <ShieldCheck size={30} strokeWidth={1.4} />
-                                    <h3>{displayedStatus ? 'No matching verdicts' : 'Decisions will appear here'}</h3>
+                                    <h3>
+                                        {displayedStatus
+                                            ? 'Tidak ada hasil yang cocok'
+                                            : 'Keputusan akan muncul di sini'}
+                                    </h3>
                                     <p>
                                         {displayedStatus
-                                            ? 'Choose another status to explore the decision log.'
-                                            : 'As Nous reviews messages, each decision and its reasoning is recorded.'}
+                                            ? 'Pilih status lain untuk menelusuri log keputusan.'
+                                            : 'Saat GMW meninjau pesan, setiap keputusan dan alasannya dicatat.'}
                                     </p>
                                 </div>
                             )}
@@ -473,10 +477,10 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                     onClick={() => void loadVerdicts(displayedStatusRef.current, nextCursor)}
                                 >
                                     <ArrowDown size={14} />
-                                    Load older
+                                    Muat sebelumnya
                                 </button>
                             ) : (
-                                <span className="record-meta">End of the log</span>
+                                <span className="record-meta">Akhir log</span>
                             )}
                         </div>
                     </section>

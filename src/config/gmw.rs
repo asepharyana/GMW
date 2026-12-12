@@ -40,10 +40,6 @@ pub struct GmwConfig {
     pub data_encryption_key: Option<String>,
     pub webhook_urls: Vec<String>,
 
-    // Backlog sync
-    pub backlog_sync_hours: u64,
-    pub backlog_sync_batch_size: usize,
-
     // Attachments
     pub tele_upload_url: String,
     pub attachment_upload_timeout_ms: u64,
@@ -232,8 +228,6 @@ impl GmwConfig {
             mutation_token,
             data_encryption_key: opt_non_empty("DATA_ENCRYPTION_KEY"),
             webhook_urls: split_vec("WEBHOOK_URLS", ""),
-            backlog_sync_hours: parse_u64("BACKLOG_SYNC_HOURS", 24)?,
-            backlog_sync_batch_size: parse_usize("BACKLOG_SYNC_BATCH_SIZE", 100)?.min(100),
             tele_upload_url: str_or("TELE_UPLOAD_URL", "https://upload.asepharyana.my.id/api/upload"),
             attachment_upload_timeout_ms: parse_u64("ATTACHMENT_UPLOAD_TIMEOUT_MS", 30_000)?,
             attachment_max_size_mb: parse_u64("ATTACHMENT_MAX_SIZE_MB", 100)?,

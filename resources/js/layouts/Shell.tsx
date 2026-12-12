@@ -61,11 +61,11 @@ function getServerMobileSnapshot() {
 }
 
 function getPipelineStatus(queue: QueueStatusPayload | null, connection: string) {
-    if (connection !== 'connected' || !queue) return { label: 'Waiting for signal', tone: 'muted' };
-    if (queue.dead > 0) return { label: `Recovery · ${queue.dead}`, tone: 'danger' };
-    if (queue.pending + queue.claimed > 0) return { label: 'Analysis in flight', tone: 'warn' };
-    if (queue.retry_wait > 0) return { label: `Waiting to retry · ${queue.retry_wait}`, tone: 'warn' };
-    return { label: 'Pipeline healthy', tone: 'good' };
+    if (connection !== 'connected' || !queue) return { label: 'Menunggu sinyal', tone: 'muted' };
+    if (queue.dead > 0) return { label: `Perlu pemulihan · ${queue.dead}`, tone: 'danger' };
+    if (queue.pending + queue.claimed > 0) return { label: 'Analisis berjalan', tone: 'warn' };
+    if (queue.retry_wait > 0) return { label: `Menunggu ulang · ${queue.retry_wait}`, tone: 'warn' };
+    return { label: 'Pipeline sehat', tone: 'good' };
 }
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -182,7 +182,7 @@ export function Shell({ children }: { children: ReactNode }) {
             historyLoadedRef.current = true;
         } catch {
             if (!controller.signal.aborted)
-                setChatError('Could not load history. You can retry or start a new conversation.');
+                setChatError('Riwayat tidak dapat dimuat. Anda bisa mencoba lagi atau memulai percakapan baru.');
         } finally {
             finishRequest();
         }
@@ -228,7 +228,7 @@ export function Shell({ children }: { children: ReactNode }) {
         } catch {
             if (!controller.signal.aborted) {
                 setChatInput(message);
-                setChatError('Nous could not reply. Your message is ready to try again.');
+                setChatError('GMW tidak dapat membalas. Pesan Anda siap dicoba lagi.');
             }
         } finally {
             finishRequest();
@@ -248,7 +248,7 @@ export function Shell({ children }: { children: ReactNode }) {
             setChatHistory([]);
             historyLoadedRef.current = true;
         } catch {
-            if (!controller.signal.aborted) setChatError('Could not clear history. Please try again.');
+            if (!controller.signal.aborted) setChatError('Riwayat tidak dapat dihapus. Coba lagi.');
         } finally {
             finishRequest();
         }
@@ -257,14 +257,14 @@ export function Shell({ children }: { children: ReactNode }) {
     return (
         <div className="app-shell">
             <a className="skip-link" href="#main-content">
-                Skip to main content
+                Lewati ke konten utama
             </a>
             {menuOpen && (
                 <button
                     type="button"
                     className="menu-backdrop"
                     onClick={closeMenu}
-                    aria-label="Close navigation"
+                    aria-label="Tutup navigasi"
                     tabIndex={-1}
                 />
             )}
@@ -272,7 +272,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 ref={railRef}
                 id="workspace-navigation"
                 className={`side-rail ${menuOpen ? 'side-rail-open' : ''}`}
-                aria-label="Workspace navigation"
+                aria-label="Navigasi ruang kerja"
                 inert={isMobile && !menuOpen}
             >
                 <div className="rail-topline">
@@ -280,31 +280,31 @@ export function Shell({ children }: { children: ReactNode }) {
                         href="/dashboard"
                         className="brand-lockup"
                         onClick={() => setMenuOpen(false)}
-                        aria-label="Nous overview"
+                        aria-label="GMW ringkasan"
                     >
                         <span className="brand-mark">
                             <Radio size={20} />
                         </span>
                         <span>
-                            <strong>NOUS</strong>
-                            <small>moderation desk</small>
+                            <strong>GMW</strong>
+                            <small>guild moderation watcher</small>
                         </span>
                     </Link>
                     <button
                         type="button"
                         className="icon-button rail-close"
                         onClick={closeMenu}
-                        aria-label="Close navigation"
+                        aria-label="Tutup navigasi"
                     >
                         <X size={18} />
                     </button>
                 </div>
 
                 <div className="rail-caption">
-                    <span>Workspace</span>
+                    <span>Ruang kerja</span>
                     <span className="rail-rule" />
                 </div>
-                <nav className="primary-nav" aria-label="Primary navigation">
+                <nav className="primary-nav" aria-label="Navigasi utama">
                     {navItems.map((item) => {
                         const Icon = navIcons[item.href as keyof typeof navIcons] ?? Activity;
                         const isActive = active?.href === item.href;
@@ -331,7 +331,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
                 <div className="rail-bottom">
                     <div className="rail-caption">
-                        <span>System</span>
+                        <span>Sistem</span>
                         <span className="rail-rule" />
                     </div>
                     <div className="system-card">
@@ -340,18 +340,18 @@ export function Shell({ children }: { children: ReactNode }) {
                             <span>{pipeline.label}</span>
                         </div>
                         <div className="system-card-detail">
-                            Realtime gateway {connection === 'connected' ? 'connected' : 'offline'}
+                            Gateway realtime {connection === 'connected' ? 'terhubung' : 'terputus'}
                         </div>
                         <div className="system-card-meta">
                             <Radio size={12} />
-                            <span>Automatic moderation</span>
+                            <span>Moderasi otomatis</span>
                         </div>
                     </div>
                     <div className="rail-footer">
                         <span className="avatar-small">P</span>
                         <span>
-                            <strong>Public reader</strong>
-                            <small>Read-only session</small>
+                            <strong>Pembaca publik</strong>
+                            <small>Sesi hanya-baca</small>
                         </span>
                     </div>
                 </div>
@@ -372,9 +372,9 @@ export function Shell({ children }: { children: ReactNode }) {
                             <Menu size={20} />
                         </button>
                         <div className="breadcrumb">
-                            <span>Workspace</span>
+                            <span>Ruang kerja</span>
                             <span className="breadcrumb-slash">/</span>
-                            <strong>{active?.label ?? 'Overview'}</strong>
+                            <strong>{active?.label ?? 'Ringkasan'}</strong>
                         </div>
                     </div>
                     <div className="topbar-actions">
@@ -387,10 +387,10 @@ export function Shell({ children }: { children: ReactNode }) {
                             className="assistant-trigger"
                             onClick={(event) => toggleAssistant(event.currentTarget)}
                             aria-expanded={assistantOpen}
-                            aria-controls="nous-assistant"
+                            aria-controls="gmw-assistant"
                         >
                             <Bot size={17} />
-                            <span>Ask Nous</span>
+                            <span>Tanya GMW</span>
                         </button>
                     </div>
                 </header>
@@ -399,8 +399,8 @@ export function Shell({ children }: { children: ReactNode }) {
                     {children}
                 </main>
                 <footer className="page-footer">
-                    <span>NOUS / GUILD MODERATION WATCHER</span>
-                    <span>Moderation records, in context.</span>
+                    <span>GMW / GUILD MODERATION WATCHER</span>
+                    <span>Catatan moderasi, dengan konteks.</span>
                 </footer>
             </div>
 
@@ -408,16 +408,16 @@ export function Shell({ children }: { children: ReactNode }) {
                 type="button"
                 className="mobile-assistant-trigger"
                 onClick={(event) => toggleAssistant(event.currentTarget)}
-                aria-label="Open Nous assistant"
+                aria-label="Buka asisten GMW"
                 aria-expanded={assistantOpen}
-                aria-controls="nous-assistant"
+                aria-controls="gmw-assistant"
             >
                 <Bot size={20} />
             </button>
 
             {assistantOpen && (
                 <section
-                    id="nous-assistant"
+                    id="gmw-assistant"
                     className="assistant-panel"
                     role="dialog"
                     aria-modal="false"
@@ -429,8 +429,8 @@ export function Shell({ children }: { children: ReactNode }) {
                                 <Bot size={18} />
                             </span>
                             <div>
-                                <strong id="assistant-heading">Nous assistant</strong>
-                                <small>Your operations companion</small>
+                                <strong id="assistant-heading">Asisten GMW</strong>
+                                <small>Pendamping operasional Anda</small>
                             </div>
                         </div>
                         <div className="assistant-header-actions">
@@ -439,8 +439,8 @@ export function Shell({ children }: { children: ReactNode }) {
                                 className="icon-button"
                                 onClick={() => void clearChat()}
                                 disabled={chatBusy !== null || chatHistory.length === 0}
-                                title="Clear history"
-                                aria-label="Clear history"
+                                title="Hapus riwayat"
+                                aria-label="Hapus riwayat"
                             >
                                 <Trash2 size={16} />
                             </button>
@@ -448,8 +448,8 @@ export function Shell({ children }: { children: ReactNode }) {
                                 type="button"
                                 className="icon-button"
                                 onClick={closeAssistant}
-                                title="Close assistant"
-                                aria-label="Close assistant"
+                                title="Tutup asisten"
+                                aria-label="Tutup asisten"
                             >
                                 <X size={18} />
                             </button>
@@ -459,11 +459,11 @@ export function Shell({ children }: { children: ReactNode }) {
                         {chatHistory.length === 0 && (
                             <div className="assistant-empty">
                                 <Bot size={30} />
-                                <strong>Ask about the desk</strong>
-                                <p>Explore server activity, moderation decisions, and message history.</p>
+                                <strong>Tanya tentang dasbor</strong>
+                                <p>Jelajahi aktivitas server, keputusan moderasi, dan riwayat pesan.</p>
                             </div>
                         )}
-                        <div role="log" aria-label="Conversation">
+                        <div role="log" aria-label="Percakapan">
                             {chatHistory.map((item) => (
                                 <div key={item.id} className="assistant-turn">
                                     <div className="assistant-user">{item.userMessage}</div>
@@ -477,10 +477,10 @@ export function Shell({ children }: { children: ReactNode }) {
                                 <span />
                                 <span />
                                 {chatBusy === 'send'
-                                    ? 'Nous is checking the desk…'
+                                    ? 'GMW sedang memeriksa dasbor…'
                                     : chatBusy === 'history'
-                                      ? 'Loading conversation…'
-                                      : 'Clearing history…'}
+                                      ? 'Memuat percakapan…'
+                                      : 'Menghapus riwayat…'}
                             </div>
                         )}
                         {chatError && (
@@ -493,7 +493,7 @@ export function Shell({ children }: { children: ReactNode }) {
                                         onClick={() => void loadHistory()}
                                         disabled={chatBusy !== null}
                                     >
-                                        Retry history
+                                        Coba muat riwayat
                                     </button>
                                 )}
                             </div>
@@ -505,14 +505,14 @@ export function Shell({ children }: { children: ReactNode }) {
                             ref={assistantInputRef}
                             value={chatInput}
                             onChange={(event) => setChatInput(event.target.value)}
-                            placeholder="Ask about moderation…"
-                            aria-label="Message to Nous"
+                            placeholder="Tanya soal moderasi…"
+                            aria-label="Pesan untuk GMW"
                             disabled={chatBusy !== null}
                         />
                         <button
                             type="submit"
                             disabled={chatBusy !== null || !chatInput.trim()}
-                            aria-label="Send message"
+                            aria-label="Kirim pesan"
                         >
                             <Send size={16} />
                         </button>

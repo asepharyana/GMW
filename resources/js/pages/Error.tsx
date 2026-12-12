@@ -5,21 +5,21 @@ export default function ErrorPage({ status }: { status: number }) {
     const missing = status === 404;
     return (
         <main className="error-page">
-            <Head title={`${status} · Nous`} />
+            <Head title={`${status} · GMW`} />
             <Link href="/dashboard" className="error-brand">
                 <Radio size={21} />
-                <strong>NOUS</strong>
+                <strong>GMW</strong>
             </Link>
             <div className="error-code">{status}</div>
-            <div className="eyebrow">SIGNAL INTERRUPTED</div>
-            <h1>{missing ? 'This page is off the map.' : 'The desk is temporarily unavailable.'}</h1>
+            <div className="eyebrow">SINYAL TERPUTUS</div>
+            <h1>{missing ? 'Halaman ini tidak ditemukan.' : 'Dasbor sedang tidak tersedia.'}</h1>
             <p>
                 {missing
-                    ? 'The link may have moved, or the page may no longer exist.'
-                    : 'Something went wrong while loading this page. Please try again in a moment.'}
+                    ? 'Tautan mungkin sudah berpindah, atau halaman ini sudah tidak ada.'
+                    : 'Terjadi kesalahan saat memuat halaman ini. Coba lagi sebentar lagi.'}
             </p>
             <Link href="/dashboard" className="button button-primary">
-                <ArrowLeft size={15} /> Back to overview
+                <ArrowLeft size={15} /> Kembali ke ringkasan
             </Link>
         </main>
     );

@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -17,14 +15,11 @@ pub struct LimitQuery {
     pub limit: Option<i64>,
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-async fn query_stats() -> Value {
+async fn query_stats() -> laravel::Result<Value> {
+    // A swallowed error here used to render as `0` everywhere — an outage was
+    // indistinguishable from a healthy, quiet guild. Both queries now
+    // propagate, so the handler answers 500 and the UI can say "tidak dapat
+    // dimuat" instead of inventing zeros.
     let row = db::query!(
         "SELECT COUNT(*)::int AS total_messages,
                 COUNT(DISTINCT user_id)::int AS active_users,
@@ -32,9 +27,7 @@ async fn query_stats() -> Value {
          FROM messages WHERE deleted_at IS NULL"
     )
     .select_one()
-    .await
-    .ok()
-    .flatten();
+    .await?;
 
     let mod_row = db::query!(
         "SELECT COUNT(*) FILTER (WHERE status = 'deleted')::int AS deleted_verdicts,
@@ -43,45 +36,69 @@ async fn query_stats() -> Value {
          FROM verdicts"
     )
     .select_one()
-    .await
-    .ok()
-    .flatten();
+    .await?;
 
-    json!({
+    Ok(json!({
         "totalMessages": row.as_ref().and_then(|r| r.try_get::<i32>("total_messages").ok()).unwrap_or(0),
         "activeUsers": row.as_ref().and_then(|r| r.try_get::<i32>("active_users").ok()).unwrap_or(0),
         "activeChannels": row.as_ref().and_then(|r| r.try_get::<i32>("active_channels").ok()).unwrap_or(0),
         "deletedVerdicts": mod_row.as_ref().and_then(|r| r.try_get::<i32>("deleted_verdicts").ok()).unwrap_or(0),
         "cleanVerdicts": mod_row.as_ref().and_then(|r| r.try_get::<i32>("clean_verdicts").ok()).unwrap_or(0),
         "errorVerdicts": mod_row.as_ref().and_then(|r| r.try_get::<i32>("error_verdicts").ok()).unwrap_or(0),
-    })
+    }))
 }
 
-async fn query_activity(days: i64) -> Vec<Value> {
-    let since = now_ms() - days.clamp(1, 90) * 24 * 60 * 60 * 1000;
+async fn query_activity(days: i64) -> laravel::Result<Vec<Value>> {
+    // `days` buckets, not `days + 1`. The previous query filtered
+    // `created_at >= now - days` and grouped by calendar day, so a 14-day
+    // request returned 15 rows (a partial first day plus today) and the
+    // chart's "14 hari terakhir" label was wrong on every render.
+    //
+    // Buckets are generated first and messages are LEFT JOINed in, so a day
+    // with no traffic is a real zero instead of a missing bar. Boundaries are
+    // half-open [day 00:00, next day 00:00) in Asia/Jakarta, which is the
+    // timezone the dashboard already formats in — grouping by UTC days made
+    // evening messages land on the wrong bar.
+    // `make_interval(days => ...)` takes `int`; the driver binds i64 parameters
+    // as bigint, so the cast is required or Postgres reports
+    // "function make_interval(days => bigint) does not exist".
+    let window = days.clamp(1, 90) as i32;
     let rows = db::query!(
-        "SELECT to_char(to_timestamp(created_at / 1000), 'YYYY-MM-DD') AS day,
-                COUNT(*)::int AS count
-         FROM messages
-         WHERE created_at >= {since} AND deleted_at IS NULL
-         GROUP BY day
-         ORDER BY day ASC"
+        "WITH span AS (
+             SELECT date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta')
+                    - make_interval(days => {window}::int - 1) AS start_day
+         ), days AS (
+             SELECT generate_series(
+                        start_day,
+                        start_day + make_interval(days => {window}::int - 1),
+                        interval '1 day'
+                    ) AS day
+             FROM span
+         )
+         SELECT to_char(d.day, 'YYYY-MM-DD') AS day, COUNT(m.id)::int AS count
+         FROM days d
+         LEFT JOIN messages m
+                ON m.deleted_at IS NULL
+               AND m.created_at >= (extract(epoch FROM (d.day AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
+               AND m.created_at <  (extract(epoch FROM ((d.day + interval '1 day') AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
+         GROUP BY d.day
+         ORDER BY d.day ASC"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
-    rows.into_iter()
+    Ok(rows
+        .into_iter()
         .map(|r| {
             json!({
                 "day": r.try_get::<String>("day").unwrap_or_default(),
                 "count": r.try_get::<i32>("count").unwrap_or(0),
             })
         })
-        .collect()
+        .collect())
 }
 
-async fn query_leaderboards(limit: i64) -> Value {
+async fn query_leaderboards(limit: i64) -> laravel::Result<Value> {
     let lim = limit.clamp(1, 50);
     let user_rows = db::query!(
         "SELECT user_id, MAX(username) AS username, COUNT(*)::int AS message_count
@@ -92,8 +109,7 @@ async fn query_leaderboards(limit: i64) -> Value {
          LIMIT {lim}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let channel_rows = db::query!(
         "SELECT channel_id,
@@ -106,10 +122,9 @@ async fn query_leaderboards(limit: i64) -> Value {
          LIMIT {lim}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
-    json!({
+    Ok(json!({
         "topUsers": user_rows.into_iter().map(|r| json!({
             "userId": r.try_get::<String>("user_id").unwrap_or_default(),
             "username": r.try_get::<String>("username").unwrap_or_default(),
@@ -120,7 +135,7 @@ async fn query_leaderboards(limit: i64) -> Value {
             "name": r.try_get::<String>("name").unwrap_or_default(),
             "messageCount": r.try_get::<i32>("message_count").unwrap_or(0),
         })).collect::<Vec<_>>(),
-    })
+    }))
 }
 
 pub async fn page() -> laravel::Result<Page> {
@@ -129,38 +144,38 @@ pub async fn page() -> laravel::Result<Page> {
     Ok(inertia::render(
         "Dashboard",
         props! {
-            stats,
-            activity,
-            leaderboards,
+            stats => stats?,
+            activity => activity?,
+            leaderboards => leaderboards?,
         },
     ))
 }
 
-pub async fn stats() -> Json<Value> {
-    Json(query_stats().await)
+pub async fn stats() -> laravel::Result<Json<Value>> {
+    Ok(Json(query_stats().await?))
 }
 
-pub async fn activity(request: Request) -> Json<Value> {
+pub async fn activity(request: Request) -> laravel::Result<Json<Value>> {
     let days = request
         .query::<DaysQuery>()
         .await
         .ok()
         .and_then(|q| q.days)
         .unwrap_or(14);
-    Json(json!(query_activity(days).await))
+    Ok(Json(json!(query_activity(days).await?)))
 }
 
-pub async fn leaderboards(request: Request) -> Json<Value> {
+pub async fn leaderboards(request: Request) -> laravel::Result<Json<Value>> {
     let limit = request
         .query::<LimitQuery>()
         .await
         .ok()
         .and_then(|q| q.limit)
         .unwrap_or(10);
-    Json(query_leaderboards(limit).await)
+    Ok(Json(query_leaderboards(limit).await?))
 }
 
-pub async fn insights(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
+pub async fn insights(cipher: Inject<DataCipher>, request: Request) -> laravel::Result<Json<Value>> {
     let limit = request
         .query::<LimitQuery>()
         .await
@@ -178,8 +193,7 @@ pub async fn insights(cipher: Inject<DataCipher>, request: Request) -> Json<Valu
          LIMIT {limit}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let items: Vec<Value> = rows
         .into_iter()
@@ -196,5 +210,5 @@ pub async fn insights(cipher: Inject<DataCipher>, request: Request) -> Json<Valu
         })
         .collect();
 
-    Json(json!({ "items": items }))
+    Ok(Json(json!({ "items": items })))
 }

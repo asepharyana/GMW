@@ -14,7 +14,12 @@ export default defineConfig({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
+        // `public/**` is vendored third-party payload — Live2D models and the
+        // Cubism runtime. Formatting them rewrote ~21k lines of generated JSON
+        // and a minified vendor bundle, which is churn nobody can review and
+        // risks breaking the model at load. Lint already excludes them; the
+        // formatter must agree or `vp check` stays red on files no one authored.
+        ignorePatterns: ['**/*.md', 'resources/views/**', 'public/**', 'storage/**', 'target/**'],
     },
     plugins: lazyPlugins(() => [
         laravel({

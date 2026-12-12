@@ -47,9 +47,15 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Frontend typecheck & build
+      # `check` is `vp check` — the repo's single source of truth for formatting
+      # and lint. It was missing from CI, so 29 files (workflows, Cargo.toml,
+      # .releaserc, biome.jsonc) shipped unformatted: `npm run check` failed for
+      # every contributor while CI stayed green. A gate the deploy never runs is
+      # not a gate.
+      - name: Frontend format, lint, typecheck & build
         run: |
           npm ci
+          npm run check
           npm run types:check
           npm run build
 

@@ -166,15 +166,15 @@ export default function Messages({ channels, messages }: MessagesProps) {
 
     return (
         <Shell>
-            <Head title="Message archive — Nous" />
+            <Head title="Arsip pesan — GMW" />
             <div className="page-stack">
                 <div className="page-heading">
                     <div>
-                        <span className="eyebrow">THE CONVERSATION, IN CONTEXT</span>
+                        <span className="eyebrow">PERCAKAPAN, DENGAN KONTEKS</span>
                         <h1>
-                            Message archive<span className="heading-period">.</span>
+                            Arsip pesan<span className="heading-period">.</span>
                         </h1>
-                        <p>A clear record of your guild. Every message, analysis, and decision in one place.</p>
+                        <p>Catatan guild yang rapi. Setiap pesan, analisis, dan keputusan dalam satu tempat.</p>
                     </div>
                     <div className="heading-actions">
                         <button
@@ -192,7 +192,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                 <section className="panel" aria-labelledby="archive-title">
                     <div className="panel-heading">
                         <div>
-                            <div className="panel-kicker">MESSAGE LOG</div>
+                            <div className="panel-kicker">LOG PESAN</div>
                             <h2 className="panel-title" id="archive-title">
                                 Your community, recorded
                             </h2>
@@ -213,7 +213,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                     applyFilters({ channel: event.target.value, search: applied.search });
                                 }}
                             >
-                                <option value="">All channels</option>
+                                <option value="">Semua channel</option>
                                 {channels.map((channel) => (
                                     <option key={channel.id} value={channel.id}>
                                         #{channel.name}
@@ -271,12 +271,12 @@ export default function Messages({ channels, messages }: MessagesProps) {
                         </span>
                         <span>
                             <span className="status-dot status-muted" />
-                            Newest first
+                            Terbaru dulu
                         </span>
                     </div>
                     {refreshAvailable && (
                         <div className="refresh-banner" role="status">
-                            <span>New activity is available. Your current place is saved.</span>
+                            <span>Aktivitas baru tersedia. Posisi Anda saat ini tersimpan.</span>
                             <button
                                 type="button"
                                 className="button button-quiet"
@@ -303,7 +303,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                     if (failed) void loadMessages(failed.filters, failed.cursor);
                                 }}
                             >
-                                Try again
+                                Coba lagi
                             </button>
                         </div>
                     )}
@@ -375,7 +375,11 @@ export default function Messages({ channels, messages }: MessagesProps) {
                         {items.length === 0 && (
                             <div className="empty-state">
                                 <FileText size={30} strokeWidth={1.4} />
-                                <h3>{filtered ? 'No messages match these filters' : 'The conversation starts here'}</h3>
+                                <h3>
+                                    {filtered
+                                        ? 'Tidak ada pesan yang cocok dengan filter ini'
+                                        : 'Percakapan dimulai di sini'}
+                                </h3>
                                 <p>
                                     {filtered
                                         ? 'Try another channel or a different search phrase.'
@@ -396,7 +400,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                 onClick={() => void loadMessages(displayedFiltersRef.current, nextCursor)}
                             >
                                 {loading ? <RefreshCw size={14} className="animate-spin" /> : <ArrowDown size={14} />}
-                                Load older messages
+                                Muat pesan sebelumnya
                             </button>
                         ) : (
                             <span className="record-meta">
