@@ -1,3 +1,12 @@
+# [1.16.0](https://github.com/MythEclipse/GMW/compare/v1.15.7...v1.16.0) (2026-12-12)
+
+
+### Features
+
+* add local time utilities for formatting dates and hours ([1be158c](https://github.com/MythEclipse/GMW/commit/1be158c244d953adf89c54b0b7e17d1bb8819bd3))
+* Enhance moderation features and improve message handling ([2c057b3](https://github.com/MythEclipse/GMW/commit/2c057b38857a72e2461616e51a2dd77f06f6a9ba))
+* migrate GMW to Laravel for Rust + Serenity + Inertia ([45f061d](https://github.com/MythEclipse/GMW/commit/45f061df61f4fd331c9d3888a5c3f114c898d23f))
+
 ## [1.15.7](https://github.com/MythEclipse/GMW/compare/v1.15.6...v1.15.7) (2026-12-10)
 
 
