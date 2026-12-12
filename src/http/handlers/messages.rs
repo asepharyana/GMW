@@ -25,7 +25,7 @@ pub struct MessagesListQuery {
     pub search: Option<String>,
 }
 
-async fn query_guilds() -> Vec<Value> {
+async fn query_guilds() -> laravel::Result<Vec<Value>> {
     let rows = db::query!(
         "SELECT guild_id, COUNT(*)::int AS message_count
          FROM messages
@@ -34,20 +34,20 @@ async fn query_guilds() -> Vec<Value> {
          ORDER BY message_count DESC"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
-    rows.into_iter()
+    Ok(rows
+        .into_iter()
         .map(|r| {
             json!({
                 "id": r.try_get::<String>("guild_id").unwrap_or_default(),
                 "messageCount": r.try_get::<i32>("message_count").unwrap_or(0),
             })
         })
-        .collect()
+        .collect())
 }
 
-async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> Vec<Value> {
+async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> laravel::Result<Vec<Value>> {
     let rows = if let Some(gid) = guild_id {
         db::query!(
             "SELECT channel_id,
@@ -59,8 +59,7 @@ async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> Vec<Value> {
              ORDER BY message_count DESC"
         )
         .select()
-        .await
-        .unwrap_or_default()
+        .await?
     } else {
         db::query!(
             "SELECT channel_id,
@@ -72,11 +71,11 @@ async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> Vec<Value> {
              ORDER BY message_count DESC"
         )
         .select()
-        .await
-        .unwrap_or_default()
+        .await?
     };
 
-    rows.into_iter()
+    Ok(rows
+        .into_iter()
         .filter_map(|r| {
             let cid = r.try_get::<String>("channel_id").ok()?;
             if cfg.excluded_channel_ids.contains(&cid) {
@@ -88,10 +87,10 @@ async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> Vec<Value> {
                 "messageCount": r.try_get::<i32>("message_count").unwrap_or(0),
             }))
         })
-        .collect()
+        .collect())
 }
 
-async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQuery) -> Value {
+async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQuery) -> laravel::Result<Value> {
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
     let cursor = q.cursor.as_deref().and_then(decode_cursor);
     let cursor_ts = cursor.as_ref().map(|c| c.created_at).unwrap_or(i64::MAX);
@@ -139,8 +138,7 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
          LIMIT {fetch_limit}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let mut items: Vec<Value> = rows
         .into_iter()
@@ -213,10 +211,10 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
         None
     };
 
-    json!({
+    Ok(json!({
         "items": items,
         "nextCursor": next_cursor,
-    })
+    }))
 }
 
 pub async fn page(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>) -> laravel::Result<Page> {
@@ -235,22 +233,26 @@ pub async fn page(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>) -> laravel
     Ok(inertia::render(
         "Messages",
         props! {
-            channels,
-            messages,
+            channels => channels?,
+            messages => messages?,
         },
     ))
 }
 
-pub async fn guilds() -> Json<Value> {
-    Json(json!(query_guilds().await))
+pub async fn guilds() -> laravel::Result<Json<Value>> {
+    Ok(Json(json!(query_guilds().await?)))
 }
 
-pub async fn channels(cfg: Inject<GmwConfig>, request: Request) -> Json<Value> {
+pub async fn channels(cfg: Inject<GmwConfig>, request: Request) -> laravel::Result<Json<Value>> {
     let gid = request.query::<ChannelsQuery>().await.ok().and_then(|q| q.guild_id);
-    Json(json!(query_channels(&cfg, gid.as_deref()).await))
+    Ok(Json(json!(query_channels(&cfg, gid.as_deref()).await?)))
 }
 
-pub async fn list(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
+pub async fn list(
+    cfg: Inject<GmwConfig>,
+    cipher: Inject<DataCipher>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
     let q = request.query::<MessagesListQuery>().await.unwrap_or(MessagesListQuery {
         guild_id: None,
         channel_id: None,
@@ -258,7 +260,7 @@ pub async fn list(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>, request: R
         limit: Some(50),
         search: None,
     });
-    Json(query_messages(&cfg, &cipher, &q).await)
+    Ok(Json(query_messages(&cfg, &cipher, &q).await?))
 }
 
 pub async fn show(

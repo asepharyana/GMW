@@ -130,6 +130,29 @@ async fn moderation_trends_cover_exactly_the_requested_window() {
 }
 
 #[tokio::test]
+async fn message_listing_endpoints_answer_json() {
+    // guilds, channels and the list are read by the archive page's filters.
+    // They used to swallow query errors and return an empty array, which made a
+    // database outage look like a guild with no channels. They must answer a
+    // JSON payload (and therefore propagate a failure as 5xx rather than 200).
+    let app = app::testing::create();
+
+    for path in ["/api/v1/messages/guilds", "/api/v1/messages/channels"] {
+        let res = app.get(path).await;
+        res.assert_status(200);
+        let body: serde_json::Value = res.json();
+        assert!(body.is_array(), "{path} must return a JSON array");
+    }
+
+    let list = app.get("/api/v1/messages?limit=3").await;
+    list.assert_status(200);
+    let body: serde_json::Value = list.json();
+    assert!(body["items"].is_array(), "list must expose an items array");
+    let items = body["items"].as_array().unwrap();
+    assert!(items.len() <= 3, "limit must be honoured, got {}", items.len());
+}
+
+#[tokio::test]
 async fn inertia_pages_render_html() {
     let app = app::testing::create();
 
