@@ -54,3 +54,5 @@ task_plan.md
 # merge conflicts on a machine-written file.
 apps/frontend/src/routeTree.gen.ts
 graphify-out/
+
+/public/build

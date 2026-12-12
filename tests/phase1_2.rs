@@ -1,0 +1,150 @@
+use std::collections::HashMap;
+
+use laravel::testing::MakesHttpRequests;
+
+use app::config::gmw::GmwConfig;
+use app::discord::capture::{is_bot_excluded, should_capture_location};
+use app::discord::health::GatewayHealthTracker;
+use app::discord::metadata::embed_evidence_signature;
+use app::support::cursor::{decode_cursor, encode_cursor};
+use app::support::lenient_json::extract_lenient_json;
+use app::support::local_time::{local_day, local_hour};
+use serde_json::json;
+use serenity::all::GuildId;
+
+#[test]
+fn config_validates_lease_timeout_and_mutation_token() {
+    let base: HashMap<&str, &str> = HashMap::from([
+        ("MONITOR_GUILD_ID", "123456"),
+        ("AI_ANALYSIS_MAX_BATCH_SIZE", "25"),
+        ("AI_LLM_MEDIA_MAX_CONCURRENT", "4"),
+        ("AI_LLM_VISION_ANALYSIS_TIMEOUT_MS", "120000"),
+        ("AI_ANALYSIS_LLM_TIMEOUT_MS", "90000"),
+    ]);
+
+    // Default lease 1_500_000 > worst_case (7 * 120_000 + 90_000 = 930_000) -> OK
+    let cfg = GmwConfig::from_env_lookup(|k| base.get(k).map(|v| (*v).to_string())).expect("valid config");
+    assert_eq!(cfg.effective_monitor_guild_ids, vec!["123456"]);
+
+    // Lease too short -> Err
+    let mut short_lease = base.clone();
+    short_lease.insert("AI_ANALYSIS_PROCESSING_TIMEOUT_MS", "930000");
+    assert!(GmwConfig::from_env_lookup(|k| short_lease.get(k).map(|v| (*v).to_string())).is_err());
+
+    // Production without MUTATION_TOKEN -> Err
+    let mut prod_no_token = base.clone();
+    prod_no_token.insert("NODE_ENV", "production");
+    prod_no_token.insert("MUTATION_TOKEN", "short");
+    assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_err());
+
+    // Production with valid MUTATION_TOKEN -> OK
+    prod_no_token.insert("MUTATION_TOKEN", "0123456789abcdef");
+    assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_ok());
+}
+
+#[test]
+fn cursor_round_trip_and_invalid_inputs() {
+    let encoded = encode_cursor(1_700_000_000_123, "msg_999");
+    let decoded = decode_cursor(&encoded).expect("valid cursor");
+    assert_eq!(decoded.created_at, 1_700_000_000_123);
+    assert_eq!(decoded.id, "msg_999");
+
+    assert!(decode_cursor("").is_none());
+    assert!(decode_cursor("not-base64!!!").is_none());
+}
+
+#[test]
+fn lenient_json_extracts_fenced_and_trailing_comma_payloads() {
+    assert_eq!(extract_lenient_json(r#"{"ok":true}"#), Some(json!({"ok": true})));
+
+    let fenced = "Here is the result:\n```json\n{\"status\": \"clean\", \"score\": 0.1,}\n```\nDone.";
+    assert_eq!(
+        extract_lenient_json(fenced),
+        Some(json!({"status": "clean", "score": 0.1}))
+    );
+
+    assert!(extract_lenient_json("no json here").is_none());
+}
+
+#[test]
+fn local_time_formats_day_and_hour() {
+    let day = local_day(1_700_000_000_000);
+    assert_eq!(day.len(), 10);
+    assert_eq!(&day[4..5], "-");
+    assert_eq!(&day[7..8], "-");
+    assert!(local_hour(1_700_000_000_000) < 24);
+}
+
+#[test]
+fn capture_filters_and_embed_signature() {
+    let map: HashMap<&str, &str> = HashMap::from([
+        ("MONITOR_GUILD_ID", "100"),
+        ("EXCLUDED_CHANNEL_IDS", "200"),
+        ("EXCLUDED_THREAD_IDS", "300"),
+        ("BOT_EXCLUDED_CHANNEL_IDS", "400"),
+    ]);
+    let cfg = GmwConfig::from_env_lookup(|k| map.get(k).map(|v| (*v).to_string())).unwrap();
+
+    assert!(should_capture_location(&cfg, Some(GuildId::new(100)), "101", None));
+    assert!(!should_capture_location(&cfg, Some(GuildId::new(999)), "101", None));
+    assert!(!should_capture_location(&cfg, Some(GuildId::new(100)), "200", None));
+    assert!(!should_capture_location(
+        &cfg,
+        Some(GuildId::new(100)),
+        "101",
+        Some("300")
+    ));
+    assert!(!should_capture_location(&cfg, None, "101", None));
+
+    assert!(is_bot_excluded(&cfg, true, "400"));
+    assert!(!is_bot_excluded(&cfg, false, "400"));
+    assert!(!is_bot_excluded(&cfg, true, "101"));
+
+    let sig1 = embed_evidence_signature(&[json!({"title": "A", "description": "B", "url": "https://x"})]);
+    let sig2 = embed_evidence_signature(&[json!({"title": "A", "description": "C", "url": "https://x"})]);
+    assert_ne!(sig1, sig2);
+}
+
+#[tokio::test]
+async fn gateway_health_tracker_transitions() {
+    let tracker = GatewayHealthTracker::new(vec!["100".to_string()]);
+    let initial = tracker.snapshot().await;
+    assert!(!initial.ever_ready);
+    assert!(!initial.connected);
+    assert!(initial.down_since.is_some());
+
+    tracker.mark_packet().await;
+    tracker.mark_ready().await;
+    let ready = tracker.snapshot().await;
+    assert!(ready.ever_ready);
+    assert!(ready.connected);
+    assert!(ready.ready_since.is_some());
+    assert!(ready.down_since.is_none());
+    assert!(ready.last_packet_ago_ms.is_some());
+
+    tracker.mark_disconnected(4004, "auth failed".to_string()).await;
+    tracker.mark_invalidated().await;
+    let inv = tracker.snapshot().await;
+    assert!(inv.ever_ready);
+    assert!(!inv.connected);
+    assert!(inv.invalidated);
+    assert_eq!(inv.last_disconnect.unwrap().code, 4004);
+}
+
+#[tokio::test]
+async fn infra_http_endpoints_respond_correctly() {
+    let app = app::testing::create();
+
+    let status_res = app.get("/api/discord/status").await;
+    status_res.assert_status(200);
+    status_res.assert_header("cache-control", "no-store");
+    let body: serde_json::Value = status_res.json();
+    assert_eq!(body["everReady"], false);
+    assert_eq!(body["connected"], false);
+
+    let metrics_res = app.get("/api/metrics").await;
+    metrics_res.assert_status(200);
+    metrics_res.assert_header("cache-control", "no-store");
+    let text = metrics_res.text();
+    assert!(text.contains("bete_messages_captured_total"));
+}

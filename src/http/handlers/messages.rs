@@ -1,0 +1,269 @@
+use laravel::db;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+use crate::config::gmw::GmwConfig;
+use crate::support::cursor::{decode_cursor, encode_cursor};
+
+#[laravel::query]
+pub struct ChannelsQuery {
+    #[serde(rename = "guildId")]
+    pub guild_id: Option<String>,
+}
+
+#[laravel::query]
+pub struct MessagesListQuery {
+    #[serde(rename = "guildId")]
+    pub guild_id: Option<String>,
+    #[serde(rename = "channelId")]
+    pub channel_id: Option<String>,
+    pub cursor: Option<String>,
+    pub limit: Option<i64>,
+    pub search: Option<String>,
+}
+
+async fn query_guilds() -> Vec<Value> {
+    let rows = db::query!(
+        "SELECT guild_id, COUNT(*)::int AS message_count
+         FROM messages
+         WHERE deleted_at IS NULL
+         GROUP BY guild_id
+         ORDER BY message_count DESC"
+    )
+    .select()
+    .await
+    .unwrap_or_default();
+
+    rows.into_iter()
+        .map(|r| {
+            json!({
+                "id": r.try_get::<String>("guild_id").unwrap_or_default(),
+                "messageCount": r.try_get::<i32>("message_count").unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> Vec<Value> {
+    let rows = if let Some(gid) = guild_id {
+        db::query!(
+            "SELECT channel_id,
+                    COALESCE(MAX(NULLIF(metadata::jsonb -> 'channel' ->> 'name', '')), channel_id) AS name,
+                    COUNT(*)::int AS message_count
+             FROM messages
+             WHERE guild_id = {gid} AND deleted_at IS NULL
+             GROUP BY channel_id
+             ORDER BY message_count DESC"
+        )
+        .select()
+        .await
+        .unwrap_or_default()
+    } else {
+        db::query!(
+            "SELECT channel_id,
+                    COALESCE(MAX(NULLIF(metadata::jsonb -> 'channel' ->> 'name', '')), channel_id) AS name,
+                    COUNT(*)::int AS message_count
+             FROM messages
+             WHERE deleted_at IS NULL
+             GROUP BY channel_id
+             ORDER BY message_count DESC"
+        )
+        .select()
+        .await
+        .unwrap_or_default()
+    };
+
+    rows.into_iter()
+        .filter_map(|r| {
+            let cid = r.try_get::<String>("channel_id").ok()?;
+            if cfg.excluded_channel_ids.contains(&cid) {
+                return None;
+            }
+            Some(json!({
+                "id": cid,
+                "name": r.try_get::<String>("name").unwrap_or_default(),
+                "messageCount": r.try_get::<i32>("message_count").unwrap_or(0),
+            }))
+        })
+        .collect()
+}
+
+async fn query_messages(cfg: &GmwConfig, q: &MessagesListQuery) -> Value {
+    let limit = q.limit.unwrap_or(50).clamp(1, 100);
+    let fetch_limit = limit + 1;
+    let cursor = q.cursor.as_deref().and_then(decode_cursor);
+    let cursor_ts = cursor.as_ref().map(|c| c.created_at).unwrap_or(i64::MAX);
+    let cursor_id = cursor.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+    let has_cursor = cursor.is_some();
+
+    let guild_id = q.guild_id.clone().unwrap_or_default();
+    let channel_id = q.channel_id.clone().unwrap_or_default();
+    let search_pattern = q
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{s}%"))
+        .unwrap_or_default();
+
+    let rows = db::query!(
+        "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
+                m.avatar_url, m.content, m.edited_content, m.created_at, m.edited_at,
+                m.deleted_at, m.type, m.ai_status,
+                v.status AS verdict_status,
+                v.reason AS verdict_reason,
+                v.confidence AS verdict_confidence,
+                to_json(v.categories)::text AS verdict_categories_json
+         FROM messages m
+         LEFT JOIN verdicts v ON v.message_id = m.id
+         WHERE ({guild_id} = '' OR m.guild_id = {guild_id})
+           AND ({channel_id} = '' OR m.channel_id = {channel_id})
+           AND ({search_pattern} = '' OR COALESCE(m.edited_content, m.content) ILIKE {search_pattern})
+           AND (NOT {has_cursor} OR (m.created_at, m.id) < ({cursor_ts}, {cursor_id}))
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT {fetch_limit}"
+    )
+    .select()
+    .await
+    .unwrap_or_default();
+
+    let mut items: Vec<Value> = rows
+        .into_iter()
+        .filter_map(|r| {
+            let cid = r.try_get::<String>("channel_id").ok()?;
+            let tid = r.try_get::<Option<String>>("thread_id").ok().flatten();
+            if cfg.excluded_channel_ids.contains(&cid) {
+                return None;
+            }
+            if tid.as_ref().is_some_and(|t| cfg.excluded_thread_ids.contains(t)) {
+                return None;
+            }
+            let cats: Vec<String> = r
+                .try_get::<Option<String>>("verdict_categories_json")
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+
+            Some(json!({
+                "id": r.try_get::<String>("id").unwrap_or_default(),
+                "guild_id": r.try_get::<String>("guild_id").unwrap_or_default(),
+                "channel_id": cid,
+                "thread_id": tid,
+                "user_id": r.try_get::<String>("user_id").unwrap_or_default(),
+                "username": r.try_get::<String>("username").unwrap_or_default(),
+                "avatar_url": r.try_get::<Option<String>>("avatar_url").ok().flatten(),
+                "content": r.try_get::<String>("content").unwrap_or_default(),
+                "edited_content": r.try_get::<Option<String>>("edited_content").ok().flatten(),
+                "created_at": r.try_get::<i64>("created_at").unwrap_or(0),
+                "edited_at": r.try_get::<Option<i64>>("edited_at").ok().flatten(),
+                "deleted_at": r.try_get::<Option<i64>>("deleted_at").ok().flatten(),
+                "type": r.try_get::<String>("type").unwrap_or_else(|_| "text".to_string()),
+                "ai_status": r.try_get::<String>("ai_status").unwrap_or_else(|_| "pending".to_string()),
+                "verdict_status": r.try_get::<Option<String>>("verdict_status").ok().flatten(),
+                "verdict_reason": r.try_get::<Option<String>>("verdict_reason").ok().flatten(),
+                "verdict_confidence": r.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
+                "verdict_categories": cats,
+            }))
+        })
+        .collect();
+
+    let has_more = items.len() > limit as usize;
+    if has_more {
+        items.truncate(limit as usize);
+    }
+
+    let next_cursor = if has_more {
+        items.last().and_then(|last| {
+            let c = last.get("created_at")?.as_i64()?;
+            let id = last.get("id")?.as_str()?;
+            Some(encode_cursor(c, id))
+        })
+    } else {
+        None
+    };
+
+    json!({
+        "items": items,
+        "nextCursor": next_cursor,
+    })
+}
+
+pub async fn page(cfg: Inject<GmwConfig>) -> laravel::Result<Page> {
+    let default_query = MessagesListQuery {
+        guild_id: None,
+        channel_id: None,
+        cursor: None,
+        limit: Some(50),
+        search: None,
+    };
+    let (guilds, channels, messages) = tokio::join!(
+        query_guilds(),
+        query_channels(&cfg, None),
+        query_messages(&cfg, &default_query)
+    );
+
+    Ok(inertia::render(
+        "Messages",
+        props! {
+            guilds,
+            channels,
+            messages,
+        },
+    ))
+}
+
+pub async fn guilds() -> Json<Value> {
+    Json(json!(query_guilds().await))
+}
+
+pub async fn channels(cfg: Inject<GmwConfig>, request: Request) -> Json<Value> {
+    let gid = request.query::<ChannelsQuery>().await.ok().and_then(|q| q.guild_id);
+    Json(json!(query_channels(&cfg, gid.as_deref()).await))
+}
+
+pub async fn list(cfg: Inject<GmwConfig>, request: Request) -> Json<Value> {
+    let q = request.query::<MessagesListQuery>().await.unwrap_or(MessagesListQuery {
+        guild_id: None,
+        channel_id: None,
+        cursor: None,
+        limit: Some(50),
+        search: None,
+    });
+    Json(query_messages(&cfg, &q).await)
+}
+
+pub async fn show(Params(id): Params<String>) -> laravel::Result<Json<Value>> {
+    let row = db::query!(
+        "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
+                m.content, m.edited_content, m.created_at, m.edited_at, m.deleted_at,
+                m.ai_status, v.status AS verdict_status, v.reason AS verdict_reason,
+                v.analysis AS verdict_analysis, v.confidence AS verdict_confidence
+         FROM messages m
+         LEFT JOIN verdicts v ON v.message_id = m.id
+         WHERE m.id = {id}"
+    )
+    .select_one()
+    .await?
+    .or_abort(404)?;
+
+    Ok(Json(json!({
+        "id": row.try_get::<String>("id").unwrap_or_default(),
+        "guild_id": row.try_get::<String>("guild_id").unwrap_or_default(),
+        "channel_id": row.try_get::<String>("channel_id").unwrap_or_default(),
+        "thread_id": row.try_get::<Option<String>>("thread_id").ok().flatten(),
+        "user_id": row.try_get::<String>("user_id").unwrap_or_default(),
+        "username": row.try_get::<String>("username").unwrap_or_default(),
+        "content": row.try_get::<String>("content").unwrap_or_default(),
+        "edited_content": row.try_get::<Option<String>>("edited_content").ok().flatten(),
+        "created_at": row.try_get::<i64>("created_at").unwrap_or(0),
+        "edited_at": row.try_get::<Option<i64>>("edited_at").ok().flatten(),
+        "deleted_at": row.try_get::<Option<i64>>("deleted_at").ok().flatten(),
+        "ai_status": row.try_get::<String>("ai_status").unwrap_or_default(),
+        "verdict_status": row.try_get::<Option<String>>("verdict_status").ok().flatten(),
+        "verdict_reason": row.try_get::<Option<String>>("verdict_reason").ok().flatten(),
+        "verdict_analysis": row.try_get::<Option<String>>("verdict_analysis").ok().flatten(),
+        "verdict_confidence": row.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
+    })))
+}

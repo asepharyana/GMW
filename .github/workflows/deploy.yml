@@ -1,23 +1,5 @@
 name: Build & Deploy
 
-# The deploy path, end to end:
-#
-#   push to main
-#     -> test job (gates against a live Postgres)
-#     -> scripts/deploy-direct.sh ON the VPS: clone the commit, pnpm install,
-#        build both apps, install the systemd units, switch /opt/gmw/current,
-#        restart gmw-backend + gmw-frontend, health-check through Caddy
-#     -> verify job: unit states + HTTP probes
-#
-# TLS and routing are Caddy's job and live in the `asepharyana/infra` repo
-# (`infra/caddy/Caddyfile.prod`, deployed by that repo's own workflow):
-#
-#   browser -> Cloudflare -> Caddy :443 -> 127.0.0.1:4001 (backend) | :4017 (SPA)
-#
-# Nothing here builds or pushes a container image. There is no docker-compose,
-# no nginx unit and no GHCR artifact in this repo: an image would be a second
-# artifact no deploy step ever reads, and the proxy it used to bundle no longer
-# exists.
 on:
   push:
     branches: [main]
@@ -38,17 +20,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
-    # Eleven of the backend test files are real-Postgres integration tests and ten
-    # of those TRUNCATE shared tables, so the suite needs a live database. Each
-    # file takes its own schema via `tests-gateway/isolated-pool.ts`, so they no
-    # longer wipe each other's rows — but they still need a database that HAS the
-    # schema, or every one of them skips.
-    #
-    # Without this block the suite still went green: `TEST_DATABASE_URL` unset
-    # meant every DB-backed file fell back to the hardcoded dev DSN, got
-    # ECONNREFUSED, warned, and skipped its assertions. The one test that
-    # touched Postgres directly had no such guard and failed the run instead, so
-    # a missing database read as a flaky test rather than a missing service.
     services:
       postgres:
         image: postgres:18
@@ -65,12 +36,7 @@ jobs:
           --health-retries 5
 
     env:
-      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/gmw_test
-      # A DB-backed test file that cannot build its isolated schema FAILS the run
-      # rather than skipping. Without this, a missing schema silently skips every
-      # assertion in those files and the suite still reports green — measured at
-      # 21 files skipping against an empty database.
-      GMW_REQUIRE_TEST_DB: "1"
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/gmw_test
 
     steps:
       - name: Checkout
@@ -82,68 +48,91 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 22
+          cache: npm
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Apply schema to the test database
-        # `0000_baseline.sql` IS the schema of record: one migration, the whole
-        # schema, verified to apply to an empty database (14 tables, 2 functions
-        # including `claim_messages`, which the worker's queue depends on).
-        #
-        # `psql -f` rather than `pnpm db:migrate` on purpose. The drizzle
-        # migrator loads `src/core/config`, whose zod schema validates
-        # DISCORD_TOKEN / AI_LLM_API_KEY and friends at import time — so running
-        # it from CI means stubbing application config to create tables. This
-        # step needs no application config and no build step, and the ledger it
-        # would write (`__drizzle_migrations`) is read by no test in this suite.
-        #
-        # Driven by the journal, NOT by naming `0000_baseline.sql`. The old
-        # hard-coded filename silently applied the FIRST migration only, so a
-        # later one (0002) was present on disk but never ran here — the tests
-        # then exercised a schema the code no longer expects and failed on the
-        # difference, which is CI doing its job but blaming the wrong thing.
-        # Reading `meta/_journal.json` is also what the real migrator does at
-        # boot, so this cannot drift from it again: adding a migration means
-        # adding a journal entry (see `drizzle-kit generate --custom`).
+      - name: Frontend typecheck & build
         run: |
-          for tag in $(jq -r '.entries | sort_by(.when) | .[] | .tag' apps/backend/drizzle/migrations/meta/_journal.json); do
-            echo "applying $tag"
-            psql -v ON_ERROR_STOP=1 "$TEST_DATABASE_URL" -f "apps/backend/drizzle/migrations/$tag.sql"
-          done
+          npm ci
+          npm run types:check
+          npm run build
 
-      - name: Install deps + test
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Rust fmt, clippy & test
         run: |
-          pnpm install --frozen-lockfile
-          # Vitest (migrated from `bun test` in P0). The include globs and the
-          # setup-env preload both live in vitest.config.ts — the stale
-          # src/e2e.test.ts that needed a live API_BASE has been deleted.
-          pnpm --filter discord-moderation-backend run test
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
 
-
-      - name: Typecheck + build frontend
-        run: pnpm --filter frontend run build
-
-      - name: Biome + design lint (frontend)
-        run: |
-          pnpm --filter frontend run lint
-
-  deploy:
+  build:
     needs: test
-    runs-on: ubuntu-latest
-    # `github.ref`, NOT `event_name`. A manual `workflow_dispatch` RUNS THIS FILE
-    # FROM THE DISPATCHED REF and DOES receive the repository secrets, so an
-    # event-based gate would still let a dispatch aimed at a branch deploy that
-    # branch's `github.sha` — overwriting production with unreviewed code.
-    # Verified on mcpedia on 2026-10-17.
     if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build frontend assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package release tarball
+        run: |
+          mkdir -p dist-pkg
+          cp target/release/gmw dist-pkg/gmw
+          cp -r public dist-pkg/public
+          mkdir -p dist-pkg/resources
+          cp -r resources/views dist-pkg/resources/views
+          mkdir -p dist-pkg/infra
+          cp -r infra/systemd dist-pkg/infra/systemd
+          tar -czf gmw-release.tar.gz -C dist-pkg .
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmw-release
+          path: gmw-release.tar.gz
+
+  deploy:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: gmw-release
 
       - name: Setup SSH key
         env:
@@ -156,60 +145,9 @@ jobs:
           ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Deploy via scripts/deploy-direct.sh
-        # The heavy lifting lives in scripts/deploy-direct.sh, which runs ON
-        # the VPS: it clones the commit, runs pnpm install, builds each app,
-        # prunes devDeps, installs the wrappers + systemd units, switches
-        # /opt/gmw/current, restarts the two units and runs a stability-aware
-        # health check (systemctl + HTTP probes through Caddy).
-        #
-        # The script is SCP'd from THIS checkout, not run from
-        # /opt/gmw/current/scripts/. Running it from the active release would
-        # be a chicken-and-egg trap: a fix to the deploy script could never
-        # take effect, because the copy that would apply it is itself the
-        # stale one. This step shipped that exact failure (exit 127, old
-        # script without the bun PATH fix).
-        #
-        # Caddy is deliberately NOT touched here. Its config is host-wide and
-        # owned by the `asepharyana/infra` repo; a per-app deploy rewriting it
-        # would race every other app on that host.
-        #
-        # NOTE: service env (DATABASE_URL, AI_LLM_API_KEY, …) comes from
-        # the Bitwarden Secrets Manager backend via /usr/local/bin/bws-exec,
-        # NOT from an EnvironmentFile — /etc/gmw/ is empty on the VPS.
-        #
-        # A deploy does NOT touch runtime data. It used to drop and rebuild the
-        # Postgres schema on every run, which meant the dashboard always came up
-        # against an empty database and every deploy destroyed the history the
-        # product exists to show. Migrations still run on boot; they are
-        # additive and skip what the ledger already records.
-        #
-        # Wiping is now an explicit, manual operation:
-        #   scripts/reset-data.sh --dry-run   (what would go)
-        #   scripts/reset-data.sh             (actually drop the schema)
-        #
-        # The Discord capture process and the moderation worker used to be
-        # separate units checked here; both are now inside gmw-backend.
+      - name: Deploy artifact to VPS
         run: |
-          echo "=== Deploying ${{ github.sha }} to $VPS_HOST ==="
           scp -q scripts/deploy-direct.sh "$VPS_USER@$VPS_HOST:/tmp/deploy-direct.sh"
+          scp -q gmw-release.tar.gz "$VPS_USER@$VPS_HOST:/tmp/gmw-release.tar.gz"
           ssh "$VPS_USER@$VPS_HOST" \
-            "sed -i 's/\r$//' /tmp/deploy-direct.sh && bash /tmp/deploy-direct.sh ${{ github.sha }}"
-          echo "✅ deploy finished"
-
-      - name: Verify services
-        run: |
-          ssh "$VPS_USER@$VPS_HOST" \
-            "echo '--- units ---'; \
-             for u in gmw-backend gmw-frontend; do \
-               state=\$(sudo systemctl is-active \$u 2>/dev/null || echo inactive); \
-               echo \"  \$u -> \$state\"; \
-             done; \
-             echo '--- proxy (owned by the infra repo) ---'; \
-             echo \"  caddy -> \$(sudo systemctl is-active caddy 2>/dev/null || echo inactive)\"; \
-             echo \"  gmw-proxy -> \$(sudo systemctl is-active gmw-proxy 2>/dev/null || echo 'not installed (correct)')\"; \
-             echo '--- HTTP ---'; \
-             for url in http://127.0.0.1:4001/api/health http://127.0.0.1:4017/ https://gmw.asepharyana.my.id/api/health https://gmw.asepharyana.my.id/moderation; do \
-               code=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \$url); \
-               echo \"  \$url -> \$code\"; \
-             done"
+            "sed -i 's/\r$//' /tmp/deploy-direct.sh && bash /tmp/deploy-direct.sh ${{ github.sha }} /tmp/gmw-release.tar.gz"

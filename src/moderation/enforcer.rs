@@ -1,0 +1,533 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use laravel::db;
+use moka::future::Cache;
+use serde_json::Value;
+use serenity::all::{ChannelId, EditMember, GuildId, MessageId, UserId};
+use uuid::Uuid;
+
+use crate::ai::client::AiClient;
+use crate::config::gmw::GmwConfig;
+use crate::discord::DiscordState;
+use crate::events::ModerationActionExecuted;
+use crate::moderation::eligibility::{
+    EligibilityMessage, EligibilityVerdict, holds_exempt_role, is_eligible_for_auto_delete, is_name_implicated,
+    is_nickname_only_violation,
+};
+use crate::moderation::policy::USERNAME_SYSTEM_PROMPT;
+use crate::support::lenient_json::extract_lenient_json;
+
+const MAX_ATTEMPTS: i32 = 5;
+const STALE_CLAIM_MS: u64 = 60_000;
+
+#[derive(Clone)]
+pub struct EnforcerState {
+    pub nickname_cooldown: Cache<String, i64>,
+}
+
+impl EnforcerState {
+    pub fn new(cooldown_ms: u64) -> Self {
+        Self {
+            nickname_cooldown: Cache::builder()
+                .max_capacity(200)
+                .time_to_live(Duration::from_millis(cooldown_ms.max(1000)))
+                .build(),
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn is_already_deleted_discord_error(err_str: &str) -> bool {
+    err_str.contains("10008")
+        || err_str.contains("10003")
+        || err_str.contains("Unknown Message")
+        || err_str.contains("Unknown Channel")
+        || err_str.contains("404")
+}
+
+pub fn is_permanent_permission_discord_error(err_str: &str) -> bool {
+    err_str.contains("50013")
+        || err_str.contains("50001")
+        || err_str.contains("Missing Permissions")
+        || err_str.contains("Missing Access")
+}
+
+pub fn display_name_fallbacks(
+    global_name: Option<&str>,
+    username: Option<&str>,
+    display_name: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in [global_name, username, display_name].into_iter().flatten() {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+pub fn parse_offensive_flag(text: &str) -> Option<bool> {
+    let json_val = extract_lenient_json(text)?;
+    let obj = json_val.as_object()?;
+    for key in ["offensive", "is_offensive", "violation", "violates"] {
+        if let Some(val) = obj.get(key) {
+            if let Some(b) = val.as_bool() {
+                return Some(b);
+            }
+            if let Some(s) = val.as_str() {
+                if s.eq_ignore_ascii_case("true") {
+                    return Some(true);
+                }
+                if s.eq_ignore_ascii_case("false") {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NicknameOutcome {
+    Reset,
+    Skipped,
+    Failed { retryable: bool },
+}
+
+pub async fn run_once(
+    cfg: &GmwConfig,
+    ai: &AiClient,
+    discord: &DiscordState,
+    enforcer: &EnforcerState,
+) -> laravel::Result<()> {
+    let rt = {
+        let guard = discord.runtime.read().await;
+        guard.clone()
+    };
+    let Some(rt) = rt else {
+        return Ok(());
+    };
+
+    let now = now_ms();
+    let stale_cutoff = now - cfg.auto_delete_flagged_delay_ms.max(STALE_CLAIM_MS) as i64;
+    let _ = db::query!(
+        "UPDATE verdicts
+         SET auto_delete_state = 'pending'
+         WHERE auto_delete_state = 'claimed' AND auto_delete_claimed_at < {stale_cutoff}"
+    )
+    .update()
+    .await;
+
+    let not_before = now - cfg.auto_delete_flagged_delay_ms as i64;
+    let cooldown_cutoff = now - 900_000;
+
+    let rows = db::query!(
+        "WITH candidates AS (
+            SELECT v.message_id
+            FROM verdicts v
+            JOIN messages m ON m.id = v.message_id
+            WHERE v.status = 'deleted'
+              AND (
+                (m.ai_status = 'analyzed' AND m.deleted_at IS NULL)
+                OR (m.deleted_at IS NOT NULL AND v.categories && ARRAY['offensive_nickname','offensive_username']::text[])
+              )
+              AND v.created_at <= {not_before}
+              AND (
+                v.auto_delete_state IS NULL
+                OR v.auto_delete_state = 'pending'
+                OR (
+                    v.auto_delete_state = 'failed'
+                    AND v.auto_delete_attempts < {MAX_ATTEMPTS}
+                    AND COALESCE(v.auto_delete_claimed_at, 0) <= {cooldown_cutoff}
+                )
+              )
+              AND COALESCE((m.metadata::jsonb -> 'channel' ->> 'nsfw')::boolean, false) = false
+            ORDER BY v.created_at ASC
+            LIMIT 10
+            FOR UPDATE OF v SKIP LOCKED
+        )
+        UPDATE verdicts v
+        SET auto_delete_state = 'claimed',
+            auto_delete_claimed_at = {now}
+        FROM messages m
+        WHERE v.message_id IN (SELECT message_id FROM candidates)
+          AND m.id = v.message_id
+        RETURNING v.message_id, v.status, v.reason, v.confidence, v.score,
+                  to_json(v.categories)::text AS categories_json,
+                  to_json(v.flags)::text AS flags_json,
+                  v.evidence::text AS evidence_json, v.policy_version,
+                  v.analysis, v.auto_delete_attempts,
+                  m.guild_id, m.channel_id, m.user_id, m.thread_id, m.username,
+                  m.content, m.edited_content, m.metadata, m.deleted_at"
+    )
+    .select()
+    .await?;
+
+    for row in rows {
+        let msg_id: String = row.try_get("message_id")?;
+        let guild_id: String = row.try_get("guild_id")?;
+        let channel_id: String = row.try_get("channel_id")?;
+        let thread_id: Option<String> = row.try_get("thread_id").ok().flatten();
+        let user_id: String = row.try_get("user_id")?;
+        let username: Option<String> = row.try_get("username").ok().flatten();
+        let content: String = row.try_get("content").unwrap_or_default();
+        let edited_content: Option<String> = row.try_get("edited_content").ok().flatten();
+        let deleted_at: Option<i64> = row.try_get("deleted_at").ok().flatten();
+        let metadata_str: Option<String> = row.try_get("metadata").ok().flatten();
+        let metadata = metadata_str
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+        let status: String = row.try_get("status")?;
+        let reason: Option<String> = row.try_get("reason").ok().flatten();
+        let confidence: f64 = row.try_get::<f64>("confidence").unwrap_or(0.0);
+        let score: Option<f64> = row.try_get::<Option<f64>>("score").ok().flatten();
+        let categories: Vec<String> = row
+            .try_get::<Option<String>>("categories_json")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let flags: Vec<String> = row
+            .try_get::<Option<String>>("flags_json")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let evidence_json: Option<String> = row.try_get::<Option<String>>("evidence_json").ok().flatten();
+        let policy_version: Option<String> = row.try_get::<Option<String>>("policy_version").ok().flatten();
+        let analysis: String = row.try_get("analysis").unwrap_or_default();
+        let attempts: i32 = row.try_get("auto_delete_attempts").unwrap_or(0);
+
+        let audit = ActionAudit {
+            flags_json: serde_json::to_string(&flags).ok(),
+            categories_json: serde_json::to_string(&categories).ok(),
+            confidence: Some(confidence as f32),
+            score: score.map(|s| s as f32),
+            evidence_json,
+            policy_version,
+            username: username.clone(),
+            server_nick: metadata
+                .as_ref()
+                .and_then(|m| m.pointer("/member/displayName"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .or_else(|| username.clone()),
+        };
+
+        let emsg = EligibilityMessage {
+            id: msg_id.clone(),
+            guild_id: guild_id.clone(),
+            channel_id: channel_id.clone(),
+            user_id: user_id.clone(),
+            content,
+            edited_content,
+            metadata,
+        };
+        let everdict = EligibilityVerdict {
+            status,
+            confidence,
+            categories,
+            flags,
+            analysis,
+        };
+
+        let bot_uid = discord.bot_user_id.read().await.map(|id| id.to_string());
+
+        if is_nickname_only_violation(&emsg, &everdict) {
+            let outcome = try_reset_nickname(
+                cfg,
+                ai,
+                &rt.http,
+                enforcer,
+                bot_uid.as_deref(),
+                &guild_id,
+                &user_id,
+                &msg_id,
+                username.as_deref(),
+                &emsg,
+                reason.as_deref().unwrap_or("nickname melanggar aturan server"),
+                &audit,
+            )
+            .await;
+
+            let (next_state, next_attempts) = match outcome {
+                NicknameOutcome::Reset | NicknameOutcome::Skipped => ("done", attempts),
+                NicknameOutcome::Failed { retryable: false } => ("failed", MAX_ATTEMPTS),
+                NicknameOutcome::Failed { retryable: true } => ("failed", attempts + 1),
+            };
+            let _ = db::query!(
+                "UPDATE verdicts SET auto_delete_state = {next_state}, auto_delete_attempts = {next_attempts}
+                 WHERE message_id = {msg_id}"
+            )
+            .update()
+            .await;
+            continue;
+        }
+
+        if is_name_implicated(&emsg, &everdict) {
+            let _ = try_reset_nickname(
+                cfg,
+                ai,
+                &rt.http,
+                enforcer,
+                bot_uid.as_deref(),
+                &guild_id,
+                &user_id,
+                &msg_id,
+                username.as_deref(),
+                &emsg,
+                "nickname juga melanggar; nickname direset dan pesan dihapus",
+                &audit,
+            )
+            .await;
+        }
+
+        if deleted_at.is_some() {
+            let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
+                .update()
+                .await;
+            continue;
+        }
+
+        if !is_eligible_for_auto_delete(cfg, &emsg, &everdict) {
+            let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
+                .update()
+                .await;
+            continue;
+        }
+
+        let target_ch = thread_id.as_deref().unwrap_or(&channel_id);
+        let (Ok(ch_u64), Ok(msg_u64)) = (target_ch.parse::<u64>(), msg_id.parse::<u64>()) else {
+            continue;
+        };
+
+        match rt
+            .http
+            .delete_message(ChannelId::new(ch_u64), MessageId::new(msg_u64), None)
+            .await
+        {
+            Ok(()) => {
+                let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
+                    .update()
+                    .await;
+                record_moderation_action(
+                    &msg_id,
+                    &user_id,
+                    &guild_id,
+                    "delete_message",
+                    reason.as_deref().unwrap_or("melanggar aturan server"),
+                    "executed",
+                    None,
+                    &audit,
+                )
+                .await;
+            }
+            Err(err) => {
+                let err_str = err.to_string();
+                if is_already_deleted_discord_error(&err_str) {
+                    let _ = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
+                        .update()
+                        .await;
+                } else {
+                    let next_attempts = if is_permanent_permission_discord_error(&err_str) {
+                        MAX_ATTEMPTS
+                    } else {
+                        attempts + 1
+                    };
+                    let _ = db::query!(
+                        "UPDATE verdicts SET auto_delete_state = 'failed', auto_delete_attempts = {next_attempts}
+                         WHERE message_id = {msg_id}"
+                    )
+                    .update()
+                    .await;
+                    record_moderation_action(
+                        &msg_id,
+                        &user_id,
+                        &guild_id,
+                        "delete_message",
+                        reason.as_deref().unwrap_or("melanggar aturan server"),
+                        "failed",
+                        Some(&err_str),
+                        &audit,
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+struct ActionAudit {
+    flags_json: Option<String>,
+    categories_json: Option<String>,
+    confidence: Option<f32>,
+    score: Option<f32>,
+    evidence_json: Option<String>,
+    policy_version: Option<String>,
+    username: Option<String>,
+    server_nick: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_reset_nickname(
+    cfg: &GmwConfig,
+    ai: &AiClient,
+    http: &serenity::http::Http,
+    enforcer: &EnforcerState,
+    bot_user_id: Option<&str>,
+    guild_id: &str,
+    user_id: &str,
+    msg_id: &str,
+    username: Option<&str>,
+    emsg: &EligibilityMessage,
+    reason: &str,
+    audit: &ActionAudit,
+) -> NicknameOutcome {
+    if bot_user_id.is_some_and(|bid| bid == user_id) {
+        return NicknameOutcome::Skipped;
+    }
+    if holds_exempt_role(cfg, emsg) {
+        return NicknameOutcome::Skipped;
+    }
+
+    let cooldown_key = format!("{guild_id}:{user_id}");
+    if enforcer.nickname_cooldown.get(&cooldown_key).await.is_some() {
+        return NicknameOutcome::Skipped;
+    }
+
+    let (Ok(gid), Ok(uid)) = (guild_id.parse::<u64>(), user_id.parse::<u64>()) else {
+        return NicknameOutcome::Failed { retryable: false };
+    };
+
+    if let Err(err) = GuildId::new(gid)
+        .edit_member(http, UserId::new(uid), EditMember::new().nickname(""))
+        .await
+    {
+        let err_str = err.to_string();
+        tracing::warn!(%msg_id, %user_id, %err, "Failed to reset nickname");
+        record_moderation_action(
+            msg_id,
+            user_id,
+            guild_id,
+            "reset_nickname",
+            reason,
+            "failed",
+            Some(&err_str),
+            audit,
+        )
+        .await;
+        return NicknameOutcome::Failed {
+            retryable: !is_permanent_permission_discord_error(&err_str),
+        };
+    }
+
+    let (fresh_global, fresh_username, fresh_display) = match GuildId::new(gid).member(http, UserId::new(uid)).await {
+        Ok(member) => (
+            member.user.global_name.clone(),
+            Some(member.user.name.clone()),
+            Some(member.display_name().to_string()),
+        ),
+        Err(_) => (
+            emsg.metadata
+                .as_ref()
+                .and_then(|m| m.pointer("/author/globalName"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
+            username.map(ToString::to_string),
+            None,
+        ),
+    };
+
+    let fallbacks = display_name_fallbacks(
+        fresh_global.as_deref(),
+        fresh_username.as_deref(),
+        fresh_display.as_deref(),
+    );
+    if ai.is_configured() {
+        for candidate in fallbacks {
+            if let Ok(resp) = ai
+                .complete_text(
+                    USERNAME_SYSTEM_PROMPT,
+                    &format!("Username: \"{candidate}\""),
+                    100,
+                    Duration::from_secs(10),
+                )
+                .await
+                && parse_offensive_flag(&resp.text).unwrap_or(false)
+            {
+                let suffix = (now_ms() % 90000).abs() + 10000;
+                let random_nick = format!("User{suffix}");
+                let _ = GuildId::new(gid)
+                    .edit_member(http, UserId::new(uid), EditMember::new().nickname(&random_nick))
+                    .await;
+                break;
+            }
+        }
+    }
+
+    enforcer.nickname_cooldown.insert(cooldown_key, now_ms()).await;
+    record_moderation_action(
+        msg_id,
+        user_id,
+        guild_id,
+        "reset_nickname",
+        reason,
+        "executed",
+        None,
+        audit,
+    )
+    .await;
+    NicknameOutcome::Reset
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_moderation_action(
+    message_id: &str,
+    user_id: &str,
+    guild_id: &str,
+    action_type: &str,
+    reason: &str,
+    status: &str,
+    error: Option<&str>,
+    audit: &ActionAudit,
+) {
+    let id = Uuid::new_v4().to_string();
+    let ts = now_ms();
+    let executed_at = if status == "executed" { Some(ts) } else { None };
+
+    let _ = db::query!(
+        "INSERT INTO moderation_actions (
+            id, message_id, user_id, guild_id, action_type, reason,
+            executed_by, status, error, created_at, executed_at,
+            flags, categories, confidence, score, evidence, policy_version,
+            username, server_nick
+         ) VALUES (
+            {id}, {message_id}, {user_id}, {guild_id}, {action_type}, {reason},
+            'auto-delete-manager', {status}, {error}, {ts}, {executed_at},
+            {audit.flags_json}, {audit.categories_json}, {audit.confidence}, {audit.score},
+            {audit.evidence_json}, {audit.policy_version}, {audit.username}, {audit.server_nick}
+         )"
+    )
+    .insert()
+    .await;
+
+    let _ = (ModerationActionExecuted {
+        id,
+        message_id: Some(message_id.to_string()),
+        action_type: action_type.to_string(),
+        status: status.to_string(),
+    })
+    .dispatch()
+    .await;
+}
