@@ -239,3 +239,21 @@ fn multi_message_sequences_and_split_bypass_guards() {
     };
     assert!(!is_nickname_only_violation(&emsg, &everdict));
 }
+
+#[test]
+fn welcome_message_and_card_rendering() {
+    use app::config::gmw::GmwConfig;
+    use app::discord::welcome::{format_welcome_message, render_welcome_card};
+
+    let cfg = GmwConfig::from_env_lookup(|_| None).expect("default config");
+    let text = format_welcome_message(&cfg, "348693020817883137", "not.hingness", "not.hingness");
+    assert_eq!(
+        text,
+        "Selamat datang di server discord enggan ngoding <@348693020817883137>!\nJangan lupa baca <#1206214656625217567> dulu ya...!\nSeberapa enggan lo ngoding?"
+    );
+
+    let png = render_welcome_card("NOT.HINGNESS", None).expect("render welcome card");
+    assert!(png.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
+    let decoded = image::load_from_memory(&png).expect("decode png");
+    assert_eq!((decoded.width(), decoded.height()), (1024, 500));
+}

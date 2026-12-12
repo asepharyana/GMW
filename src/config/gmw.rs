@@ -26,6 +26,11 @@ pub struct GmwConfig {
     pub ai_skip_analysis_channel_ids: HashSet<String>,
     pub ai_skip_analysis_thread_ids: HashSet<String>,
 
+    // Welcome
+    pub welcome_channel_id: Option<String>,
+    pub welcome_rules_channel_id: String,
+    pub welcome_message_template: String,
+
     // Server & Auth
     pub node_env: String,
     pub log_level: String,
@@ -213,6 +218,12 @@ impl GmwConfig {
             ai_skip_analysis_user_ids: split_set("AI_SKIP_ANALYSIS_USER_IDS", "411916947773587456"),
             ai_skip_analysis_channel_ids: split_set("AI_SKIP_ANALYSIS_CHANNEL_IDS", ""),
             ai_skip_analysis_thread_ids: split_set("AI_SKIP_ANALYSIS_THREAD_IDS", ""),
+            welcome_channel_id: opt_non_empty("WELCOME_CHANNEL_ID"),
+            welcome_rules_channel_id: str_or("WELCOME_RULES_CHANNEL_ID", "1206214656625217567"),
+            welcome_message_template: str_or(
+                "WELCOME_MESSAGE_TEMPLATE",
+                "Selamat datang di server discord enggan ngoding {mention}!\nJangan lupa baca <#{rules_channel}> dulu ya...!\nSeberapa enggan lo ngoding?",
+            ),
             node_env,
             log_level: str_or("LOG_LEVEL", "info"),
             webserver_host: str_or("WEBSERVER_HOST", "127.0.0.1"),

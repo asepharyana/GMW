@@ -2,6 +2,7 @@ pub mod capture;
 pub mod handler;
 pub mod health;
 pub mod metadata;
+pub mod welcome;
 
 use std::sync::Arc;
 

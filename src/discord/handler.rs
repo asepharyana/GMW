@@ -1,7 +1,7 @@
 use laravel::context::Context as LaravelContext;
 use serenity::all::{
-    ChannelId, Context, Event, EventHandler, GuildId, Message, MessageId, MessageUpdateEvent, RawEventHandler, Ready,
-    ResumedEvent, ShardStageUpdateEvent,
+    ChannelId, Context, Event, EventHandler, GuildId, Member, Message, MessageId, MessageUpdateEvent, RawEventHandler,
+    Ready, ResumedEvent, ShardStageUpdateEvent,
 };
 use serenity::async_trait;
 use serenity::gateway::ConnectionStage;
@@ -10,6 +10,7 @@ use crate::config::gmw::GmwConfig;
 use crate::discord::DiscordState;
 use crate::discord::capture::{handle_message_create, handle_message_delete, handle_message_update};
 use crate::discord::health::GatewayHealthTracker;
+use crate::discord::welcome::handle_member_join;
 
 pub struct GmwDiscordHandler {
     pub laravel_ctx: LaravelContext,
@@ -82,6 +83,15 @@ impl EventHandler for GmwDiscordHandler {
             .clone()
             .scope(async {
                 handle_message_delete(&self.config, channel_id, deleted_message_id, guild_id).await;
+            })
+            .await;
+    }
+
+    async fn guild_member_addition(&self, ctx: Context, new_member: Member) {
+        self.laravel_ctx
+            .clone()
+            .scope(async {
+                handle_member_join(&ctx, &self.config, &new_member).await;
             })
             .await;
     }

@@ -27,6 +27,8 @@ moka = { version = "0.12", features = ["future"] }
 md-5 = "0.10"
 regex = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+ab_glyph = "0.2"
 
 [profile.dev]
 debug = "line-tables-only"
