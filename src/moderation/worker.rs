@@ -325,7 +325,13 @@ pub async fn run_once(
 
     for ((ch_id, th_id), min_ts) in channel_min_ts {
         let cutoff = min_ts - 300_000;
-        let hist_rows = db::query!(
+        // A failure here degrades the analysis: the model sees the message under
+        // review but not the conversation around it, and would judge a reply
+        // without the context that provoked it. That is a deliberate trade — one
+        // unreadable history query must not block moderation of the message in
+        // hand — but it has to be visible, or every verdict silently loses its
+        // context and nobody can tell why the judgements got worse.
+        let hist_rows = match db::query!(
             "SELECT id, channel_id, thread_id, user_id, username,
                     COALESCE(edited_content, content) AS content, created_at
              FROM messages
@@ -338,7 +344,13 @@ pub async fn run_once(
         )
         .select()
         .await
-        .unwrap_or_default();
+        {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(%ch_id, %err, "Conversation history unavailable; analysing without it");
+                continue;
+            }
+        };
 
         for hr in hist_rows {
             let hid: String = match hr.try_get("id") {
@@ -415,14 +427,23 @@ pub async fn run_once(
     let mut images_by_message: HashMap<String, Vec<String>> = HashMap::new();
     if !media_ids.is_empty() {
         let ids_json = serde_json::to_string(&media_ids).unwrap_or_else(|_| "[]".to_string());
-        let att_rows = db::query!(
+        // Same trade as the history query: an unreadable attachment lookup means
+        // the model cannot see images that were posted, so a visual violation is
+        // judged on text alone. Degrade, but say so.
+        let att_rows = match db::query!(
             "SELECT message_id, COALESCE(uploaded_url, discord_url) AS url, type
              FROM attachments
              WHERE message_id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))"
         )
         .select()
         .await
-        .unwrap_or_default();
+        {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(%err, "Attachment metadata unavailable; analysing without images");
+                Vec::new()
+            }
+        };
         for a in att_rows {
             let (Ok(mid), Ok(mime), Ok(url)) = (
                 a.try_get::<String>("message_id"),
