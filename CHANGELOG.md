@@ -1,3 +1,10 @@
+# [1.18.0](https://github.com/MythEclipse/GMW/compare/v1.17.0...v1.18.0) (2026-12-12)
+
+
+### Features
+
+* **security:** add AES-256-GCM encryption at rest for stored message data ([4b5de45](https://github.com/MythEclipse/GMW/commit/4b5de45d290d252854e8d946b239d9b8e22d9a6d))
+
 # [1.17.0](https://github.com/MythEclipse/GMW/compare/v1.16.0...v1.17.0) (2026-12-12)
 
 
