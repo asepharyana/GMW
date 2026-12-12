@@ -59,6 +59,55 @@ fn parser_merges_separated_message_and_nickname_lanes() {
 }
 
 #[test]
+fn parser_requires_explanations_for_clean_and_deleted_decisions() {
+    let raw = r#"[
+        {"message_id":"clean","status":"clean","confidence":0.99},
+        {"message_id":"delete","status":"deleted","confidence":0.99,"reason":"  ","analysis":""},
+        {"message_id":"explained","status":"clean","confidence":0.9,"analysis":"Percakapan biasa tentang jadwal bermain; tidak ada ajakan spam atau ancaman."},
+        {"message_id":"reason-only","status":"deleted","reason":"Pesan berisi tautan phishing dan permintaan kredensial."}
+    ]"#;
+    let parsed = parse_batch_response(
+        raw,
+        &[
+            "clean".into(),
+            "delete".into(),
+            "explained".into(),
+            "reason-only".into(),
+        ],
+    );
+    assert!(!parsed.batch_failed);
+    for item in &parsed.verdicts[..2] {
+        assert_eq!(item.status, VerdictStatus::Error);
+        assert_eq!(item.action, VerdictAction::Clean);
+        assert!(
+            item.per_message_error
+                .as_deref()
+                .is_some_and(|error| error.contains("Missing explanation"))
+        );
+        assert_ne!(item.reason.as_deref(), Some("Melanggar aturan server"));
+    }
+    let explained = &parsed.verdicts[2];
+    assert_eq!(explained.status, VerdictStatus::Clean);
+    assert_eq!(explained.reason.as_deref(), Some(explained.analysis.as_str()));
+    assert!(explained.per_message_error.is_none());
+    assert_eq!(parsed.verdicts[3].status, VerdictStatus::Deleted);
+    assert_eq!(parsed.verdicts[3].action, VerdictAction::DeleteMessage);
+}
+
+#[test]
+fn parser_preserves_supplied_reason_and_evidence_without_invention() {
+    let raw = r#"[{"message_id":"m1","status":"deleted","reason":"Promosi phishing melalui tautan palsu.","analysis":"Pengirim meminta kredensial pada situs yang meniru Discord.","evidence":["masukkan password Discord"],"categories":["phishing"]}]"#;
+    let parsed = parse_batch_response(raw, &["m1".into()]);
+    let verdict = &parsed.verdicts[0];
+    assert_eq!(
+        verdict.reason.as_deref(),
+        Some("Promosi phishing melalui tautan palsu.")
+    );
+    assert_eq!(verdict.evidence, vec!["masukkan password Discord"]);
+    assert_eq!(verdict.status, VerdictStatus::Deleted);
+}
+
+#[test]
 fn eligibility_enforces_nickname_only_and_suppressed_embeds_gates() {
     let cfg = GmwConfig::from_env_lookup(|k| {
         HashMap::from([("AUTO_DELETE_EXEMPT_ROLE_IDS", "999")])

@@ -137,7 +137,7 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
             .trim()
             .to_lowercase();
 
-        let status = match raw_status.as_str() {
+        let mut status = match raw_status.as_str() {
             "clean" => VerdictStatus::Clean,
             "deleted" => VerdictStatus::Deleted,
             _ => VerdictStatus::Error,
@@ -146,7 +146,6 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
         let categories = extract_string_array(item.get("categories"));
         let flags = extract_string_array(item.get("flags"));
         let effective = if !categories.is_empty() { &categories } else { &flags };
-        let action = action_for_categories(effective, status.as_str());
 
         let confidence = item
             .get("confidence")
@@ -159,26 +158,37 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
             .unwrap_or(confidence)
             .clamp(0.0, 1.0);
 
-        let reason = item
-            .get("reason")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .or_else(|| {
-                if status == VerdictStatus::Deleted {
-                    Some("Melanggar aturan server".to_string())
-                } else {
-                    None
-                }
-            });
-
         let analysis = item
             .get("analysis")
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim()
             .to_string();
+        let mut reason = item
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| (!analysis.is_empty()).then(|| analysis.clone()));
+        let per_message_error = if status != VerdictStatus::Error && reason.is_none() {
+            status = VerdictStatus::Error;
+            reason = Some("Hasil analisis belum menyertakan alasan keputusan; analisis perlu diulang.".to_string());
+            Some("Missing explanation in model verdict".to_string())
+        } else if status == VerdictStatus::Error {
+            let error = if raw_status == "error" {
+                "Model returned an analysis error"
+            } else {
+                "Invalid or missing verdict status"
+            };
+            if reason.is_none() {
+                reason = Some("Hasil analisis tidak valid; keputusan belum dapat digunakan.".to_string());
+            }
+            Some(error.to_string())
+        } else {
+            None
+        };
+        let action = action_for_categories(effective, status.as_str());
 
         let evidence = extract_string_array(item.get("evidence"));
         let mut related_seen = HashSet::new();
@@ -203,11 +213,7 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
             evidence,
             related_message_ids,
             policy_version: POLICY_VERSION.to_string(),
-            per_message_error: if status == VerdictStatus::Error {
-                Some("Invalid or missing status".to_string())
-            } else {
-                None
-            },
+            per_message_error,
         });
     }
 

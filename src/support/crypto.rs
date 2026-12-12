@@ -7,9 +7,19 @@ use laravel::db;
 pub const ENC_PREFIX: &str = "enc:v1:";
 const NONCE_LEN: usize = 12;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DataCipher {
     key: Option<[u8; 32]>,
+}
+
+impl std::fmt::Debug for DataCipher {
+    /// Never print the key material: a derived `Debug` would expose the raw
+    /// AES-256 key through any log line or panic message that formats it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DataCipher")
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl DataCipher {

@@ -1,8 +1,11 @@
-import { router } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import { useEchoPublic } from '@laravel/echo-react';
-import { useState } from 'react';
+import { ArrowDown, ArrowUpRight, FileText, Hash, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { Shell } from '@/layouts/Shell';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatNumber } from '@/lib/format';
+import { useDebouncedCallback } from '@/lib/use-debounced-callback';
 
 interface MessageItem {
     id: string;
@@ -16,147 +19,392 @@ interface MessageItem {
     ai_status: string;
     verdict_status: string | null;
     verdict_reason: string | null;
+    verdict_analysis?: string | null;
+    verdict_confidence?: number | null;
+    verdict_action?: string | null;
     verdict_categories: string[];
 }
 
 interface MessagesProps {
-    guilds: Array<{ id: string; messageCount: number }>;
     channels: Array<{ id: string; name: string; messageCount: number }>;
-    messages: {
-        items: MessageItem[];
-        nextCursor: string | null;
-    };
+    messages: { items: MessageItem[]; nextCursor: string | null };
+}
+
+type MessageFilters = { channel: string; search: string };
+
+function verdictPresentation(status: string | null, action?: string | null, aiStatus?: string | null) {
+    const previous = Boolean(
+        status && aiStatus && ['pending', 'claimed', 'retry_wait', 'dead', 'skipped'].includes(aiStatus),
+    );
+    const label = previous ? 'Keputusan sebelumnya: ' : '';
+    if (previous) {
+        const result =
+            status === 'deleted'
+                ? action === 'reset_nickname'
+                    ? 'pelanggaran nama'
+                    : 'pelanggaran terdeteksi'
+                : status === 'clean'
+                  ? 'tidak ada pelanggaran'
+                  : status === 'error'
+                    ? 'analisis gagal'
+                    : status;
+        return { label: `${label}${result}`, tone: 'neutral' };
+    }
+    if (status === 'deleted')
+        return { label: action === 'reset_nickname' ? 'Pelanggaran nama' : 'Pelanggaran terdeteksi', tone: 'danger' };
+    if (status === 'clean') return { label: 'Tidak ada pelanggaran', tone: 'good' };
+    if (status === 'error') return { label: 'Analisis gagal', tone: 'error' };
+    return { label: status ? `Keputusan: ${status}` : 'Menunggu keputusan', tone: 'neutral' };
 }
 
 export default function Messages({ channels, messages }: MessagesProps) {
-    const [items, setItems] = useState<MessageItem[]>(messages.items);
-    const [nextCursor, setNextCursor] = useState<string | null>(messages.nextCursor);
-    const [channelId, setChannelId] = useState('');
-    const [search, setSearch] = useState('');
+    const { url } = usePage();
+    const urlQuery = url.split('?')[1]?.split('#')[0] ?? '';
+    const initialQuery = new URLSearchParams(urlQuery);
+    const [items, setItems] = useState(messages.items);
+    const [nextCursor, setNextCursor] = useState(messages.nextCursor);
+    const [channelId, setChannelId] = useState(initialQuery.get('channelId') ?? '');
+    const [search, setSearch] = useState(initialQuery.get('search') ?? '');
+    const [applied, setApplied] = useState<MessageFilters>({ channel: '', search: '' });
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const [refreshAvailable, setRefreshAvailable] = useState(false);
+    const requestRef = useRef<AbortController | null>(null);
+    const requestNumber = useRef(0);
+    const requestPending = useRef(false);
+    const hasOlderPages = useRef(false);
+    const filtersRef = useRef(applied);
+    const displayedFiltersRef = useRef(applied);
+    const failedRequest = useRef<{ filters: MessageFilters; cursor?: string } | null>(null);
+    const previousQuery = useRef<string | null>(null);
 
-    useEchoPublic('gmw', 'message_created', () => router.reload({ only: ['messages'] }));
-    useEchoPublic('gmw', 'message_updated', () => router.reload({ only: ['messages'] }));
-    useEchoPublic('gmw', 'message_deleted', () => router.reload({ only: ['messages'] }));
-    useEchoPublic('gmw', 'message_analyzed', () => router.reload({ only: ['messages'] }));
+    useEffect(
+        () => () => {
+            requestRef.current?.abort();
+            previousQuery.current = null;
+        },
+        [],
+    );
 
-    async function fetchFiltered(nextChannel: string, nextSearch: string, cursor?: string) {
+    useEffect(() => {
+        if (previousQuery.current === urlQuery) return;
+        const firstVisit = previousQuery.current === null;
+        previousQuery.current = urlQuery;
+        const params = new URLSearchParams(urlQuery);
+        const filters = { channel: params.get('channelId') ?? '', search: (params.get('search') ?? '').trim() };
+        if (firstVisit && !filters.channel && !filters.search) return;
+        setChannelId(filters.channel);
+        setSearch(filters.search);
+        filtersRef.current = filters;
+        void loadMessages(filters);
+    }, [urlQuery]);
+
+    async function loadMessages(filters: MessageFilters, cursor?: string) {
+        requestRef.current?.abort();
+        const controller = new AbortController();
+        requestRef.current = controller;
+        const request = ++requestNumber.current;
+        requestPending.current = true;
         setLoading(true);
+        setError('');
+        failedRequest.current = null;
+        if (!cursor) setRefreshAvailable(false);
         try {
             const params = new URLSearchParams();
-            if (nextChannel) params.set('channelId', nextChannel);
-            if (nextSearch.trim()) params.set('search', nextSearch.trim());
+            if (filters.channel) params.set('channelId', filters.channel);
+            if (filters.search) params.set('search', filters.search);
             if (cursor) params.set('cursor', cursor);
-            const res = await fetch(`/api/v1/messages?${params.toString()}`);
-            if (res.ok) {
-                const data = (await res.json()) as MessagesProps['messages'];
-                setItems((prev) => (cursor ? [...prev, ...data.items] : data.items));
-                setNextCursor(data.nextCursor);
+            const response = await fetch(`/api/v1/messages?${params}`, { signal: controller.signal });
+            if (!response.ok) throw new Error('Messages could not be loaded. Please try again.');
+            const data = (await response.json()) as MessagesProps['messages'];
+            if (request !== requestNumber.current) return;
+            setItems((previous) =>
+                cursor
+                    ? [...new Map([...previous, ...data.items].map((item) => [item.id, item])).values()]
+                    : data.items,
+            );
+            setNextCursor(data.nextCursor);
+            setApplied(filters);
+            displayedFiltersRef.current = filters;
+            hasOlderPages.current = Boolean(cursor);
+        } catch (cause) {
+            if (!controller.signal.aborted && request === requestNumber.current) {
+                failedRequest.current = { filters, cursor };
+                setError(cause instanceof Error ? cause.message : 'Messages could not be loaded. Please try again.');
             }
         } finally {
-            setLoading(false);
+            if (request === requestNumber.current) {
+                requestPending.current = false;
+                setLoading(false);
+            }
         }
     }
 
+    function applyFilters(filters: MessageFilters) {
+        filtersRef.current = filters;
+        void loadMessages(filters);
+    }
+
+    function refreshFromEvent() {
+        if (hasOlderPages.current || requestPending.current || failedRequest.current) {
+            setRefreshAvailable(true);
+            return;
+        }
+        void loadMessages(filtersRef.current);
+    }
+
+    const scheduleRefreshFromEvent = useDebouncedCallback(refreshFromEvent);
+    useEchoPublic('gmw', 'message_created', scheduleRefreshFromEvent);
+    useEchoPublic('gmw', 'message_updated', scheduleRefreshFromEvent);
+    useEchoPublic('gmw', 'message_deleted', scheduleRefreshFromEvent);
+    useEchoPublic('gmw', 'message_analyzed', scheduleRefreshFromEvent);
+
+    const filtered = Boolean(applied.channel || applied.search);
+    const selectedFiltersDiffer = channelId !== applied.channel || search.trim() !== applied.search;
+    const channelNames = new Map(channels.map((channel) => [channel.id, channel.name]));
+    const totalCaptured = channels.reduce((total, channel) => total + channel.messageCount, 0);
+
     return (
         <Shell>
-            <div className="space-y-6">
-                <div className="flex flex-col gap-3 border-b border-(--panel-border) pb-4 sm:flex-row">
-                    <select
-                        value={channelId}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            setChannelId(val);
-                            void fetchFiltered(val, search);
-                        }}
-                        className="rounded-[2px] border border-(--input-border) bg-(--panel-bg) px-3 py-1.5 text-sm"
-                    >
-                        <option value="">Semua Channel</option>
-                        {channels.map((ch) => (
-                            <option key={ch.id} value={ch.id}>
-                                #{ch.name}
-                            </option>
-                        ))}
-                    </select>
-
-                    <form
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            void fetchFiltered(channelId, search);
-                        }}
-                        className="flex flex-1 gap-2"
-                    >
-                        <input
-                            type="text"
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Cari isi pesan..."
-                            className="flex-1 rounded-[2px] border border-(--input-border) bg-(--panel-bg) px-3 py-1.5 text-sm"
-                        />
+            <Head title="Message archive — Nous" />
+            <div className="page-stack">
+                <div className="page-heading">
+                    <div>
+                        <span className="eyebrow">THE CONVERSATION, IN CONTEXT</span>
+                        <h1>
+                            Message archive<span className="heading-period">.</span>
+                        </h1>
+                        <p>A clear record of your guild. Every message, analysis, and decision in one place.</p>
+                    </div>
+                    <div className="heading-actions">
                         <button
-                            type="submit"
-                            className="rounded-[2px] bg-(--lime) px-4 py-1.5 font-mono text-xs font-semibold text-(--lime-ink)"
+                            type="button"
+                            className="button button-quiet"
+                            disabled={loading}
+                            onClick={() => void loadMessages(filtersRef.current)}
                         >
-                            Cari
+                            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+                            Refresh
                         </button>
-                    </form>
+                    </div>
                 </div>
 
-                <div className="divide-y divide-(--panel-border)">
-                    {items.map((msg) => (
-                        <article key={msg.id} className="py-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                    <span className="font-semibold text-(--text-primary)">{msg.username}</span>
-                                    <span className="font-mono text-xs text-(--text-muted)">
-                                        {formatDateTime(msg.created_at)}
-                                    </span>
-                                </div>
-
-                                <div className="flex items-center gap-2 font-mono text-[11px]">
-                                    <span className="rounded-[2px] border border-(--panel-border) px-2 py-0.5 text-(--text-muted)">
-                                        queue: {msg.ai_status}
-                                    </span>
-                                    <span
-                                        className={`rounded-[2px] px-2 py-0.5 font-medium ${
-                                            msg.verdict_status === 'deleted'
-                                                ? 'bg-(--color-danger-bg) text-(--color-danger)'
-                                                : msg.verdict_status === 'clean'
-                                                  ? 'bg-(--success-wash) text-(--success-base)'
-                                                  : 'bg-(--panel-bg-subtle) text-(--text-muted)'
-                                        }`}
-                                    >
-                                        verdict: {msg.verdict_status ?? 'unjudged'}
-                                    </span>
-                                </div>
+                <section className="panel" aria-labelledby="archive-title">
+                    <div className="panel-heading">
+                        <div>
+                            <div className="panel-kicker">MESSAGE LOG</div>
+                            <h2 className="panel-title" id="archive-title">
+                                Your community, recorded
+                            </h2>
+                        </div>
+                        <span className="badge badge-neutral">
+                            <FileText size={13} />
+                            {formatNumber(totalCaptured)} retained
+                        </span>
+                    </div>
+                    <div className="filter-toolbar">
+                        <div className="filter-select">
+                            <Hash size={15} aria-hidden />
+                            <select
+                                aria-label="Filter by channel"
+                                value={channelId}
+                                onChange={(event) => {
+                                    setChannelId(event.target.value);
+                                    applyFilters({ channel: event.target.value, search: applied.search });
+                                }}
+                            >
+                                <option value="">All channels</option>
+                                {channels.map((channel) => (
+                                    <option key={channel.id} value={channel.id}>
+                                        #{channel.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <form
+                            className="filter-search-form"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                applyFilters({ channel: channelId, search: search.trim() });
+                            }}
+                        >
+                            <div className="search-field">
+                                <Search size={16} aria-hidden />
+                                <input
+                                    type="search"
+                                    aria-label="Search message content"
+                                    value={search}
+                                    onChange={(event) => setSearch(event.target.value)}
+                                    placeholder="Search message content…"
+                                />
                             </div>
-
-                            <p className="mt-2 whitespace-pre-wrap text-sm text-(--text-secondary)">
-                                {msg.edited_content ?? msg.content}
-                            </p>
-
-                            {msg.verdict_reason && (
-                                <div className="mt-2 border-l-2 border-(--color-danger) pl-3 text-xs text-(--color-danger)">
-                                    Alasan: {msg.verdict_reason}
-                                </div>
-                            )}
-                        </article>
-                    ))}
-                    {items.length === 0 && (
-                        <p className="py-6 text-sm text-(--text-muted)">Belum ada pesan tercatat.</p>
+                            <button type="submit" className="button button-primary">
+                                <SlidersHorizontal size={14} />
+                                Search
+                            </button>
+                        </form>
+                        {(filtered || channelId || search) && (
+                            <button
+                                type="button"
+                                className="icon-button filter-reset"
+                                aria-label="Clear filters"
+                                onClick={() => {
+                                    setChannelId('');
+                                    setSearch('');
+                                    applyFilters({ channel: '', search: '' });
+                                }}
+                            >
+                                <X size={16} />
+                            </button>
+                        )}
+                    </div>
+                    <div className="records-toolbar">
+                        <span>
+                            {formatNumber(items.length)} messages loaded
+                            {applied.channel
+                                ? ` in #${channelNames.get(applied.channel) ?? applied.channel}`
+                                : ' across all channels'}
+                            {applied.search ? ` matching “${applied.search}”` : ''}
+                            {loading && selectedFiltersDiffer
+                                ? ' · Loading selected filters; showing previous results'
+                                : ''}
+                        </span>
+                        <span>
+                            <span className="status-dot status-muted" />
+                            Newest first
+                        </span>
+                    </div>
+                    {refreshAvailable && (
+                        <div className="refresh-banner" role="status">
+                            <span>New activity is available. Your current place is saved.</span>
+                            <button
+                                type="button"
+                                className="button button-quiet"
+                                disabled={loading}
+                                onClick={() => void loadMessages(filtersRef.current)}
+                            >
+                                Refresh feed
+                                <ArrowUpRight size={14} />
+                            </button>
+                        </div>
                     )}
-                </div>
-
-                {nextCursor && (
-                    <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => void fetchFiltered(channelId, search, nextCursor)}
-                        className="w-full rounded-[2px] border border-(--panel-border) py-2 font-mono text-xs hover:bg-(--panel-bg-subtle)"
-                    >
-                        {loading ? 'Memuat...' : 'Muat lebih banyak'}
-                    </button>
-                )}
+                    {error && (
+                        <div className="error-banner" role="alert">
+                            <span>
+                                {error}
+                                {selectedFiltersDiffer ? ' The previous filter results are still shown.' : ''}
+                            </span>
+                            <button
+                                type="button"
+                                className="button button-quiet"
+                                disabled={loading}
+                                onClick={() => {
+                                    const failed = failedRequest.current;
+                                    if (failed) void loadMessages(failed.filters, failed.cursor);
+                                }}
+                            >
+                                Try again
+                            </button>
+                        </div>
+                    )}
+                    <div className="record-list" aria-busy={loading}>
+                        {items.map((message, index) => {
+                            const verdict = verdictPresentation(
+                                message.verdict_status,
+                                message.verdict_action,
+                                message.ai_status,
+                            );
+                            const channel = channelNames.get(message.channel_id) ?? message.channel_id;
+                            return (
+                                <article key={message.id} className="record-row">
+                                    <div className={`record-avatar avatar-tone-${index % 5}`} aria-hidden>
+                                        {message.username.slice(0, 2).toUpperCase()}
+                                    </div>
+                                    <div className="record-content">
+                                        <div className="record-topline">
+                                            <div className="record-topline-main">
+                                                <span className="record-author">{message.username}</span>
+                                                <span className="record-meta">
+                                                    <Hash size={12} />
+                                                    {channel}
+                                                </span>
+                                                <time
+                                                    className="record-meta"
+                                                    dateTime={new Date(message.created_at).toISOString()}
+                                                >
+                                                    {formatDateTime(message.created_at)}
+                                                </time>
+                                            </div>
+                                            <span className={`badge badge-${verdict.tone}`}>
+                                                <span
+                                                    className={`status-dot status-${verdict.tone === 'neutral' ? 'muted' : verdict.tone}`}
+                                                />
+                                                {verdict.label}
+                                            </span>
+                                        </div>
+                                        <p className="record-body">
+                                            {(message.edited_content ?? message.content) || (
+                                                <span className="record-meta">
+                                                    Tidak ada teks · lampiran atau pesan sistem
+                                                </span>
+                                            )}
+                                        </p>
+                                        <div className="record-footer">
+                                            <span className="record-id">ID pesan: {message.id}</span>
+                                            {message.edited_content !== null && (
+                                                <span className="record-category">Pesan diedit</span>
+                                            )}
+                                            {message.deleted_at && (
+                                                <span className="record-category">Pesan dihapus dari Discord</span>
+                                            )}
+                                        </div>
+                                        <AnalysisSummary
+                                            messageId={message.id}
+                                            status={message.verdict_status}
+                                            reason={message.verdict_reason}
+                                            analysis={message.verdict_analysis}
+                                            confidence={message.verdict_confidence}
+                                            categories={message.verdict_categories}
+                                            action={message.verdict_action}
+                                            aiStatus={message.ai_status}
+                                        />
+                                    </div>
+                                </article>
+                            );
+                        })}
+                        {items.length === 0 && (
+                            <div className="empty-state">
+                                <FileText size={30} strokeWidth={1.4} />
+                                <h3>{filtered ? 'No messages match these filters' : 'The conversation starts here'}</h3>
+                                <p>
+                                    {filtered
+                                        ? 'Try another channel or a different search phrase.'
+                                        : 'Captured guild messages will appear here as they arrive.'}
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                    <div className="pagination-footer">
+                        <span>
+                            {loading ? 'Updating the archive…' : `Showing ${formatNumber(items.length)} records`}
+                        </span>
+                        {nextCursor ? (
+                            <button
+                                type="button"
+                                className="button button-quiet"
+                                disabled={loading}
+                                onClick={() => void loadMessages(displayedFiltersRef.current, nextCursor)}
+                            >
+                                {loading ? <RefreshCw size={14} className="animate-spin" /> : <ArrowDown size={14} />}
+                                Load older messages
+                            </button>
+                        ) : (
+                            <span className="record-meta">
+                                {items.length > 0 ? 'You’re all caught up' : 'Waiting for messages'}
+                            </span>
+                        )}
+                    </div>
+                </section>
             </div>
         </Shell>
     );

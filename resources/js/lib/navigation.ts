@@ -11,21 +11,21 @@ export const navItems: readonly INavItem[] = [
         href: '/dashboard',
         label: 'Overview',
         shortLabel: 'Home',
-        description: 'Moderation health, leaderboards, and activity',
+        description: 'Community at a glance',
         order: 1,
     },
     {
         href: '/messages',
         label: 'Messages',
-        shortLabel: 'Msgs',
-        description: 'Live message stream with verdict and queue state',
+        shortLabel: 'Messages',
+        description: 'The conversation archive',
         order: 2,
     },
     {
         href: '/moderation',
         label: 'Moderation',
-        shortLabel: 'Mod',
-        description: 'Verdicts, enforcement actions, and coverage',
+        shortLabel: 'Moderation',
+        description: 'Decisions & enforcement',
         order: 3,
     },
 ] as const;
@@ -33,6 +33,6 @@ export const navItems: readonly INavItem[] = [
 export const DEFAULT_ROUTE = '/dashboard';
 
 export function activeNavItem(pathname: string): INavItem | null {
-    const normalized = pathname.replace(/\/+$/, '') || '/';
+    const normalized = pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
     return navItems.find((item) => item.href === normalized) ?? null;
 }

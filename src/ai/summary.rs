@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures_util::StreamExt;
 use laravel::db;
 
 use crate::ai::client::AiClient;
@@ -46,67 +47,83 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient) -> laravel::Result<()> {
     .await?;
 
     let timeout = Duration::from_millis(cfg.user_summary_timeout_ms);
+    let concurrency = cfg.user_summary_concurrency.max(1);
 
-    for row in candidates {
-        let user_id: String = row.try_get("user_id")?;
-        let guild_id: String = row.try_get("guild_id")?;
-        let username: String = row.try_get("username").unwrap_or_default();
-        let message_count: i32 = row.try_get("message_count").unwrap_or(0);
-        if message_count <= 0 {
-            continue;
-        }
-        let deleted_count: i32 = row.try_get("deleted_count").unwrap_or(0);
-        let clean_count: i32 = row.try_get("clean_count").unwrap_or(0);
-        let error_count: i32 = row.try_get("error_count").unwrap_or(0);
-        let channel_count: i32 = row.try_get("channel_count").unwrap_or(0);
-
-        let prompt = format!(
-            "Member: {username} ({user_id}). Hari: {today}. Total pesan: {message_count}, dihapus: {deleted_count}, bersih: {clean_count}, error: {error_count}, channel aktif: {channel_count}. Tulis ringkasan 1-2 kalimat objektif dalam Bahasa Indonesia tentang aktivitas member ini."
-        );
-
-        let Ok(resp) = ai
-            .complete_text(
-                "Ringkas aktivitas harian member Discord dalam 1-2 kalimat Bahasa Indonesia yang padat dan faktual.",
-                &prompt,
-                cfg.user_summary_max_tokens,
-                timeout,
-            )
-            .await
-        else {
-            continue;
-        };
-
-        let summary = resp.text.trim().to_string();
-        if summary.is_empty() {
-            continue;
-        }
-
-        let ts = now_ms();
-        let model_name = ai.text_model();
-        let _ = db::query!(
-            "INSERT INTO user_daily_summaries (
-                user_id, guild_id, day, username, summary, message_count,
-                deleted_count, clean_count, error_count, channel_count,
-                model, created_at, updated_at
-             ) VALUES (
-                {user_id}, {guild_id}, {today}, {username}, {summary}, {message_count},
-                {deleted_count}, {clean_count}, {error_count}, {channel_count},
-                {model_name}, {ts}, {ts}
-             )
-             ON CONFLICT (user_id, guild_id, day) DO UPDATE SET
-                username = EXCLUDED.username,
-                summary = EXCLUDED.summary,
-                message_count = EXCLUDED.message_count,
-                deleted_count = EXCLUDED.deleted_count,
-                clean_count = EXCLUDED.clean_count,
-                error_count = EXCLUDED.error_count,
-                channel_count = EXCLUDED.channel_count,
-                model = EXCLUDED.model,
-                updated_at = EXCLUDED.updated_at"
-        )
-        .insert()
+    // Summarize up to `USER_SUMMARY_CONCURRENCY` members at once: the tick
+    // fires hourly but each row can block for `USER_SUMMARY_TIMEOUT_MS`, so a
+    // sequential loop made a full 20-candidate batch take minutes.
+    futures_util::stream::iter(candidates)
+        .map(|row| summarize_one(cfg, ai, &today, timeout, row))
+        .buffer_unordered(concurrency)
+        .collect::<Vec<()>>()
         .await;
-    }
 
     Ok(())
+}
+
+/// Summarizes one member's day and persists it. A failure drops that member
+/// from this tick without aborting the rest of the batch.
+async fn summarize_one(cfg: &GmwConfig, ai: &AiClient, today: &str, timeout: Duration, row: laravel::db::Row) {
+    let Ok(user_id) = row.try_get::<String>("user_id") else {
+        return;
+    };
+    let Ok(guild_id) = row.try_get::<String>("guild_id") else {
+        return;
+    };
+    let username: String = row.try_get("username").unwrap_or_default();
+    let message_count: i32 = row.try_get("message_count").unwrap_or(0);
+    if message_count <= 0 {
+        return;
+    }
+    let deleted_count: i32 = row.try_get("deleted_count").unwrap_or(0);
+    let clean_count: i32 = row.try_get("clean_count").unwrap_or(0);
+    let error_count: i32 = row.try_get("error_count").unwrap_or(0);
+    let channel_count: i32 = row.try_get("channel_count").unwrap_or(0);
+
+    let prompt = format!(
+        "Member: {username} ({user_id}). Hari: {today}. Total pesan: {message_count}, dihapus: {deleted_count}, bersih: {clean_count}, error: {error_count}, channel aktif: {channel_count}. Tulis ringkasan 1-2 kalimat objektif dalam Bahasa Indonesia tentang aktivitas member ini."
+    );
+
+    let Ok(resp) = ai
+        .complete_text(
+            "Ringkas aktivitas harian member Discord dalam 1-2 kalimat Bahasa Indonesia yang padat dan faktual.",
+            &prompt,
+            cfg.user_summary_max_tokens,
+            timeout,
+        )
+        .await
+    else {
+        return;
+    };
+
+    let summary = resp.text.trim().to_string();
+    if summary.is_empty() {
+        return;
+    }
+
+    let ts = now_ms();
+    let model_name = ai.text_model();
+    let _ = db::query!(
+        "INSERT INTO user_daily_summaries (
+            user_id, guild_id, day, username, summary, message_count,
+            deleted_count, clean_count, error_count, channel_count,
+            model, created_at, updated_at
+         ) VALUES (
+            {user_id}, {guild_id}, {today}, {username}, {summary}, {message_count},
+            {deleted_count}, {clean_count}, {error_count}, {channel_count},
+            {model_name}, {ts}, {ts}
+         )
+         ON CONFLICT (user_id, guild_id, day) DO UPDATE SET
+            username = EXCLUDED.username,
+            summary = EXCLUDED.summary,
+            message_count = EXCLUDED.message_count,
+            deleted_count = EXCLUDED.deleted_count,
+            clean_count = EXCLUDED.clean_count,
+            error_count = EXCLUDED.error_count,
+            channel_count = EXCLUDED.channel_count,
+            model = EXCLUDED.model,
+            updated_at = EXCLUDED.updated_at"
+    )
+    .insert()
+    .await;
 }

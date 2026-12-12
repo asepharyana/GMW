@@ -1,5 +1,5 @@
 import '../css/app.css';
-import '@fontsource-variable/inter';
+import '@fontsource-variable/manrope';
 import '@fontsource-variable/jetbrains-mono';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { configureEcho } from '@laravel/echo-react';
@@ -12,7 +12,9 @@ function configureReverbEcho() {
 
     let sharedReverb: { key?: string; host?: string; port?: number; scheme?: string } = {};
     try {
-        const rawPage = document.getElementById('app')?.dataset.page;
+        const rawPage =
+            document.querySelector('script[data-page="app"][type="application/json"]')?.textContent ||
+            document.getElementById('app')?.dataset.page;
         if (rawPage) {
             const parsed = JSON.parse(rawPage);
             sharedReverb = parsed?.props?.reverb ?? {};
@@ -41,7 +43,7 @@ configureReverbEcho();
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: '#c8f031',
+        color: '#147d64',
     },
 });
 

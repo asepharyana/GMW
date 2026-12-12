@@ -12,6 +12,7 @@ use crate::moderation::parser::{ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, Verdic
 use crate::moderation::policy::MODERATION_SYSTEM_PROMPT;
 use crate::moderation::vision::describe_media_urls;
 use crate::support::crypto::DataCipher;
+use crate::support::public_error::public_error_summary;
 
 #[derive(Clone)]
 pub struct ModerationWorkerState {
@@ -250,14 +251,16 @@ pub async fn run_once(
     }
 
     if !skip_ids.is_empty() {
-        for sid in &skip_ids {
-            db::query!(
-                "UPDATE messages SET ai_status = 'skipped', worker_id = NULL, lease_until = NULL
-                 WHERE id = {sid} AND worker_id = {state.worker_id}"
-            )
-            .update()
-            .await?;
-        }
+        // One statement for the whole batch: the worker_id guard keeps it safe
+        // against a row that a peer reclaimed while this worker was deciding.
+        let ids_json = serde_json::to_string(&skip_ids).unwrap_or_else(|_| "[]".to_string());
+        db::query!(
+            "UPDATE messages SET ai_status = 'skipped', worker_id = NULL, lease_until = NULL
+             WHERE worker_id = {state.worker_id}
+               AND id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))"
+        )
+        .update()
+        .await?;
     }
 
     if active.is_empty() {
@@ -365,31 +368,46 @@ pub async fn run_once(
         .collect();
 
     // 3. Build prompt items (with vision pre-pass)
+    //
+    // Attachment URLs are fetched for the whole batch in one query rather than
+    // one query per message; the vision pre-pass itself still runs per message
+    // and dedupes through `media_vision_cache`.
+    let media_ids: Vec<String> = active.iter().filter(|m| m.has_media).map(|m| m.id.clone()).collect();
+    let mut images_by_message: HashMap<String, Vec<String>> = HashMap::new();
+    if !media_ids.is_empty() {
+        let ids_json = serde_json::to_string(&media_ids).unwrap_or_else(|_| "[]".to_string());
+        let att_rows = db::query!(
+            "SELECT message_id, COALESCE(uploaded_url, discord_url) AS url, type
+             FROM attachments
+             WHERE message_id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))"
+        )
+        .select()
+        .await
+        .unwrap_or_default();
+        for a in att_rows {
+            let (Ok(mid), Ok(mime), Ok(url)) = (
+                a.try_get::<String>("message_id"),
+                a.try_get::<String>("type"),
+                a.try_get::<String>("url"),
+            ) else {
+                continue;
+            };
+            if mime.starts_with("image/") {
+                images_by_message.entry(mid).or_default().push(url);
+            }
+        }
+    }
+
     let mut prompt_items = Vec::with_capacity(active.len());
     let mut expected_ids = Vec::with_capacity(active.len());
 
     for msg in &active {
         expected_ids.push(msg.id.clone());
         let mut media_notes = Vec::new();
-        if msg.has_media
-            && let Ok(atts) = db::query!(
-                "SELECT COALESCE(uploaded_url, discord_url) AS url, type
-                 FROM attachments WHERE message_id = {msg.id}"
-            )
-            .select()
-            .await
+        if let Some(urls) = images_by_message.get(&msg.id)
+            && !urls.is_empty()
         {
-            let image_urls: Vec<String> = atts
-                .into_iter()
-                .filter_map(|a| {
-                    let mime: String = a.try_get("type").ok()?;
-                    let url: String = a.try_get("url").ok()?;
-                    if mime.starts_with("image/") { Some(url) } else { None }
-                })
-                .collect();
-            if !image_urls.is_empty() {
-                media_notes = describe_media_urls(cfg, ai, &image_urls).await;
-            }
+            media_notes = describe_media_urls(cfg, ai, urls).await;
         }
 
         let display_nick = msg
@@ -443,6 +461,7 @@ pub async fn run_once(
                     &state.worker_id,
                     &active,
                     &err_msg,
+                    "parse_error",
                     duration_ms,
                     resp.prompt_tokens,
                 )
@@ -466,7 +485,16 @@ pub async fn run_once(
         }
         Err(err) => {
             let duration_ms = started.elapsed().as_millis() as i32;
-            reschedule_failed(cfg, &state.worker_id, &active, &err.to_string(), duration_ms, None).await?;
+            reschedule_failed(
+                cfg,
+                &state.worker_id,
+                &active,
+                &err.to_string(),
+                "llm_error",
+                duration_ms,
+                None,
+            )
+            .await?;
         }
     }
 
@@ -488,6 +516,7 @@ async fn persist_verdicts(
 ) -> laravel::Result<()> {
     let ts = now_ms();
     let missing_set: HashSet<&str> = missing.iter().map(String::as_str).collect();
+    let attempts_by_id: HashMap<&str, i32> = active.iter().map(|m| (m.id.as_str(), m.attempts)).collect();
 
     db::transaction(async |_tx| {
         for v in verdicts {
@@ -505,6 +534,15 @@ async fn persist_verdicts(
             let enc_analysis = cipher.encrypt(&v.analysis);
             let enc_evidence_json =
                 serde_json::to_string(&cipher.encrypt_string_vec(&v.evidence)).unwrap_or_else(|_| "[]".to_string());
+            let attempt_num = attempts_by_id.get(v.message_id.as_str()).copied().unwrap_or(1);
+            let failed = v.status == VerdictStatus::Error;
+            let (next_status, ready_at) = retry_schedule(cfg, attempt_num, ts);
+            let processing_status = if failed { next_status } else { "analyzed" };
+            let next_attempt = if failed { ready_at } else { 0 };
+            let analyzed_at = (!failed).then_some(ts);
+            let attempt_error = v.per_message_error.as_deref().or(failed.then_some("Invalid model verdict"));
+            let safe_error = public_error_summary(attempt_error);
+            let outcome = verdict_attempt_outcome(v.status);
 
             db::query!(
                 "INSERT INTO verdicts (
@@ -541,9 +579,11 @@ async fn persist_verdicts(
 
             db::query!(
                 "UPDATE messages
-                 SET ai_status = 'analyzed',
-                     ai_analyzed_at = {ts},
+                 SET ai_status = CASE WHEN deleted_at IS NOT NULL THEN 'skipped' ELSE {processing_status} END,
+                     ai_analyzed_at = {analyzed_at},
                      ai_analysis_duration_ms = {duration_i64},
+                     ready_for_work_at = {next_attempt},
+                     last_error = {safe_error},
                      worker_id = NULL,
                      lease_until = NULL
                  WHERE id = {v.message_id} AND worker_id = {worker_id}"
@@ -551,17 +591,11 @@ async fn persist_verdicts(
             .update()
             .await?;
 
-            let attempt_num = active
-                .iter()
-                .find(|m| m.id == v.message_id)
-                .map(|m| m.attempts)
-                .unwrap_or(1);
-
             db::query!(
                 "INSERT INTO analysis_attempts (
-                    message_id, worker_id, attempt, outcome, duration_ms, model, prompt_tokens, created_at
+                    message_id, worker_id, attempt, outcome, error_message, duration_ms, model, prompt_tokens, created_at
                  ) VALUES (
-                    {v.message_id}, {worker_id}, {attempt_num}, 'success', {duration_ms}, {model_name}, {prompt_tokens}, {ts}
+                    {v.message_id}, {worker_id}, {attempt_num}, {outcome}, {safe_error}, {duration_ms}, {model_name}, {prompt_tokens}, {ts}
                  )"
             )
             .insert()
@@ -646,28 +680,49 @@ async fn persist_verdicts(
             }
         }
 
-        for msg in active {
-            if missing_set.contains(msg.id.as_str()) {
-                let next_status = if msg.attempts >= cfg.ai_analysis_max_attempts as i32 {
-                    "dead"
-                } else {
-                    "retry_wait"
-                };
-                let exp = 2i64.pow((msg.attempts - 1).clamp(0, 20) as u32);
-                let delay = (cfg.ai_analysis_retry_backoff_ms as i64 * exp).min(900_000);
-                let ready_at = ts + delay;
+        // One UPDATE and one INSERT for every message the model omitted, instead
+        // of a pair per message. `error` is JSON null when absent so the recordset
+        // column stays typed `text`.
+        let missing_rows: Vec<Value> = active
+            .iter()
+            .filter(|msg| missing_set.contains(msg.id.as_str()))
+            .map(|msg| {
+                let (next_status, ready_at) = retry_schedule(cfg, msg.attempts, ts);
+                json!({
+                    "id": msg.id,
+                    "attempt": msg.attempts,
+                    "status": next_status,
+                    "ready_at": ready_at,
+                    "error": public_error_summary(Some("Missing verdict in model response")),
+                })
+            })
+            .collect();
 
-                db::query!(
-                    "UPDATE messages
-                     SET ai_status = CASE WHEN deleted_at IS NOT NULL THEN 'skipped' ELSE {next_status} END,
-                         ready_for_work_at = {ready_at},
-                         worker_id = NULL,
-                         lease_until = NULL
-                     WHERE id = {msg.id} AND worker_id = {worker_id}"
-                )
-                .update()
-                .await?;
-            }
+        if !missing_rows.is_empty() {
+            let rows_json = serde_json::to_string(&missing_rows).unwrap_or_else(|_| "[]".to_string());
+            db::query!(
+                "UPDATE messages m
+                 SET ai_status = CASE WHEN m.deleted_at IS NOT NULL THEN 'skipped' ELSE r.status END,
+                     ready_for_work_at = r.ready_at,
+                     last_error = r.error,
+                     worker_id = NULL,
+                     lease_until = NULL
+                 FROM jsonb_to_recordset({rows_json}::jsonb)
+                   AS r(id text, status text, ready_at bigint, error text)
+                 WHERE m.id = r.id AND m.worker_id = {worker_id}"
+            )
+            .update()
+            .await?;
+            db::query!(
+                "INSERT INTO analysis_attempts (
+                    message_id, worker_id, attempt, outcome, error_message, duration_ms, model, prompt_tokens, created_at
+                 )
+                 SELECT r.id, {worker_id}, r.attempt, 'parse_error', r.error, {duration_ms}, {model_name}, {prompt_tokens}, {ts}
+                 FROM jsonb_to_recordset({rows_json}::jsonb)
+                   AS r(id text, attempt int, error text)"
+            )
+            .insert()
+            .await?;
         }
 
         Ok(())
@@ -680,41 +735,175 @@ async fn reschedule_failed(
     worker_id: &str,
     active: &[ClaimedMessage],
     error_msg: &str,
+    outcome: &str,
     duration_ms: i32,
     prompt_tokens: Option<i32>,
 ) -> laravel::Result<()> {
     let ts = now_ms();
-    for msg in active {
-        let next_status = if msg.attempts >= cfg.ai_analysis_max_attempts as i32 {
-            "dead"
-        } else {
-            "retry_wait"
-        };
-        let exp = 2i64.pow((msg.attempts - 1).clamp(0, 20) as u32);
-        let delay = (cfg.ai_analysis_retry_backoff_ms as i64 * exp).min(900_000);
-        let ready_at = ts + delay;
+    let safe_error = public_error_summary(Some(error_msg));
+    let rows: Vec<Value> = active
+        .iter()
+        .map(|msg| {
+            let (next_status, ready_at) = retry_schedule(cfg, msg.attempts, ts);
+            json!({
+                "id": msg.id,
+                "attempt": msg.attempts,
+                "status": next_status,
+                "ready_at": ready_at,
+                "error": safe_error,
+            })
+        })
+        .collect();
 
-        let _ = db::query!(
-            "UPDATE messages
-             SET ai_status = CASE WHEN deleted_at IS NOT NULL THEN 'skipped' ELSE {next_status} END,
-                 ready_for_work_at = {ready_at},
-                 last_error = {error_msg},
-                 worker_id = NULL,
-                 lease_until = NULL
-             WHERE id = {msg.id} AND worker_id = {worker_id}"
-        )
-        .update()
-        .await;
-
-        let _ = db::query!(
-            "INSERT INTO analysis_attempts (
-                message_id, worker_id, attempt, outcome, error_message, duration_ms, prompt_tokens, created_at
-             ) VALUES (
-                {msg.id}, {worker_id}, {msg.attempts}, 'error', {error_msg}, {duration_ms}, {prompt_tokens}, {ts}
-             )"
-        )
-        .insert()
-        .await;
+    if rows.is_empty() {
+        return Ok(());
     }
+
+    let rows_json = serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_string());
+    db::query!(
+        "UPDATE messages m
+         SET ai_status = CASE WHEN m.deleted_at IS NOT NULL THEN 'skipped' ELSE r.status END,
+             ready_for_work_at = r.ready_at,
+             last_error = r.error,
+             worker_id = NULL,
+             lease_until = NULL
+         FROM jsonb_to_recordset({rows_json}::jsonb)
+           AS r(id text, status text, ready_at bigint, error text)
+         WHERE m.id = r.id AND m.worker_id = {worker_id}"
+    )
+    .update()
+    .await?;
+
+    db::query!(
+        "INSERT INTO analysis_attempts (
+            message_id, worker_id, attempt, outcome, error_message, duration_ms, prompt_tokens, created_at
+         )
+         SELECT r.id, {worker_id}, r.attempt, {outcome}, r.error, {duration_ms}, {prompt_tokens}, {ts}
+         FROM jsonb_to_recordset({rows_json}::jsonb)
+           AS r(id text, attempt int, error text)"
+    )
+    .insert()
+    .await?;
+
     Ok(())
+}
+
+fn verdict_attempt_outcome(status: VerdictStatus) -> &'static str {
+    if status == VerdictStatus::Error {
+        "parse_error"
+    } else {
+        "success"
+    }
+}
+
+fn retry_schedule(cfg: &GmwConfig, attempt: i32, now: i64) -> (&'static str, i64) {
+    let state = if attempt >= cfg.ai_analysis_max_attempts as i32 {
+        "dead"
+    } else {
+        "retry_wait"
+    };
+    let exp = 2i64.pow((attempt - 1).clamp(0, 20) as u32);
+    let delay = (cfg.ai_analysis_retry_backoff_ms as i64)
+        .saturating_mul(exp)
+        .min(900_000);
+    (state, now.saturating_add(delay))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ClaimedMessage, persist_verdicts, reschedule_failed, retry_schedule, verdict_attempt_outcome};
+    use crate::config::gmw::GmwConfig;
+    use crate::moderation::parser::{VerdictStatus, parse_batch_response};
+    use crate::support::crypto::DataCipher;
+    use laravel::config::Env;
+    use laravel::db;
+    use std::collections::HashMap;
+
+    #[test]
+    fn error_verdicts_do_not_count_as_successful_analysis_attempts() {
+        assert_eq!(verdict_attempt_outcome(VerdictStatus::Error), "parse_error");
+        assert_eq!(verdict_attempt_outcome(VerdictStatus::Clean), "success");
+        assert_eq!(verdict_attempt_outcome(VerdictStatus::Deleted), "success");
+    }
+
+    #[test]
+    fn failed_analysis_retries_back_off_and_stop_at_the_attempt_limit() {
+        let cfg = GmwConfig::from_env_lookup(|_| None).expect("default config");
+        let (_, first) = retry_schedule(&cfg, 1, 1000);
+        let (_, second) = retry_schedule(&cfg, 2, 1000);
+        assert!(first > 1000);
+        assert!(second >= first);
+        let (state, next) = retry_schedule(&cfg, cfg.ai_analysis_max_attempts as i32, 1000);
+        assert_eq!(state, "dead");
+        assert!(next <= 901_000);
+    }
+
+    #[tokio::test]
+    async fn failed_attempts_are_recorded_and_success_clears_retry_state() {
+        let Ok(database_url) = std::env::var("GMW_DETAIL_TEST_DATABASE_URL") else {
+            eprintln!("Skipped: set GMW_DETAIL_TEST_DATABASE_URL to a disposable fixture database");
+            return;
+        };
+        let app = laravel::Application::configure()
+            .replace_env(Env::default())
+            .with_envs([
+                ("APP_ENV", "testing"),
+                ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+                ("CACHE_STORE", "memory"),
+                ("BROADCAST_CONNECTION", "discard"),
+                ("OTEL_SDK_DISABLED", "true"),
+                ("DATABASE_URL", database_url.as_str()),
+            ])
+            .create();
+        let cfg = GmwConfig::from_env_lookup(|_| None).unwrap();
+        let cipher = DataCipher::disabled();
+        let message = ClaimedMessage {
+            id: format!("worker-details-{}", uuid::Uuid::new_v4()),
+            channel_id: "fixture-channel".into(),
+            thread_id: None,
+            author_id: "fixture-user".into(),
+            content: "halo semua".into(),
+            username: "fixture-name".into(),
+            metadata: None,
+            created_at: 1000,
+            attempts: 1,
+            has_media: false,
+            is_nsfw: false,
+        };
+        let worker_id = "fixture-worker";
+        app.scope(async || {
+            db::query!(
+                "INSERT INTO messages (id, guild_id, channel_id, user_id, username, content, created_at, ai_status, attempts, worker_id)
+                 VALUES ({message.id}, 'fixture-guild', {message.channel_id}, {message.author_id}, {message.username}, {message.content}, 1000, 'claimed', 1, {worker_id})"
+            ).insert().await.unwrap();
+            let malformed = serde_json::json!([{ "message_id": message.id, "status": "clean", "confidence": 0.99 }]);
+            let parsed = parse_batch_response(&malformed.to_string(), std::slice::from_ref(&message.id));
+            persist_verdicts(&cfg, worker_id, "fixture-model", &cipher, std::slice::from_ref(&message), &parsed.verdicts, &[], &HashMap::new(), 100, None).await.unwrap();
+            let row = db::query!("SELECT ai_status, last_error FROM messages WHERE id = {message.id}").select_one().await.unwrap().unwrap();
+            assert_eq!(row.try_get::<String>("ai_status").unwrap(), "retry_wait");
+            assert!(!row.try_get::<String>("last_error").unwrap().is_empty());
+
+            // Provider failures must use an outcome accepted by the actual schema.
+            db::query!("UPDATE messages SET worker_id = {worker_id}, ai_status = 'claimed' WHERE id = {message.id}").update().await.unwrap();
+            reschedule_failed(&cfg, worker_id, std::slice::from_ref(&message), "HTTP 503 api_key=do-not-store", "llm_error", 120, None).await.unwrap();
+            db::query!("UPDATE messages SET worker_id = {worker_id}, ai_status = 'claimed' WHERE id = {message.id}").update().await.unwrap();
+            persist_verdicts(&cfg, worker_id, "fixture-model", &cipher, std::slice::from_ref(&message), &[], std::slice::from_ref(&message.id), &HashMap::new(), 100, None).await.unwrap();
+
+            db::query!("UPDATE messages SET worker_id = {worker_id}, ai_status = 'claimed' WHERE id = {message.id}").update().await.unwrap();
+            let valid = serde_json::json!([{ "message_id": message.id, "status": "clean", "analysis": "Sapaan biasa tanpa pelanggaran aturan." }]);
+            let parsed = parse_batch_response(&valid.to_string(), std::slice::from_ref(&message.id));
+            persist_verdicts(&cfg, worker_id, "fixture-model", &cipher, std::slice::from_ref(&message), &parsed.verdicts, &[], &HashMap::new(), 90, None).await.unwrap();
+            let row = db::query!("SELECT ai_status, last_error, ready_for_work_at FROM messages WHERE id = {message.id}").select_one().await.unwrap().unwrap();
+            assert_eq!(row.try_get::<String>("ai_status").unwrap(), "analyzed");
+            assert!(row.try_get::<Option<String>>("last_error").unwrap().is_none());
+            assert_eq!(row.try_get::<i64>("ready_for_work_at").unwrap(), 0);
+            let attempts = db::query!("SELECT outcome, error_message FROM analysis_attempts WHERE message_id = {message.id} ORDER BY id").select().await.unwrap();
+            let outcomes: Vec<String> = attempts.iter().map(|row| row.try_get("outcome").unwrap()).collect();
+            assert_eq!(outcomes, ["parse_error", "llm_error", "parse_error", "success"]);
+            for attempt in attempts {
+                assert!(!attempt.try_get::<Option<String>>("error_message").unwrap().unwrap_or_default().contains("do-not-store"));
+            }
+            db::query!("DELETE FROM messages WHERE id = {message.id}").delete().await.unwrap();
+        }).await;
+    }
 }

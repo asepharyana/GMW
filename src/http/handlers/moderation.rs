@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::support::crypto::DataCipher;
 use crate::support::cursor::{decode_cursor, encode_cursor};
+use crate::support::public_error::public_error_summary;
 
 #[laravel::query]
 pub struct VerdictsQuery {
@@ -132,9 +133,9 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
     let has_cursor = cursor.is_some();
 
     let rows = db::query!(
-        "SELECT v.message_id, v.status, v.reason, v.confidence, v.action,
+        "SELECT v.message_id, v.status, v.reason, v.analysis, v.confidence, v.action,
                 to_json(v.categories)::text AS categories_json,
-                v.created_at, m.username, m.channel_id,
+                v.created_at, m.username, m.channel_id, m.ai_status,
                 COALESCE(m.edited_content, m.content) AS content
          FROM verdicts v
          JOIN messages m ON m.id = v.message_id
@@ -160,12 +161,14 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
                 "message_id": r.try_get::<String>("message_id").unwrap_or_default(),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
                 "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
-                "confidence": r.try_get::<f64>("confidence").unwrap_or(0.0),
+                "analysis": cipher.decrypt_opt(r.try_get("analysis").ok().flatten()),
+                "confidence": r.try_get::<Option<f64>>("confidence").ok().flatten(),
                 "action": r.try_get::<Option<String>>("action").ok().flatten(),
                 "categories": cats,
                 "created_at": r.try_get::<i64>("created_at").unwrap_or(0),
                 "username": r.try_get::<String>("username").unwrap_or_default(),
                 "channel_id": r.try_get::<String>("channel_id").unwrap_or_default(),
+                "ai_status": r.try_get::<String>("ai_status").unwrap_or_default(),
                 "content": cipher.decrypt(&r.try_get::<String>("content").unwrap_or_default()),
             })
         })
@@ -195,7 +198,7 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
 async fn query_actions(limit: i64) -> Value {
     let lim = limit.clamp(1, 100);
     let rows = db::query!(
-        "SELECT id, message_id, user_id, guild_id, action_type, reason, status, created_at, executed_at
+        "SELECT id, message_id, user_id, guild_id, action_type, reason, status, error, created_at, executed_at
          FROM moderation_actions
          ORDER BY created_at DESC, id DESC
          LIMIT {lim}"
@@ -215,6 +218,7 @@ async fn query_actions(limit: i64) -> Value {
                 "action_type": r.try_get::<String>("action_type").unwrap_or_default(),
                 "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
+                "error": public_error_summary(r.try_get::<Option<String>>("error").ok().flatten().as_deref()),
                 "created_at": r.try_get::<i64>("created_at").unwrap_or(0),
                 "executed_at": r.try_get::<Option<i64>>("executed_at").ok().flatten(),
             })

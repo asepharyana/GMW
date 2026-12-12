@@ -1,21 +1,26 @@
-import { Link } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
+import { ArrowLeft, Radio } from 'lucide-react';
 
 export default function ErrorPage({ status }: { status: number }) {
+    const missing = status === 404;
     return (
-        <div className="flex min-h-dvh flex-col items-center justify-center bg-(--canvas-base) px-4 text-center">
-            <div className="font-mono text-xs uppercase tracking-widest text-(--text-muted)">
-                Signal Desk
-            </div>
-            <h1 className="mt-2 font-mono text-5xl font-bold text-(--text-primary)">{status}</h1>
-            <p className="mt-3 text-sm text-(--text-secondary)">
-                Halaman tidak ditemukan atau terjadi kesalahan pada server.
-            </p>
-            <Link
-                href="/dashboard"
-                className="mt-6 rounded-[2px] bg-(--lime) px-4 py-2 font-mono text-xs font-semibold text-(--lime-ink)"
-            >
-                Kembali ke Overview
+        <main className="error-page">
+            <Head title={`${status} · Nous`} />
+            <Link href="/dashboard" className="error-brand">
+                <Radio size={21} />
+                <strong>NOUS</strong>
             </Link>
-        </div>
+            <div className="error-code">{status}</div>
+            <div className="eyebrow">SIGNAL INTERRUPTED</div>
+            <h1>{missing ? 'This page is off the map.' : 'The desk is temporarily unavailable.'}</h1>
+            <p>
+                {missing
+                    ? 'The link may have moved, or the page may no longer exist.'
+                    : 'Something went wrong while loading this page. Please try again in a moment.'}
+            </p>
+            <Link href="/dashboard" className="button button-primary">
+                <ArrowLeft size={15} /> Back to overview
+            </Link>
+        </main>
     );
 }

@@ -25,11 +25,12 @@ Kembalikan HANYA JSON array (atau object `{ "verdicts": [...] }`) berisi satu ob
   "flags": ["..."],
   "confidence": 0.0..1.0,
   "score": 0.0..1.0,
-  "reason": "alasan singkat Bahasa Indonesia (WAJIB diisi jika status=deleted)",
-  "analysis": "penjelasan singkat",
+  "reason": "WAJIB untuk SETIAP keputusan: alasan singkat dan konkret dalam Bahasa Indonesia mengapa pesan clean atau deleted",
+  "analysis": "penjelasan singkat berbasis isi pesan dan konteks yang tersedia; sebutkan aturan relevan atau mengapa tidak ada pelanggaran",
   "evidence": ["kutipan teks yang melanggar"],
   "related_message_ids": ["opsional: ID pesan fragmen sebelumnya dari author yang sama"]
-}"#;
+}
+Jangan hanya mengembalikan persentase keyakinan. Untuk pesan clean, jelaskan konteks atau isi yang membuatnya wajar; untuk deleted, sebutkan aturan yang dilanggar dan kutip bukti yang benar-benar ada. Jangan mengarang bukti atau alasan jika informasi tidak cukup."#;
 
 pub const VISION_SYSTEM_PROMPT: &str = r#"Deskripsikan isi gambar/stiker ini secara objektif dan ringkas dalam Bahasa Indonesia untuk keperluan moderasi konten (apakah ada teks, NSFW, kekerasan, judi, scam, atau simbol kebencian)."#;
 

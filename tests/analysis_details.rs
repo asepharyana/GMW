@@ -1,0 +1,151 @@
+//! Run against a disposable database containing database/sql/0000_baseline.sql:
+//! GMW_DETAIL_TEST_DATABASE_URL=postgres://... cargo test --test analysis_details
+//! This application deliberately replaces the environment and has no bot/tick hooks.
+use app::config::gmw::GmwConfig;
+use app::http::handlers::{messages, moderation};
+use app::support::crypto::DataCipher;
+use laravel::config::Env;
+use laravel::db;
+use laravel::testing::MakesHttpRequests;
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failures() {
+    let Ok(database_url) = std::env::var("GMW_DETAIL_TEST_DATABASE_URL") else {
+        eprintln!("Skipped: set GMW_DETAIL_TEST_DATABASE_URL to a disposable fixture database");
+        return;
+    };
+    let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let cipher = DataCipher::from_env_str(Some(key)).unwrap();
+    let service_cipher = cipher.clone();
+    let cfg =
+        GmwConfig::from_env_lookup(|key| (key == "EXCLUDED_CHANNEL_IDS").then(|| "hidden-channel".into())).unwrap();
+    let app = laravel::Application::configure()
+        .replace_env(Env::default())
+        .with_envs([
+            ("APP_ENV", "testing"),
+            ("APP_DEBUG", "true"),
+            ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+            ("APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+            ("CACHE_STORE", "memory"),
+            ("SESSION_DRIVER", "memory"),
+            ("BROADCAST_CONNECTION", "discard"),
+            ("QUEUE_CONNECTION", "sync"),
+            ("OTEL_SDK_DISABLED", "true"),
+            ("DATABASE_URL", database_url.as_str()),
+        ])
+        .with_services(move |services| {
+            services.instance(cfg);
+            services.instance(service_cipher);
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/v1/messages", messages::list);
+                route.get("/v1/messages/{id}", messages::show);
+                route.get("/v1/moderation/verdicts", moderation::verdicts);
+            });
+        })
+        .create();
+    let suffix = uuid::Uuid::new_v4().to_string();
+    let message_id = format!("detail-{suffix}");
+    let other_id = format!("other-{suffix}");
+    let hidden_id = format!("hidden-{suffix}");
+    let content = cipher.encrypt("claim a free prize");
+    let analysis = cipher.encrypt("Tautan hadiah meminta kredensial; cocok dengan pola phishing.");
+    let evidence = serde_json::to_string(&cipher.encrypt_string_vec(&["claim a free prize".into()])).unwrap();
+    let action_id = format!("action-{suffix}");
+    let other_action_id = format!("other-action-{suffix}");
+    let secret_error = "API returned 503 at https://private.example?api_key=never-expose-me";
+    app.scope(async || {
+        for id in [&message_id, &other_id, &hidden_id] {
+            let channel = if id == &hidden_id { "hidden-channel" } else { "fixture-channel" };
+            db::query!(
+                "INSERT INTO messages (id, guild_id, channel_id, user_id, username, content, created_at, ai_status, attempts, ready_for_work_at, last_error)
+                 VALUES ({id}, 'fixture-guild', {channel}, 'fixture-user', 'fixture-name', {content}, 1000, 'retry_wait', 2, 5000, {secret_error})"
+            ).insert().await.unwrap();
+        }
+        db::query!(
+            "INSERT INTO verdicts (message_id, status, reason, analysis, evidence, confidence, categories, flags, action, model, duration_ms, policy_version, created_at)
+             VALUES ({message_id}, 'deleted', 'Promosi phishing.', {analysis}, {evidence}::jsonb, 0.91, ARRAY['phishing'], ARRAY['suspicious_link'], 'delete_message', 'fixture-model', 1280, 'fixture-policy', 2000)"
+        ).insert().await.unwrap();
+        db::query!(
+            "INSERT INTO analysis_attempts (message_id, attempt, outcome, error_message, duration_ms, created_at)
+             VALUES ({message_id}, 2, 'llm_error', {secret_error}, 1100, 3000)"
+        ).insert().await.unwrap();
+        for (id, message) in [(&action_id, &message_id), (&other_action_id, &other_id)] {
+            db::query!(
+                "INSERT INTO moderation_actions (id, message_id, guild_id, action_type, reason, status, error, created_at)
+                 VALUES ({id}, {message}, 'fixture-guild', 'delete_message', 'Promosi phishing.', 'failed', {secret_error}, 4000)"
+            ).insert().await.unwrap();
+        }
+    }).await;
+
+    let response = app.get(format!("/api/v1/messages/{message_id}")).await;
+    response.assert_status(200);
+    let detail: Value = response.json();
+    assert_eq!(
+        detail["verdict_analysis"],
+        "Tautan hadiah meminta kredensial; cocok dengan pola phishing."
+    );
+    assert_eq!(detail["verdict_evidence"], json!(["claim a free prize"]));
+    assert_eq!(detail["verdict_categories"], json!(["phishing"]));
+    assert_eq!(detail["verdict_flags"], json!(["suspicious_link"]));
+    assert_eq!(detail["verdict_action"], "delete_message");
+    assert_eq!(detail["verdict_model"], "fixture-model");
+    assert_eq!(detail["verdict_duration_ms"], 1280);
+    assert_eq!(detail["verdict_policy_version"], "fixture-policy");
+    assert_eq!(detail["attempts"], 2);
+    assert_eq!(detail["next_attempt_at"], 5000);
+    assert_eq!(detail["analysis_attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["analysis_attempts"][0]["outcome"], "llm_error");
+    assert_eq!(detail["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["actions"][0]["id"], action_id);
+    assert_eq!(detail["actions"][0]["status"], "failed");
+    assert!(detail["actions"][0]["executed_at"].is_null());
+    assert!(!detail.to_string().contains("never-expose-me"));
+    assert!(!detail.to_string().contains("private.example"));
+    assert!(!detail.to_string().contains("enc:v1:"));
+
+    let list = app.get("/api/v1/messages").await;
+    list.assert_status(200);
+    let list: Value = list.json();
+    let summary = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == message_id)
+        .unwrap();
+    assert_eq!(summary["verdict_analysis"], detail["verdict_analysis"]);
+    assert_eq!(summary["verdict_action"], "delete_message");
+    let verdicts = app.get("/api/v1/moderation/verdicts").await;
+    verdicts.assert_status(200);
+    let verdicts: Value = verdicts.json();
+    let verdict = verdicts["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["message_id"] == message_id)
+        .unwrap();
+    assert_eq!(verdict["analysis"], detail["verdict_analysis"]);
+    assert_eq!(verdict["ai_status"], "retry_wait");
+    app.get(format!("/api/v1/messages/{hidden_id}"))
+        .await
+        .assert_status(404);
+    app.get(format!("/api/v1/messages/missing-{suffix}"))
+        .await
+        .assert_status(404);
+
+    app.scope(async || {
+        for id in [&message_id, &other_id, &hidden_id] {
+            db::query!("DELETE FROM moderation_actions WHERE message_id = {id}")
+                .delete()
+                .await
+                .unwrap();
+            db::query!("DELETE FROM messages WHERE id = {id}")
+                .delete()
+                .await
+                .unwrap();
+        }
+    })
+    .await;
+}

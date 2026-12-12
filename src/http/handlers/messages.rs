@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::config::gmw::GmwConfig;
 use crate::support::crypto::DataCipher;
 use crate::support::cursor::{decode_cursor, encode_cursor};
+use crate::support::public_error::public_error_summary;
 
 #[laravel::query]
 pub struct ChannelsQuery {
@@ -119,9 +120,13 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
     let rows = db::query!(
         "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
                 m.avatar_url, m.content, m.edited_content, m.created_at, m.edited_at,
-                m.deleted_at, m.type, m.ai_status,
+                m.deleted_at, m.type, m.ai_status, m.attempts,
+                CASE WHEN m.ai_status IN ('pending', 'retry_wait') THEN NULLIF(m.ready_for_work_at, 0) ELSE NULL END AS next_attempt_at,
+                m.last_error, m.ai_analyzed_at,
                 v.status AS verdict_status,
                 v.reason AS verdict_reason,
+                v.analysis AS verdict_analysis,
+                v.action AS verdict_action,
                 v.confidence AS verdict_confidence,
                 to_json(v.categories)::text AS verdict_categories_json
          FROM messages m
@@ -179,8 +184,14 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
                 "deleted_at": r.try_get::<Option<i64>>("deleted_at").ok().flatten(),
                 "type": r.try_get::<String>("type").unwrap_or_else(|_| "text".to_string()),
                 "ai_status": r.try_get::<String>("ai_status").unwrap_or_else(|_| "pending".to_string()),
+                "attempts": r.try_get::<i32>("attempts").unwrap_or(0),
+                "next_attempt_at": r.try_get::<Option<i64>>("next_attempt_at").ok().flatten(),
+                "last_error": public_error_summary(r.try_get::<Option<String>>("last_error").ok().flatten().as_deref()),
+                "ai_analyzed_at": r.try_get::<Option<i64>>("ai_analyzed_at").ok().flatten(),
                 "verdict_status": r.try_get::<Option<String>>("verdict_status").ok().flatten(),
                 "verdict_reason": r.try_get::<Option<String>>("verdict_reason").ok().flatten(),
+                "verdict_analysis": cipher.decrypt_opt(r.try_get("verdict_analysis").ok().flatten()),
+                "verdict_action": r.try_get::<Option<String>>("verdict_action").ok().flatten(),
                 "verdict_confidence": r.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
                 "verdict_categories": cats,
             }))
@@ -216,8 +227,7 @@ pub async fn page(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>) -> laravel
         limit: Some(50),
         search: None,
     };
-    let (guilds, channels, messages) = tokio::join!(
-        query_guilds(),
+    let (channels, messages) = tokio::join!(
         query_channels(&cfg, None),
         query_messages(&cfg, &cipher, &default_query)
     );
@@ -225,7 +235,6 @@ pub async fn page(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>) -> laravel
     Ok(inertia::render(
         "Messages",
         props! {
-            guilds,
             channels,
             messages,
         },
@@ -252,12 +261,24 @@ pub async fn list(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>, request: R
     Json(query_messages(&cfg, &cipher, &q).await)
 }
 
-pub async fn show(cipher: Inject<DataCipher>, Params(id): Params<String>) -> laravel::Result<Json<Value>> {
+pub async fn show(
+    cfg: Inject<GmwConfig>,
+    cipher: Inject<DataCipher>,
+    Params(id): Params<String>,
+) -> laravel::Result<Json<Value>> {
     let row = db::query!(
         "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
                 m.content, m.edited_content, m.created_at, m.edited_at, m.deleted_at,
-                m.ai_status, v.status AS verdict_status, v.reason AS verdict_reason,
-                v.analysis AS verdict_analysis, v.confidence AS verdict_confidence
+                m.ai_status, m.attempts, m.last_error, m.ai_analyzed_at,
+                CASE WHEN m.ai_status IN ('pending', 'retry_wait') THEN NULLIF(m.ready_for_work_at, 0) ELSE NULL END AS next_attempt_at,
+                v.status AS verdict_status, v.reason AS verdict_reason,
+                v.analysis AS verdict_analysis, v.confidence AS verdict_confidence,
+                v.evidence::text AS verdict_evidence_json,
+                to_json(v.categories)::text AS verdict_categories_json,
+                to_json(v.flags)::text AS verdict_flags_json,
+                v.action AS verdict_action, v.created_at AS verdict_created_at,
+                v.model AS verdict_model, v.duration_ms AS verdict_duration_ms,
+                v.policy_version AS verdict_policy_version
          FROM messages m
          LEFT JOIN verdicts v ON v.message_id = m.id
          WHERE m.id = {id}"
@@ -266,11 +287,64 @@ pub async fn show(cipher: Inject<DataCipher>, Params(id): Params<String>) -> lar
     .await?
     .or_abort(404)?;
 
+    let channel_id = row.try_get::<String>("channel_id").unwrap_or_default();
+    let thread_id = row.try_get::<Option<String>>("thread_id").ok().flatten();
+    if cfg.excluded_channel_ids.contains(&channel_id)
+        || thread_id
+            .as_ref()
+            .is_some_and(|thread| cfg.excluded_thread_ids.contains(thread))
+    {
+        return Err(laravel::abort(404));
+    }
+
+    let (attempt_rows, action_rows) = tokio::join!(
+        db::query!(
+            "SELECT attempt, outcome, error_message, duration_ms, created_at
+             FROM analysis_attempts WHERE message_id = {id}
+             ORDER BY created_at DESC, id DESC LIMIT 10"
+        )
+        .select(),
+        db::query!(
+            "SELECT id, action_type, reason, status, error, created_at, executed_at
+             FROM moderation_actions WHERE message_id = {id}
+             ORDER BY created_at DESC, id DESC LIMIT 10"
+        )
+        .select()
+    );
+    let attempts: Vec<Value> = attempt_rows?.into_iter().map(|attempt| json!({
+        "attempt": attempt.try_get::<i32>("attempt").unwrap_or(0),
+        "outcome": attempt.try_get::<String>("outcome").unwrap_or_default(),
+        "error": public_error_summary(attempt.try_get::<Option<String>>("error_message").ok().flatten().as_deref()),
+        "duration_ms": attempt.try_get::<Option<i32>>("duration_ms").ok().flatten(),
+        "created_at": attempt.try_get::<i64>("created_at").unwrap_or(0),
+    })).collect();
+    let actions: Vec<Value> = action_rows?
+        .into_iter()
+        .map(|action| {
+            json!({
+                "id": action.try_get::<String>("id").unwrap_or_default(),
+                "action_type": action.try_get::<String>("action_type").unwrap_or_default(),
+                "reason": action.try_get::<Option<String>>("reason").ok().flatten(),
+                "status": action.try_get::<String>("status").unwrap_or_default(),
+                "error": public_error_summary(action.try_get::<Option<String>>("error").ok().flatten().as_deref()),
+                "created_at": action.try_get::<i64>("created_at").unwrap_or(0),
+                "executed_at": action.try_get::<Option<i64>>("executed_at").ok().flatten(),
+            })
+        })
+        .collect();
+    let strings = |name| {
+        row.try_get::<Option<String>>(name)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default()
+    };
+
     Ok(Json(json!({
         "id": row.try_get::<String>("id").unwrap_or_default(),
         "guild_id": row.try_get::<String>("guild_id").unwrap_or_default(),
-        "channel_id": row.try_get::<String>("channel_id").unwrap_or_default(),
-        "thread_id": row.try_get::<Option<String>>("thread_id").ok().flatten(),
+        "channel_id": channel_id,
+        "thread_id": thread_id,
         "user_id": row.try_get::<String>("user_id").unwrap_or_default(),
         "username": row.try_get::<String>("username").unwrap_or_default(),
         "content": cipher.decrypt(&row.try_get::<String>("content").unwrap_or_default()),
@@ -279,9 +353,23 @@ pub async fn show(cipher: Inject<DataCipher>, Params(id): Params<String>) -> lar
         "edited_at": row.try_get::<Option<i64>>("edited_at").ok().flatten(),
         "deleted_at": row.try_get::<Option<i64>>("deleted_at").ok().flatten(),
         "ai_status": row.try_get::<String>("ai_status").unwrap_or_default(),
+        "attempts": row.try_get::<i32>("attempts").unwrap_or(0),
+        "next_attempt_at": row.try_get::<Option<i64>>("next_attempt_at").ok().flatten(),
+        "last_error": public_error_summary(row.try_get::<Option<String>>("last_error").ok().flatten().as_deref()),
+        "ai_analyzed_at": row.try_get::<Option<i64>>("ai_analyzed_at").ok().flatten(),
         "verdict_status": row.try_get::<Option<String>>("verdict_status").ok().flatten(),
         "verdict_reason": row.try_get::<Option<String>>("verdict_reason").ok().flatten(),
         "verdict_analysis": cipher.decrypt_opt(row.try_get("verdict_analysis").ok().flatten()),
         "verdict_confidence": row.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
+        "verdict_evidence": cipher.decrypt_string_vec(strings("verdict_evidence_json")),
+        "verdict_categories": strings("verdict_categories_json"),
+        "verdict_flags": strings("verdict_flags_json"),
+        "verdict_action": row.try_get::<Option<String>>("verdict_action").ok().flatten(),
+        "verdict_created_at": row.try_get::<Option<i64>>("verdict_created_at").ok().flatten(),
+        "verdict_model": row.try_get::<Option<String>>("verdict_model").ok().flatten(),
+        "verdict_duration_ms": row.try_get::<Option<i32>>("verdict_duration_ms").ok().flatten(),
+        "verdict_policy_version": row.try_get::<Option<String>>("verdict_policy_version").ok().flatten(),
+        "analysis_attempts": attempts,
+        "actions": actions,
     })))
 }
