@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -21,14 +19,13 @@ pub struct DaysQuery {
     pub days: Option<i64>,
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-async fn query_stats() -> Value {
+/// A failed read must surface, not become a zero.
+///
+/// Every query below used to end in `.unwrap_or_default()`, which turned a
+/// database outage into "no verdicts, no actions, coverage 0" — indistinguishable
+/// from a healthy guild with nothing to report. Returning `laravel::Result`
+/// lets the handler answer 500 so the UI can say the data could not be loaded.
+async fn query_stats() -> laravel::Result<Value> {
     let row = db::query!(
         "SELECT COUNT(*)::int AS total,
                 COUNT(*) FILTER (WHERE status = 'deleted')::int AS deleted,
@@ -37,19 +34,17 @@ async fn query_stats() -> Value {
          FROM verdicts"
     )
     .select_one()
-    .await
-    .ok()
-    .flatten();
+    .await?;
 
-    json!({
+    Ok(json!({
         "total": row.as_ref().and_then(|r| r.try_get::<i32>("total").ok()).unwrap_or(0),
         "deleted": row.as_ref().and_then(|r| r.try_get::<i32>("deleted").ok()).unwrap_or(0),
         "clean": row.as_ref().and_then(|r| r.try_get::<i32>("clean").ok()).unwrap_or(0),
         "error": row.as_ref().and_then(|r| r.try_get::<i32>("error").ok()).unwrap_or(0),
-    })
+    }))
 }
 
-async fn query_queue() -> Value {
+async fn query_queue() -> laravel::Result<Value> {
     let rows = db::query!(
         "SELECT ai_status, COUNT(*)::int AS count
          FROM messages
@@ -57,8 +52,7 @@ async fn query_queue() -> Value {
          GROUP BY ai_status"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let mut pending = 0;
     let mut claimed = 0;
@@ -79,26 +73,36 @@ async fn query_queue() -> Value {
         }
     }
 
-    json!({
+    Ok(json!({
         "pending": pending,
         "claimed": claimed,
         "retryWait": retry_wait,
         "dead": dead,
         "analyzed": analyzed,
-    })
+    }))
 }
 
-async fn query_coverage(days: i64) -> Value {
-    let since = now_ms() - days.clamp(1, 90) * 24 * 60 * 60 * 1000;
+/// Coverage over the last `days` calendar days in Asia/Jakarta.
+///
+/// The lower bound is the start of the earliest bucket, not `now - days`. The
+/// old bound made a `days=7` window span 8 calendar days whenever the request
+/// landed mid-day, so the reported rate mixed in a partial day the label did
+/// not promise.
+async fn query_coverage(days: i64) -> laravel::Result<Value> {
+    let window = days.clamp(1, 90) as i32;
     let rows = db::query!(
         "SELECT outcome, COUNT(*)::int AS count
          FROM analysis_attempts
-         WHERE created_at >= {since}
+         WHERE created_at >= (
+                   extract(epoch FROM (
+                       (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') - make_interval(days => {window}::int - 1))
+                       AT TIME ZONE 'Asia/Jakarta'
+                   )) * 1000
+               )::bigint
          GROUP BY outcome"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let mut total = 0;
     let mut completed = 0;
@@ -116,14 +120,14 @@ async fn query_coverage(days: i64) -> Value {
         0
     };
 
-    json!({
+    Ok(json!({
         "total": total,
         "completed": completed,
         "coverageRate": rate,
-    })
+    }))
 }
 
-async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
+async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> laravel::Result<Value> {
     let limit = q.limit.unwrap_or(25).clamp(1, 100);
     let fetch_limit = limit + 1;
     let status_filter = q.status.clone().unwrap_or_default();
@@ -145,8 +149,7 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
          LIMIT {fetch_limit}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let mut items: Vec<Value> = rows
         .into_iter()
@@ -189,13 +192,13 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
         None
     };
 
-    json!({
+    Ok(json!({
         "items": items,
         "nextCursor": next_cursor,
-    })
+    }))
 }
 
-async fn query_actions(cipher: &DataCipher, limit: i64) -> Value {
+async fn query_actions(cipher: &DataCipher, limit: i64) -> laravel::Result<Value> {
     let lim = limit.clamp(1, 100);
     let rows = db::query!(
         "SELECT id, message_id, user_id, guild_id, action_type, reason, status, error, created_at, executed_at
@@ -204,8 +207,7 @@ async fn query_actions(cipher: &DataCipher, limit: i64) -> Value {
          LIMIT {lim}"
     )
     .select()
-    .await
-    .unwrap_or_default();
+    .await?;
 
     let items: Vec<Value> = rows
         .into_iter()
@@ -225,7 +227,85 @@ async fn query_actions(cipher: &DataCipher, limit: i64) -> Value {
         })
         .collect();
 
-    json!({ "items": items })
+    Ok(json!({ "items": items }))
+}
+
+/// Daily verdict counts for the last `days` days, in Asia/Jakarta.
+///
+/// Buckets are generated and LEFT JOINed so a day with no verdicts is a real
+/// zero rather than a missing row, and the window is exactly `days` buckets —
+/// the old `created_at >= now - days` bound produced `days + 1` calendar days.
+async fn query_trends(days: i64) -> laravel::Result<Vec<Value>> {
+    let window = days.clamp(1, 90) as i32;
+    let rows = db::query!(
+        "WITH span AS (
+             SELECT date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta')
+                    - make_interval(days => {window}::int - 1) AS start_day
+         ), days AS (
+             SELECT generate_series(
+                        start_day,
+                        start_day + make_interval(days => {window}::int - 1),
+                        interval '1 day'
+                    ) AS day
+             FROM span
+         ), statuses AS (
+             SELECT unnest(ARRAY['clean', 'deleted', 'error']) AS status
+         )
+         SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
+                s.status,
+                COUNT(v.message_id)::int AS count
+         FROM days d
+         CROSS JOIN statuses s
+         LEFT JOIN verdicts v
+                ON v.status = s.status
+               AND v.created_at >= (extract(epoch FROM (d.day AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
+               AND v.created_at <  (extract(epoch FROM ((d.day + interval '1 day') AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
+         GROUP BY d.day, s.status
+         ORDER BY d.day ASC, s.status ASC"
+    )
+    .select()
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "day": r.try_get::<String>("day").unwrap_or_default(),
+                "status": r.try_get::<String>("status").unwrap_or_default(),
+                "count": r.try_get::<i32>("count").unwrap_or(0),
+            })
+        })
+        .collect())
+}
+
+/// Category counts over the last `days` days, in Asia/Jakarta.
+async fn query_categories(days: i64) -> laravel::Result<Vec<Value>> {
+    let window = days.clamp(1, 90) as i32;
+    let rows = db::query!(
+        "SELECT cat AS category, COUNT(*)::int AS count
+         FROM verdicts, unnest(categories) AS cat
+         WHERE created_at >= (
+                   extract(epoch FROM (
+                       (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') - make_interval(days => {window}::int - 1))
+                       AT TIME ZONE 'Asia/Jakarta'
+                   )) * 1000
+               )::bigint
+         GROUP BY cat
+         ORDER BY count DESC
+         LIMIT 20"
+    )
+    .select()
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "category": r.try_get::<String>("category").unwrap_or_default(),
+                "count": r.try_get::<i32>("count").unwrap_or(0),
+            })
+        })
+        .collect())
 }
 
 pub async fn page(cipher: Inject<DataCipher>) -> laravel::Result<Page> {
@@ -245,112 +325,64 @@ pub async fn page(cipher: Inject<DataCipher>) -> laravel::Result<Page> {
     Ok(inertia::render(
         "Moderation",
         props! {
-            stats,
-            queue,
-            coverage,
-            verdicts,
-            actions,
+            stats => stats?,
+            queue => queue?,
+            coverage => coverage?,
+            verdicts => verdicts?,
+            actions => actions?,
         },
     ))
 }
 
-pub async fn stats() -> Json<Value> {
-    Json(query_stats().await)
+pub async fn stats() -> laravel::Result<Json<Value>> {
+    Ok(Json(query_stats().await?))
 }
 
-pub async fn queue() -> Json<Value> {
-    Json(query_queue().await)
+pub async fn queue() -> laravel::Result<Json<Value>> {
+    Ok(Json(query_queue().await?))
 }
 
-pub async fn coverage(request: Request) -> Json<Value> {
+pub async fn coverage(request: Request) -> laravel::Result<Json<Value>> {
     let days = request
         .query::<DaysQuery>()
         .await
         .ok()
         .and_then(|q| q.days)
         .unwrap_or(7);
-    Json(query_coverage(days).await)
+    Ok(Json(query_coverage(days).await?))
 }
 
-pub async fn verdicts(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
+pub async fn verdicts(cipher: Inject<DataCipher>, request: Request) -> laravel::Result<Json<Value>> {
     let q = request.query::<VerdictsQuery>().await.unwrap_or(VerdictsQuery {
         status: None,
         cursor: None,
         limit: Some(25),
     });
-    Json(query_verdicts(&cipher, &q).await)
+    Ok(Json(query_verdicts(&cipher, &q).await?))
 }
 
-pub async fn actions(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
+pub async fn actions(cipher: Inject<DataCipher>, request: Request) -> laravel::Result<Json<Value>> {
     let q = request.query::<VerdictsQuery>().await.ok();
     let limit = q.and_then(|v| v.limit).unwrap_or(25);
-    Json(query_actions(&cipher, limit).await)
+    Ok(Json(query_actions(&cipher, limit).await?))
 }
 
-pub async fn trends(request: Request) -> Json<Value> {
+pub async fn trends(request: Request) -> laravel::Result<Json<Value>> {
     let days = request
         .query::<DaysQuery>()
         .await
         .ok()
         .and_then(|q| q.days)
-        .unwrap_or(14)
-        .clamp(1, 90);
-    let since = now_ms() - days * 24 * 60 * 60 * 1000;
-    let rows = db::query!(
-        "SELECT to_char(to_timestamp(created_at / 1000), 'YYYY-MM-DD') AS day,
-                status,
-                COUNT(*)::int AS count
-         FROM verdicts
-         WHERE created_at >= {since}
-         GROUP BY day, status
-         ORDER BY day ASC"
-    )
-    .select()
-    .await
-    .unwrap_or_default();
-
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            json!({
-                "day": r.try_get::<String>("day").unwrap_or_default(),
-                "status": r.try_get::<String>("status").unwrap_or_default(),
-                "count": r.try_get::<i32>("count").unwrap_or(0),
-            })
-        })
-        .collect();
-    Json(json!(items))
+        .unwrap_or(14);
+    Ok(Json(json!(query_trends(days).await?)))
 }
 
-pub async fn categories(request: Request) -> Json<Value> {
+pub async fn categories(request: Request) -> laravel::Result<Json<Value>> {
     let days = request
         .query::<DaysQuery>()
         .await
         .ok()
         .and_then(|q| q.days)
-        .unwrap_or(30)
-        .clamp(1, 90);
-    let since = now_ms() - days * 24 * 60 * 60 * 1000;
-    let rows = db::query!(
-        "SELECT cat AS category, COUNT(*)::int AS count
-         FROM verdicts, unnest(categories) AS cat
-         WHERE created_at >= {since}
-         GROUP BY cat
-         ORDER BY count DESC
-         LIMIT 20"
-    )
-    .select()
-    .await
-    .unwrap_or_default();
-
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            json!({
-                "category": r.try_get::<String>("category").unwrap_or_default(),
-                "count": r.try_get::<i32>("count").unwrap_or(0),
-            })
-        })
-        .collect();
-    Json(json!(items))
+        .unwrap_or(30);
+    Ok(Json(json!(query_categories(days).await?)))
 }

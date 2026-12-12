@@ -99,6 +99,37 @@ async fn activity_bucket_bounds_are_consecutive_days() {
 }
 
 #[tokio::test]
+async fn moderation_trends_cover_exactly_the_requested_window() {
+    // Same off-by-one class as the dashboard activity endpoint: `created_at >=
+    // now - days` produced `days + 1` calendar days. Trends must emit exactly
+    // `days` distinct days, each with one row per status, so the chart can plot
+    // a zero rather than drop a bar.
+    let app = app::testing::create();
+
+    for days in [7_i64, 14, 30] {
+        let res = app.get(format!("/api/v1/moderation/trends?days={days}")).await;
+        res.assert_status(200);
+        let body: serde_json::Value = res.json();
+        let rows = body.as_array().expect("trends must be a JSON array");
+
+        let distinct_days: std::collections::BTreeSet<&str> = rows.iter().map(|r| r["day"].as_str().unwrap()).collect();
+        assert_eq!(
+            distinct_days.len() as i64,
+            days,
+            "days={days} must yield exactly {days} distinct days, got {}",
+            distinct_days.len()
+        );
+
+        let statuses: std::collections::BTreeSet<&str> = rows.iter().map(|r| r["status"].as_str().unwrap()).collect();
+        assert_eq!(
+            rows.len(),
+            distinct_days.len() * statuses.len(),
+            "every day needs a row per status"
+        );
+    }
+}
+
+#[tokio::test]
 async fn inertia_pages_render_html() {
     let app = app::testing::create();
 
