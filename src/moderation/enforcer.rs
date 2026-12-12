@@ -188,7 +188,7 @@ pub async fn run_once(
             .and_then(|s| serde_json::from_str::<Value>(s).ok());
 
         let status: String = row.try_get("status")?;
-        let reason: Option<String> = row.try_get("reason").ok().flatten();
+        let reason: Option<String> = cipher.decrypt_opt(row.try_get("reason").ok().flatten());
         let confidence: f64 = row.try_get::<f64>("confidence").unwrap_or(0.0);
         let score: Option<f64> = row.try_get::<Option<f64>>("score").ok().flatten();
         let categories: Vec<String> = row
@@ -247,6 +247,7 @@ pub async fn run_once(
             let outcome = try_reset_nickname(
                 cfg,
                 ai,
+                cipher,
                 &rt.http,
                 enforcer,
                 bot_uid.as_deref(),
@@ -278,6 +279,7 @@ pub async fn run_once(
             let _ = try_reset_nickname(
                 cfg,
                 ai,
+                cipher,
                 &rt.http,
                 enforcer,
                 bot_uid.as_deref(),
@@ -321,6 +323,7 @@ pub async fn run_once(
                     .update()
                     .await;
                 record_moderation_action(
+                    cipher,
                     &msg_id,
                     &user_id,
                     &guild_id,
@@ -351,6 +354,7 @@ pub async fn run_once(
                     .update()
                     .await;
                     record_moderation_action(
+                        cipher,
                         &msg_id,
                         &user_id,
                         &guild_id,
@@ -385,6 +389,7 @@ struct ActionAudit {
 async fn try_reset_nickname(
     cfg: &GmwConfig,
     ai: &AiClient,
+    cipher: &DataCipher,
     http: &serenity::http::Http,
     enforcer: &EnforcerState,
     bot_user_id: Option<&str>,
@@ -419,6 +424,7 @@ async fn try_reset_nickname(
         let err_str = err.to_string();
         tracing::warn!(%msg_id, %user_id, %err, "Failed to reset nickname");
         record_moderation_action(
+            cipher,
             msg_id,
             user_id,
             guild_id,
@@ -480,6 +486,7 @@ async fn try_reset_nickname(
 
     enforcer.nickname_cooldown.insert(cooldown_key, now_ms()).await;
     record_moderation_action(
+        cipher,
         msg_id,
         user_id,
         guild_id,
@@ -495,6 +502,7 @@ async fn try_reset_nickname(
 
 #[allow(clippy::too_many_arguments)]
 async fn record_moderation_action(
+    cipher: &DataCipher,
     message_id: &str,
     user_id: &str,
     guild_id: &str,
@@ -507,6 +515,7 @@ async fn record_moderation_action(
     let id = Uuid::new_v4().to_string();
     let ts = now_ms();
     let executed_at = if status == "executed" { Some(ts) } else { None };
+    let enc_reason = cipher.encrypt(reason);
 
     let _ = db::query!(
         "INSERT INTO moderation_actions (
@@ -515,7 +524,7 @@ async fn record_moderation_action(
             flags, categories, confidence, score, evidence, policy_version,
             username, server_nick
          ) VALUES (
-            {id}, {message_id}, {user_id}, {guild_id}, {action_type}, {reason},
+            {id}, {message_id}, {user_id}, {guild_id}, {action_type}, {enc_reason},
             'auto-delete-manager', {status}, {error}, {ts}, {executed_at},
             {audit.flags_json}, {audit.categories_json}, {audit.confidence}, {audit.score},
             {audit.evidence_json}, {audit.policy_version}, {audit.username}, {audit.server_nick}

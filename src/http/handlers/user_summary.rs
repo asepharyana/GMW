@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::config::gmw::GmwConfig;
+use crate::support::crypto::DataCipher;
 
 #[laravel::query]
 pub struct UserSummaryQuery {
@@ -13,7 +14,7 @@ pub struct UserSummaryQuery {
     pub limit: Option<i64>,
 }
 
-pub async fn list(request: Request) -> Json<Value> {
+pub async fn list(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
     let q = request.query::<UserSummaryQuery>().await.ok();
     let user_id = q.as_ref().and_then(|v| v.user_id.clone()).unwrap_or_default();
     let guild_id = q.as_ref().and_then(|v| v.guild_id.clone()).unwrap_or_default();
@@ -39,8 +40,8 @@ pub async fn list(request: Request) -> Json<Value> {
                 "userId": r.try_get::<String>("user_id").unwrap_or_default(),
                 "guildId": r.try_get::<String>("guild_id").unwrap_or_default(),
                 "day": r.try_get::<String>("day").unwrap_or_default(),
-                "username": r.try_get::<String>("username").unwrap_or_default(),
-                "summary": r.try_get::<String>("summary").unwrap_or_default(),
+                "username": cipher.decrypt(&r.try_get::<String>("username").unwrap_or_default()),
+                "summary": cipher.decrypt(&r.try_get::<String>("summary").unwrap_or_default()),
                 "messageCount": r.try_get::<i32>("message_count").unwrap_or(0),
                 "deletedCount": r.try_get::<i32>("deleted_count").unwrap_or(0),
                 "cleanCount": r.try_get::<i32>("clean_count").unwrap_or(0),

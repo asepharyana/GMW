@@ -571,6 +571,7 @@ async fn persist_verdicts(
             let flags_json = serde_json::to_string(&v.flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
             let enc_analysis = cipher.encrypt(&v.analysis);
+            let enc_reason = cipher.encrypt_opt(v.reason.as_deref());
             let enc_evidence_json =
                 serde_json::to_string(&cipher.encrypt_string_vec(&v.evidence)).unwrap_or_else(|_| "[]".to_string());
             let attempt_num = attempts_by_id.get(v.message_id.as_str()).copied().unwrap_or(1);
@@ -589,7 +590,7 @@ async fn persist_verdicts(
                     analysis, evidence, model, action, duration_ms, policy_version,
                     created_at, updated_at, auto_delete_attempts
                  ) VALUES (
-                    {v.message_id}, {status_str}, {v.reason}, {score}, {confidence},
+                    {v.message_id}, {status_str}, {enc_reason}, {score}, {confidence},
                     ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
                     ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
                     {enc_analysis}, {enc_evidence_json}::jsonb, {model_name}, {action_str},
@@ -663,6 +664,7 @@ async fn persist_verdicts(
             let flags_json = serde_json::to_string(&promo_flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
             let enc_analysis = cipher.encrypt(&v.analysis);
+            let enc_reason = cipher.encrypt_opt(v.reason.as_deref());
             let enc_evidence_json =
                 serde_json::to_string(&cipher.encrypt_string_vec(&v.evidence)).unwrap_or_else(|_| "[]".to_string());
             let score = v.score;
@@ -682,7 +684,7 @@ async fn persist_verdicts(
                         analysis, evidence, model, action, duration_ms, policy_version,
                         created_at, updated_at, auto_delete_attempts
                      ) VALUES (
-                        {rid}, 'deleted', {v.reason}, {score}, {confidence},
+                        {rid}, 'deleted', {enc_reason}, {score}, {confidence},
                         ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
                         ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
                         {enc_analysis}, {enc_evidence_json}::jsonb, {model_name}, 'delete_message',

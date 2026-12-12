@@ -324,7 +324,7 @@ pub async fn show(
             json!({
                 "id": action.try_get::<String>("id").unwrap_or_default(),
                 "action_type": action.try_get::<String>("action_type").unwrap_or_default(),
-                "reason": action.try_get::<Option<String>>("reason").ok().flatten(),
+                "reason": cipher.decrypt_opt(action.try_get("reason").ok().flatten()),
                 "status": action.try_get::<String>("status").unwrap_or_default(),
                 "error": public_error_summary(action.try_get::<Option<String>>("error").ok().flatten().as_deref()),
                 "created_at": action.try_get::<i64>("created_at").unwrap_or(0),

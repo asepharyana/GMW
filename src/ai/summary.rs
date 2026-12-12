@@ -5,6 +5,7 @@ use laravel::db;
 
 use crate::ai::client::AiClient;
 use crate::config::gmw::GmwConfig;
+use crate::support::crypto::DataCipher;
 use crate::support::local_time::local_day;
 
 const MS_PER_DAY: i64 = 24 * 60 * 60 * 1000;
@@ -16,7 +17,7 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub async fn run_once(cfg: &GmwConfig, ai: &AiClient) -> laravel::Result<()> {
+pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, cipher: &DataCipher) -> laravel::Result<()> {
     if !cfg.user_summary_enabled || !ai.is_configured() {
         return Ok(());
     }
@@ -53,7 +54,7 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient) -> laravel::Result<()> {
     // fires hourly but each row can block for `USER_SUMMARY_TIMEOUT_MS`, so a
     // sequential loop made a full 20-candidate batch take minutes.
     futures_util::stream::iter(candidates)
-        .map(|row| summarize_one(cfg, ai, &today, timeout, row))
+        .map(|row| summarize_one(cfg, ai, cipher, &today, timeout, row))
         .buffer_unordered(concurrency)
         .collect::<Vec<()>>()
         .await;
@@ -63,7 +64,14 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient) -> laravel::Result<()> {
 
 /// Summarizes one member's day and persists it. A failure drops that member
 /// from this tick without aborting the rest of the batch.
-async fn summarize_one(cfg: &GmwConfig, ai: &AiClient, today: &str, timeout: Duration, row: laravel::db::Row) {
+async fn summarize_one(
+    cfg: &GmwConfig,
+    ai: &AiClient,
+    cipher: &DataCipher,
+    today: &str,
+    timeout: Duration,
+    row: laravel::db::Row,
+) {
     let Ok(user_id) = row.try_get::<String>("user_id") else {
         return;
     };
@@ -103,13 +111,15 @@ async fn summarize_one(cfg: &GmwConfig, ai: &AiClient, today: &str, timeout: Dur
 
     let ts = now_ms();
     let model_name = ai.text_model();
+    let enc_username = cipher.encrypt(&username);
+    let enc_summary = cipher.encrypt(&summary);
     let _ = db::query!(
         "INSERT INTO user_daily_summaries (
             user_id, guild_id, day, username, summary, message_count,
             deleted_count, clean_count, error_count, channel_count,
             model, created_at, updated_at
          ) VALUES (
-            {user_id}, {guild_id}, {today}, {username}, {summary}, {message_count},
+            {user_id}, {guild_id}, {today}, {enc_username}, {enc_summary}, {message_count},
             {deleted_count}, {clean_count}, {error_count}, {channel_count},
             {model_name}, {ts}, {ts}
          )

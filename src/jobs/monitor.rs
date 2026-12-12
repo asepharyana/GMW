@@ -1,9 +1,7 @@
-use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use laravel::db;
 use serde_json::json;
-use tokio::sync::Mutex;
 
 use crate::config::gmw::GmwConfig;
 use crate::events::AnalysisQueueStatusUpdated;
@@ -11,24 +9,13 @@ use crate::support::metrics::{QUEUE_CLAIMED_GAUGE, QUEUE_DEAD_GAUGE, QUEUE_PENDI
 
 const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
-#[derive(Clone)]
-pub struct DigestState {
-    pub last_digest_ts: Arc<Mutex<i64>>,
-}
-
-impl Default for DigestState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl DigestState {
-    pub fn new() -> Self {
-        Self {
-            last_digest_ts: Arc::new(Mutex::new(0)),
-        }
-    }
-}
+/// Where the last digest send is remembered.
+///
+/// This used to be a process-local `Mutex` seeded with `0`, so the "weekly"
+/// digest fired on the first tick after every restart — with `WEBHOOK_URLS`
+/// set, that is a digest per deploy. The timestamp lives in `ui_state` now so
+/// the interval survives a restart.
+const DIGEST_STATE_KEY: &str = "internal:weekly_digest_last_ts";
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -85,17 +72,25 @@ pub async fn publish_queue_status() -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn run_weekly_digest(cfg: &GmwConfig, state: &DigestState) -> laravel::Result<()> {
-    let now = now_ms();
-    {
-        let mut last = state.last_digest_ts.lock().await;
-        if now - *last < WEEK_MS {
-            return Ok(());
-        }
-        *last = now;
+pub async fn run_weekly_digest(cfg: &GmwConfig) -> laravel::Result<()> {
+    // Checked before any state is touched: with no webhook configured nothing is
+    // sent, so the clock must not advance either.
+    if cfg.webhook_urls.is_empty() {
+        return Ok(());
     }
 
-    if cfg.webhook_urls.is_empty() {
+    let now = now_ms();
+    // No stored timestamp means this install has never sent one; wait a full
+    // week instead of firing on the first boot.
+    let last_sent = last_digest_sent_at().await.unwrap_or(now);
+    if now - last_sent < WEEK_MS {
+        return Ok(());
+    }
+
+    // Recorded before sending, so a crash mid-send cannot replay the digest on
+    // the next tick.
+    if let Err(err) = record_digest_sent_at(now).await {
+        tracing::warn!(%err, "Failed to record weekly digest timestamp");
         return Ok(());
     }
 
@@ -145,5 +140,27 @@ pub async fn run_weekly_digest(cfg: &GmwConfig, state: &DigestState) -> laravel:
             .await;
     }
 
+    Ok(())
+}
+
+/// The epoch-ms of the last digest send, or `None` when none is recorded.
+async fn last_digest_sent_at() -> Option<i64> {
+    let row = db::query!("SELECT value FROM ui_state WHERE key = {DIGEST_STATE_KEY}")
+        .select_one()
+        .await
+        .ok()
+        .flatten()?;
+    row.try_get::<String>("value").ok()?.parse::<i64>().ok()
+}
+
+async fn record_digest_sent_at(ts: i64) -> laravel::Result<()> {
+    let value = ts.to_string();
+    db::query!(
+        "INSERT INTO ui_state (key, value, updated_at)
+         VALUES ({DIGEST_STATE_KEY}, {value}, {ts})
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"
+    )
+    .insert()
+    .await?;
     Ok(())
 }

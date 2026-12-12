@@ -8,7 +8,9 @@ use serenity::gateway::ConnectionStage;
 
 use crate::config::gmw::GmwConfig;
 use crate::discord::DiscordState;
-use crate::discord::capture::{handle_message_create, handle_message_delete, handle_message_update};
+use crate::discord::capture::{
+    handle_message_create, handle_message_delete, handle_message_delete_bulk, handle_message_update,
+};
 use crate::discord::health::GatewayHealthTracker;
 use crate::discord::welcome::handle_member_join;
 use crate::support::crypto::DataCipher;
@@ -84,7 +86,22 @@ impl EventHandler for GmwDiscordHandler {
         self.laravel_ctx
             .clone()
             .scope(async {
-                handle_message_delete(&self.config, channel_id, deleted_message_id, guild_id).await;
+                handle_message_delete(channel_id, deleted_message_id, guild_id).await;
+            })
+            .await;
+    }
+
+    async fn message_delete_bulk(
+        &self,
+        _ctx: Context,
+        channel_id: ChannelId,
+        multiple_deleted_messages_ids: Vec<MessageId>,
+        guild_id: Option<GuildId>,
+    ) {
+        self.laravel_ctx
+            .clone()
+            .scope(async {
+                handle_message_delete_bulk(channel_id, &multiple_deleted_messages_ids, guild_id).await;
             })
             .await;
     }

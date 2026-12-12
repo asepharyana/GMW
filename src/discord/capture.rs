@@ -341,17 +341,12 @@ pub async fn handle_message_update(
     }
 }
 
-pub async fn handle_message_delete(
-    cfg: &GmwConfig,
-    channel_id: ChannelId,
-    deleted_message_id: MessageId,
-    guild_id: Option<GuildId>,
-) {
-    let ch_str = channel_id.to_string();
-    if !should_capture_location(cfg, guild_id, &ch_str, None) {
-        return;
-    }
-
+pub async fn handle_message_delete(channel_id: ChannelId, deleted_message_id: MessageId, guild_id: Option<GuildId>) {
+    // No location pre-gate: a delete event only carries the message's own
+    // channel, which is the *thread* id for a thread message, and the parent
+    // channel lives only on the stored row. Gating on `channel_id` here dropped
+    // every thread deletion whenever `TEXT_CHANNEL_ID` was set. The UPDATE below
+    // matches only rows we captured, so it is already scoped correctly.
     let msg_id = deleted_message_id.to_string();
     let deleted_at = now_ms();
     match db::query!(
@@ -374,7 +369,62 @@ pub async fn handle_message_delete(
         }
         Ok(_) => {}
         Err(err) => {
-            tracing::error!(%msg_id, %err, "Failed to mark message deleted");
+            tracing::error!(%msg_id, %channel_id, ?guild_id, %err, "Failed to mark message deleted");
+        }
+    }
+}
+
+/// Marks every purged message deleted in one statement.
+///
+/// Discord sends `MESSAGE_DELETE_BULK` for a purge (a moderator's bulk delete,
+/// the bot's own purge, automod), and serenity dispatches it to
+/// `message_delete_bulk`, not `message_delete`. Without this handler a purged
+/// row kept `deleted_at IS NULL` forever — the worker went on analysing content
+/// that no longer existed, and the row stayed claimable, which is exactly the
+/// state migrations 0002/0003 forbid.
+pub async fn handle_message_delete_bulk(channel_id: ChannelId, message_ids: &[MessageId], guild_id: Option<GuildId>) {
+    if message_ids.is_empty() {
+        return;
+    }
+
+    let ids: Vec<String> = message_ids.iter().map(MessageId::to_string).collect();
+    let ids_json = match serde_json::to_string(&ids) {
+        Ok(json) => json,
+        Err(err) => {
+            tracing::error!(%channel_id, ?guild_id, %err, "Failed to encode bulk-deleted ids");
+            return;
+        }
+    };
+    let deleted_at = now_ms();
+
+    let rows = match db::query!(
+        "UPDATE messages SET deleted_at = {deleted_at}, type = 'deleted'
+         WHERE deleted_at IS NULL
+           AND id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))
+         RETURNING id"
+    )
+    .select()
+    .await
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(%channel_id, ?guild_id, %err, "Failed to mark bulk-deleted messages");
+            return;
+        }
+    };
+
+    for row in rows {
+        let Ok(id) = row.try_get::<String>("id") else {
+            continue;
+        };
+        if let Err(err) = (MessageDeleted {
+            id: id.clone(),
+            deleted_at,
+        })
+        .dispatch()
+        .await
+        {
+            tracing::warn!(%id, %err, "Failed to broadcast message_deleted");
         }
     }
 }

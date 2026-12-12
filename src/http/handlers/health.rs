@@ -48,11 +48,14 @@ pub async fn health(request: Request) -> (StatusCode, Json<Value>) {
             (StatusCode::OK, Json(body))
         }
         Err(err) => {
+            // The endpoint is public: never echo the driver error, which can
+            // carry the DSN host, user and internal state. Log it instead.
+            tracing::warn!(%err, "Health check database query failed");
             let body = if verbose {
                 json!({
                     "status": "degraded",
                     "timestamp": ts,
-                    "database": { "connected": false, "error": err.to_string() }
+                    "database": { "connected": false, "error": "database_unreachable" }
                 })
             } else {
                 json!({

@@ -290,11 +290,125 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
         tokio::task::yield_now().await;
     }
 
+    let mut total_verdict_reasons = 0usize;
+    loop {
+        let rows = match db::query!(
+            "SELECT message_id, reason
+             FROM verdicts
+             WHERE reason IS NOT NULL AND reason <> '' AND reason NOT LIKE 'enc:v1:%'
+             LIMIT 500"
+        )
+        .select()
+        .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::warn!(%err, "Encryption backfill failed querying verdict reasons");
+                break;
+            }
+        };
+        if rows.is_empty() {
+            break;
+        }
+        for row in &rows {
+            let Ok(message_id) = row.try_get::<String>("message_id") else {
+                continue;
+            };
+            let reason: String = row.try_get("reason").unwrap_or_default();
+            let enc_reason = cipher.encrypt(&reason);
+            let _ = db::query!("UPDATE verdicts SET reason = {enc_reason} WHERE message_id = {message_id}")
+                .update()
+                .await;
+            total_verdict_reasons += 1;
+        }
+        tokio::task::yield_now().await;
+    }
+
+    let mut total_action_reasons = 0usize;
+    loop {
+        let rows = match db::query!(
+            "SELECT id, reason
+             FROM moderation_actions
+             WHERE reason IS NOT NULL AND reason <> '' AND reason NOT LIKE 'enc:v1:%'
+             LIMIT 500"
+        )
+        .select()
+        .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::warn!(%err, "Encryption backfill failed querying moderation action reasons");
+                break;
+            }
+        };
+        if rows.is_empty() {
+            break;
+        }
+        for row in &rows {
+            let Ok(id) = row.try_get::<String>("id") else {
+                continue;
+            };
+            let reason: String = row.try_get("reason").unwrap_or_default();
+            let enc_reason = cipher.encrypt(&reason);
+            let _ = db::query!("UPDATE moderation_actions SET reason = {enc_reason} WHERE id = {id}")
+                .update()
+                .await;
+            total_action_reasons += 1;
+        }
+        tokio::task::yield_now().await;
+    }
+
+    let mut total_summaries = 0usize;
+    loop {
+        let rows = match db::query!(
+            "SELECT user_id, guild_id, day, username, summary
+             FROM user_daily_summaries
+             WHERE (summary <> '' AND summary NOT LIKE 'enc:v1:%')
+                OR (username <> '' AND username NOT LIKE 'enc:v1:%')
+             LIMIT 500"
+        )
+        .select()
+        .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::warn!(%err, "Encryption backfill failed querying user daily summaries");
+                break;
+            }
+        };
+        if rows.is_empty() {
+            break;
+        }
+        for row in &rows {
+            let (Ok(user_id), Ok(guild_id), Ok(day)) = (
+                row.try_get::<String>("user_id"),
+                row.try_get::<String>("guild_id"),
+                row.try_get::<String>("day"),
+            ) else {
+                continue;
+            };
+            let enc_username = cipher.encrypt(&row.try_get::<String>("username").unwrap_or_default());
+            let enc_summary = cipher.encrypt(&row.try_get::<String>("summary").unwrap_or_default());
+            let _ = db::query!(
+                "UPDATE user_daily_summaries
+                 SET username = {enc_username}, summary = {enc_summary}
+                 WHERE user_id = {user_id} AND guild_id = {guild_id} AND day = {day}"
+            )
+            .update()
+            .await;
+            total_summaries += 1;
+        }
+        tokio::task::yield_now().await;
+    }
+
     tracing::info!(
         total_messages,
         total_edits,
         total_verdicts,
         total_chatbot,
+        total_verdict_reasons,
+        total_action_reasons,
+        total_summaries,
         "AES-256-GCM encryption backfill completed"
     );
 }

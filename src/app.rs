@@ -9,7 +9,7 @@ use crate::config::gmw::GmwConfig;
 use crate::discord::{self, DiscordState};
 use crate::http::middleware::handle_inertia_requests::HandleInertiaRequests;
 use crate::http::middleware::no_store::no_store;
-use crate::jobs::monitor::{self, DigestState};
+use crate::jobs::monitor;
 use crate::jobs::retention;
 use crate::moderation::enforcer::{self, EnforcerState};
 use crate::moderation::notifier::{self, VerdictNotifierState};
@@ -36,7 +36,6 @@ pub fn configure() -> ApplicationBuilder {
             let worker_state = ModerationWorkerState::new();
             let enforcer_state = EnforcerState::new(gmw_cfg.auto_nickname_reset_cooldown_ms);
             let notifier_state = VerdictNotifierState::new();
-            let digest_state = DigestState::new();
 
             services.instance(gmw_cfg);
             services.instance(data_cipher);
@@ -45,7 +44,6 @@ pub fn configure() -> ApplicationBuilder {
             services.instance(worker_state);
             services.instance(enforcer_state);
             services.instance(notifier_state);
-            services.instance(digest_state);
         })
         .with_routing(|routing, _| {
             routing
@@ -169,8 +167,12 @@ async fn tick_queue_status() -> laravel::Result<()> {
     Ok(())
 }
 
-async fn tick_user_summarizer(cfg: Inject<GmwConfig>, ai: Inject<AiClient>) -> laravel::Result<()> {
-    if let Err(err) = summary::run_once(&cfg, &ai).await {
+async fn tick_user_summarizer(
+    cfg: Inject<GmwConfig>,
+    ai: Inject<AiClient>,
+    cipher: Inject<DataCipher>,
+) -> laravel::Result<()> {
+    if let Err(err) = summary::run_once(&cfg, &ai, &cipher).await {
         tracing::warn!(%err, "User summarizer tick failed");
     }
     Ok(())
@@ -183,8 +185,8 @@ async fn tick_retention_cleanup(cfg: Inject<GmwConfig>) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn tick_weekly_digest(cfg: Inject<GmwConfig>, state: Inject<DigestState>) -> laravel::Result<()> {
-    if let Err(err) = monitor::run_weekly_digest(&cfg, &state).await {
+async fn tick_weekly_digest(cfg: Inject<GmwConfig>) -> laravel::Result<()> {
+    if let Err(err) = monitor::run_weekly_digest(&cfg).await {
         tracing::warn!(%err, "Weekly digest tick failed");
     }
     Ok(())

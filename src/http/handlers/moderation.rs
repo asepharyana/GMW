@@ -160,7 +160,7 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
             json!({
                 "message_id": r.try_get::<String>("message_id").unwrap_or_default(),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
-                "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
+                "reason": cipher.decrypt_opt(r.try_get("reason").ok().flatten()),
                 "analysis": cipher.decrypt_opt(r.try_get("analysis").ok().flatten()),
                 "confidence": r.try_get::<Option<f64>>("confidence").ok().flatten(),
                 "action": r.try_get::<Option<String>>("action").ok().flatten(),
@@ -195,7 +195,7 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> Value {
     })
 }
 
-async fn query_actions(limit: i64) -> Value {
+async fn query_actions(cipher: &DataCipher, limit: i64) -> Value {
     let lim = limit.clamp(1, 100);
     let rows = db::query!(
         "SELECT id, message_id, user_id, guild_id, action_type, reason, status, error, created_at, executed_at
@@ -216,7 +216,7 @@ async fn query_actions(limit: i64) -> Value {
                 "user_id": r.try_get::<Option<String>>("user_id").ok().flatten(),
                 "guild_id": r.try_get::<String>("guild_id").unwrap_or_default(),
                 "action_type": r.try_get::<String>("action_type").unwrap_or_default(),
-                "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
+                "reason": cipher.decrypt_opt(r.try_get("reason").ok().flatten()),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
                 "error": public_error_summary(r.try_get::<Option<String>>("error").ok().flatten().as_deref()),
                 "created_at": r.try_get::<i64>("created_at").unwrap_or(0),
@@ -239,7 +239,7 @@ pub async fn page(cipher: Inject<DataCipher>) -> laravel::Result<Page> {
         query_queue(),
         query_coverage(7),
         query_verdicts(&cipher, &default_q),
-        query_actions(25)
+        query_actions(&cipher, 25)
     );
 
     Ok(inertia::render(
@@ -281,10 +281,10 @@ pub async fn verdicts(cipher: Inject<DataCipher>, request: Request) -> Json<Valu
     Json(query_verdicts(&cipher, &q).await)
 }
 
-pub async fn actions(request: Request) -> Json<Value> {
+pub async fn actions(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
     let q = request.query::<VerdictsQuery>().await.ok();
     let limit = q.and_then(|v| v.limit).unwrap_or(25);
-    Json(query_actions(limit).await)
+    Json(query_actions(&cipher, limit).await)
 }
 
 pub async fn trends(request: Request) -> Json<Value> {

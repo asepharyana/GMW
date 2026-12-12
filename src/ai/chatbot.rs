@@ -126,7 +126,7 @@ async fn execute_tool(cipher: &DataCipher, name: &str, args_json: &str) -> Value
                         "id": r.try_get::<String>("id").unwrap_or_default(),
                         "username": r.try_get::<String>("username").unwrap_or_default(),
                         "status": r.try_get::<String>("status").unwrap_or_default(),
-                        "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
+                        "reason": cipher.decrypt_opt(r.try_get("reason").ok().flatten()),
                     })
                 })
                 .collect();

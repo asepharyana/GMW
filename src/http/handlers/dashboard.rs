@@ -5,6 +5,8 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::support::crypto::DataCipher;
+
 #[laravel::query]
 pub struct DaysQuery {
     pub days: Option<i64>,
@@ -158,7 +160,7 @@ pub async fn leaderboards(request: Request) -> Json<Value> {
     Json(query_leaderboards(limit).await)
 }
 
-pub async fn insights(request: Request) -> Json<Value> {
+pub async fn insights(cipher: Inject<DataCipher>, request: Request) -> Json<Value> {
     let limit = request
         .query::<LimitQuery>()
         .await
@@ -187,7 +189,7 @@ pub async fn insights(request: Request) -> Json<Value> {
                 "username": r.try_get::<String>("username").unwrap_or_default(),
                 "channelId": r.try_get::<String>("channel_id").unwrap_or_default(),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
-                "reason": r.try_get::<Option<String>>("reason").ok().flatten(),
+                "reason": cipher.decrypt_opt(r.try_get("reason").ok().flatten()),
                 "confidence": r.try_get::<f64>("confidence").unwrap_or(0.0),
                 "createdAt": r.try_get::<i64>("created_at").unwrap_or(0),
             })
