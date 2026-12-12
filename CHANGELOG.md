@@ -1,3 +1,21 @@
+# [1.19.0](https://github.com/MythEclipse/GMW/compare/v1.18.0...v1.19.0) (2026-12-12)
+
+
+### Bug Fixes
+
+* **chart:** place y-axis labels on their gridlines ([2494e31](https://github.com/MythEclipse/GMW/commit/2494e31e609cfe92d9b13e36eba1e06de614a827))
+* correct activity chart, propagate dashboard errors, wire config, rebrand to GMW ([dd82bad](https://github.com/MythEclipse/GMW/commit/dd82bad2897627e5672a5cd2b9d44cc000910c52))
+* **i18n:** finish Indonesian copy in error paths and filter hints ([ad74151](https://github.com/MythEclipse/GMW/commit/ad74151eb834d289eead23709f158f8e3bcdf258))
+* **messages:** propagate archive query errors instead of returning empty ([ecc791e](https://github.com/MythEclipse/GMW/commit/ecc791e972c6e3013be78710001a296245768d0b))
+* **moderation:** propagate query errors and correct trend/coverage windows ([0c99199](https://github.com/MythEclipse/GMW/commit/0c99199994b5feda8ab47fbdcaf12b418ff4137e))
+* stop discarding write failures across handlers and background jobs ([c42c971](https://github.com/MythEclipse/GMW/commit/c42c97158e282380885472c2c2cc75d7c36003c7))
+
+
+### Features
+
+* **chat:** implement user-specific chat history and encryption for messages ([bf7edb5](https://github.com/MythEclipse/GMW/commit/bf7edb52aa3c4a6ed594d1c949128e3b0c3e22e6))
+* **encryption:** implement DataCipher integration for sensitive data handling across multiple modules ([3b093f8](https://github.com/MythEclipse/GMW/commit/3b093f8d600b01a3b9ea03edff545ac4f27e32e7))
+
 # [1.18.0](https://github.com/MythEclipse/GMW/compare/v1.17.0...v1.18.0) (2026-12-12)
 
 
