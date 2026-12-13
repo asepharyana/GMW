@@ -1,3 +1,16 @@
+## [1.20.3](https://github.com/MythEclipse/GMW/compare/v1.20.2...v1.20.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* auto-fix code quality ([dacd13a](https://github.com/MythEclipse/GMW/commit/dacd13a7da0f9118279708a8d85be95cd6e82800))
+* auto-fix code quality ([b5249ae](https://github.com/MythEclipse/GMW/commit/b5249ae99cdb5ba41993760e500f6e86e22ebb61))
+* auto-fix code quality ([71e561c](https://github.com/MythEclipse/GMW/commit/71e561c8773c751b9093a67a07baa5eb31510792))
+* auto-fix code quality ([6b16c21](https://github.com/MythEclipse/GMW/commit/6b16c21b9b53f67664b3af6079b922f62d4511c9))
+* auto-fix code quality ([d495ad1](https://github.com/MythEclipse/GMW/commit/d495ad19c8923b68c8f1dd43bfef63f4ad52cc00))
+* auto-fix code quality ([7f2f86c](https://github.com/MythEclipse/GMW/commit/7f2f86cb27191d44fb38655fcef2022b72981be5))
+* **deps:** bump minimatch to 11.0.8 for GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249 ([8216ee9](https://github.com/MythEclipse/GMW/commit/8216ee9c73dd6f02c7f555914cefe9e9d769269c))
+
 ## [1.20.2](https://github.com/MythEclipse/GMW/compare/v1.20.1...v1.20.2) (2026-12-13)
 
 
