@@ -40,10 +40,12 @@
         "@vitejs/plugin-react": "^6.1.1",
         "concurrently": "^10.0.6",
         "laravel-vite-plugin": "^3.2.0",
+        "minimatch": "11.0.8",
         "nodemon": "3.1.14",
         "vite-plus": "1.10.0"
     },
     "overrides": {
+        "minimatch": "11.0.8",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
     },
     "engines": {
