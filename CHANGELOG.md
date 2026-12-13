@@ -1,3 +1,10 @@
+## [1.19.9](https://github.com/MythEclipse/GMW/compare/v1.19.8...v1.19.9) (2026-12-13)
+
+
+### Bug Fixes
+
+* **api:** keep gateway internals off the unauthenticated status endpoint ([596a36a](https://github.com/MythEclipse/GMW/commit/596a36a36d71a191779aed55bc55ba83fc2438f4))
+
 ## [1.19.8](https://github.com/MythEclipse/GMW/compare/v1.19.7...v1.19.8) (2026-12-13)
 
 
