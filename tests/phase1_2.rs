@@ -37,8 +37,16 @@ fn config_validates_lease_timeout_and_mutation_token() {
     prod_no_token.insert("MUTATION_TOKEN", "short");
     assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_err());
 
-    // Production with valid MUTATION_TOKEN -> OK
+    // Production with a valid MUTATION_TOKEN but no DATA_ENCRYPTION_KEY -> Err:
+    // the app must not boot healthy while storing message data in plaintext.
     prod_no_token.insert("MUTATION_TOKEN", "0123456789abcdef");
+    assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_err());
+
+    // Production with both secrets present -> OK
+    prod_no_token.insert(
+        "DATA_ENCRYPTION_KEY",
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    );
     assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_ok());
 }
 

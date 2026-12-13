@@ -251,6 +251,8 @@ Konfigurasi minimum untuk boot:
 | `MONITOR_GUILD_ID` | guild yang dipantau |
 | `DATABASE_URL` | wajib |
 | `AI_LLM_API_KEY` | **wajib** — gateway menolak start tanpa kredensial LLM. Tidak ada saklar on/off untuk moderasi: env yang setengah terpasang tidak boleh meninggalkan antrean diam-diam tanpa moderasi, yang tidak bisa dibedakan dari "tidak ada yang melanggar" |
+| `MUTATION_TOKEN` | **wajib di produksi** (≥16 karakter) — secret operator untuk `x-mutation-token` |
+| `DATA_ENCRYPTION_KEY` | **wajib di produksi** — 64-char hex atau base64(32 byte). Tanpa itu, `DataCipher` menyimpan isi pesan, alasan verdict, dan ringkasan sebagai plaintext, jadi produksi menolak boot alih-alih menyimpan data tanpa enkripsi |
 
 Migrasi dijalankan lewat perintah `migrate` (`cargo run -- migrate`), bukan
 otomatis saat boot.

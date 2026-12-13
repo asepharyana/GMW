@@ -183,6 +183,18 @@ impl GmwConfig {
                 "MUTATION_TOKEN is required in production and must be at least 16 characters.".into(),
             ));
         }
+        // Production must encrypt at rest. Without a key, `DataCipher` silently
+        // stores message content, verdict reasons and evidence as plaintext, so
+        // the privacy promise the schema and docs make is broken while the app
+        // still boots and looks healthy. Fail closed in production the same way
+        // a missing `MUTATION_TOKEN` does; development and test may run without
+        // a key on purpose (see `DataCipher::disabled`).
+        let data_encryption_key = opt_non_empty("DATA_ENCRYPTION_KEY");
+        if node_env == "production" && data_encryption_key.is_none() {
+            return Err(ConfigError::Invalid(
+                "DATA_ENCRYPTION_KEY is required in production so stored message data is encrypted at rest.".into(),
+            ));
+        }
 
         let monitor_guild_ids = split_vec("MONITOR_GUILD_IDS", "");
         let monitor_guild_id = opt_non_empty("MONITOR_GUILD_ID");
@@ -241,7 +253,7 @@ impl GmwConfig {
             webserver_host: str_or("WEBSERVER_HOST", "127.0.0.1"),
             webserver_port,
             mutation_token,
-            data_encryption_key: opt_non_empty("DATA_ENCRYPTION_KEY"),
+            data_encryption_key,
             webhook_urls: split_vec("WEBHOOK_URLS", ""),
             tele_upload_url: str_or("TELE_UPLOAD_URL", "https://upload.asepharyana.my.id/api/upload"),
             attachment_upload_timeout_ms: parse_u64("ATTACHMENT_UPLOAD_TIMEOUT_MS", 30_000)?,
