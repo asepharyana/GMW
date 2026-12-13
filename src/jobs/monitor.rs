@@ -80,10 +80,21 @@ pub async fn run_weekly_digest(cfg: &GmwConfig) -> laravel::Result<()> {
     }
 
     let now = now_ms();
-    // No stored timestamp means this install has never sent one; wait a full
-    // week instead of firing on the first boot.
-    let last_sent = last_digest_sent_at().await.unwrap_or(now);
-    if now - last_sent < WEEK_MS {
+    // No stored timestamp means this install has never sent one. The previous
+    // `unwrap_or(now)` made `now - last_sent` equal to 0, which is always
+    // `< WEEK_MS`, so the digest returned early *without recording anything* and
+    // never fired on a fresh install. Seed the timestamp instead: the first
+    // digest then lands one week after the first boot rather than never.
+    let last_sent = match last_digest_sent_at().await {
+        Some(ts) => ts,
+        None => {
+            if let Err(err) = record_digest_sent_at(now).await {
+                tracing::warn!(%err, "Failed to seed weekly digest timestamp");
+            }
+            return Ok(());
+        }
+    };
+    if !digest_due(now, last_sent) {
         return Ok(());
     }
 
@@ -146,6 +157,15 @@ pub async fn run_weekly_digest(cfg: &GmwConfig) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Whether a digest is due, given the current time and the last send time.
+///
+/// Kept pure so the "never fires on a fresh install" regression is testable
+/// without a database: the caller records the seed timestamp the first time it
+/// sees no prior send, so this only ever compares two real timestamps.
+fn digest_due(now: i64, last_sent: i64) -> bool {
+    now.saturating_sub(last_sent) >= WEEK_MS
+}
+
 /// The epoch-ms of the last digest send, or `None` when none is recorded.
 async fn last_digest_sent_at() -> Option<i64> {
     let row = db::query!("SELECT value FROM ui_state WHERE key = {DIGEST_STATE_KEY}")
@@ -166,4 +186,34 @@ async fn record_digest_sent_at(ts: i64) -> laravel::Result<()> {
     .insert()
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WEEK_MS, digest_due};
+
+    /// A fresh install seeds its first timestamp and must not fire on the same
+    /// tick. The regression being guarded: the old code compared against `now`,
+    /// so a never-sent digest reported "0ms elapsed" and returned early forever.
+    #[test]
+    fn digest_is_not_due_right_after_seeding() {
+        let now = 1_700_000_000_000;
+        assert!(!digest_due(now, now));
+    }
+
+    #[test]
+    fn digest_is_due_only_after_a_full_week() {
+        let seeded = 1_700_000_000_000;
+        assert!(!digest_due(seeded + WEEK_MS - 1, seeded));
+        assert!(digest_due(seeded + WEEK_MS, seeded));
+        assert!(digest_due(seeded + WEEK_MS * 3, seeded));
+    }
+
+    /// A clock that jumps backwards must not underflow into a huge positive
+    /// interval and fire immediately.
+    #[test]
+    fn digest_survives_a_backwards_clock() {
+        let now = 1_700_000_000_000;
+        assert!(!digest_due(now, now + WEEK_MS * 2));
+    }
 }
