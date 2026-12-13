@@ -55,25 +55,47 @@ async fn query_guilds() -> laravel::Result<Vec<Value>> {
 async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> laravel::Result<Vec<Value>> {
     let rows = if let Some(gid) = guild_id {
         db::query!(
-            "SELECT channel_id,
-                    COALESCE(MAX(NULLIF(metadata::jsonb -> 'channel' ->> 'name', '')), channel_id) AS name,
-                    COUNT(*)::int AS message_count
-             FROM messages
-             WHERE guild_id = {gid} AND deleted_at IS NULL
-             GROUP BY channel_id
-             ORDER BY message_count DESC"
+            "SELECT c.channel_id,
+                    COALESCE(n.name, c.channel_id) AS name,
+                    c.message_count
+             FROM (
+                 SELECT channel_id, COUNT(*)::int AS message_count
+                 FROM messages
+                 WHERE guild_id = {gid} AND deleted_at IS NULL
+                 GROUP BY channel_id
+                 ORDER BY message_count DESC
+             ) c
+             LEFT JOIN LATERAL (
+                 SELECT NULLIF(m.metadata::jsonb -> 'channel' ->> 'name', '') AS name
+                 FROM messages m
+                 WHERE m.channel_id = c.channel_id AND m.guild_id = {gid} AND m.deleted_at IS NULL
+                 ORDER BY m.created_at DESC
+                 LIMIT 1
+             ) n ON TRUE
+             ORDER BY c.message_count DESC"
         )
         .select()
         .await?
     } else {
         db::query!(
-            "SELECT channel_id,
-                    COALESCE(MAX(NULLIF(metadata::jsonb -> 'channel' ->> 'name', '')), channel_id) AS name,
-                    COUNT(*)::int AS message_count
-             FROM messages
-             WHERE deleted_at IS NULL
-             GROUP BY channel_id
-             ORDER BY message_count DESC"
+            "SELECT c.channel_id,
+                    COALESCE(n.name, c.channel_id) AS name,
+                    c.message_count
+             FROM (
+                 SELECT channel_id, COUNT(*)::int AS message_count
+                 FROM messages
+                 WHERE deleted_at IS NULL
+                 GROUP BY channel_id
+                 ORDER BY message_count DESC
+             ) c
+             LEFT JOIN LATERAL (
+                 SELECT NULLIF(m.metadata::jsonb -> 'channel' ->> 'name', '') AS name
+                 FROM messages m
+                 WHERE m.channel_id = c.channel_id AND m.deleted_at IS NULL
+                 ORDER BY m.created_at DESC
+                 LIMIT 1
+             ) n ON TRUE
+             ORDER BY c.message_count DESC"
         )
         .select()
         .await?

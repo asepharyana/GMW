@@ -112,14 +112,25 @@ async fn query_leaderboards(limit: i64) -> laravel::Result<Value> {
     .await?;
 
     let channel_rows = db::query!(
-        "SELECT channel_id,
-                COALESCE(MAX(NULLIF(metadata::jsonb -> 'channel' ->> 'name', '')), channel_id) AS name,
-                COUNT(*)::int AS message_count
-         FROM messages
-         WHERE deleted_at IS NULL
-         GROUP BY channel_id
-         ORDER BY message_count DESC
-         LIMIT {lim}"
+        "SELECT c.channel_id,
+                COALESCE(n.name, c.channel_id) AS name,
+                c.message_count
+         FROM (
+             SELECT channel_id, COUNT(*)::int AS message_count
+             FROM messages
+             WHERE deleted_at IS NULL
+             GROUP BY channel_id
+             ORDER BY message_count DESC
+             LIMIT {lim}
+         ) c
+         LEFT JOIN LATERAL (
+             SELECT NULLIF(m.metadata::jsonb -> 'channel' ->> 'name', '') AS name
+             FROM messages m
+             WHERE m.channel_id = c.channel_id AND m.deleted_at IS NULL
+             ORDER BY m.created_at DESC
+             LIMIT 1
+         ) n ON TRUE
+         ORDER BY c.message_count DESC"
     )
     .select()
     .await?;
