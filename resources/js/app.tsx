@@ -3,8 +3,9 @@ import '@fontsource-variable/manrope';
 import '@fontsource-variable/jetbrains-mono';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { configureEcho } from '@laravel/echo-react';
+import type { ComponentType } from 'react';
 import { Shell } from '@/layouts/Shell';
-import { DEFAULT_LOCALE, isLocale } from '@/lib/i18n';
+import { DEFAULT_LOCALE, isLocale, type Locale } from '@/lib/i18n';
 import { loadDictionary } from '@/lib/i18n/dictionaries';
 import { I18nProvider } from '@/lib/i18n/provider';
 
@@ -49,7 +50,7 @@ function configureReverbEcho() {
  * The server also writes it into `<html lang>`, so a mismatch between the two
  * would show up as untranslated text in a correctly-tagged document.
  */
-function resolvedLocale(): string {
+function resolvedLocale(): Locale {
     try {
         const rawPage =
             document.querySelector('script[data-page="app"][type="application/json"]')?.textContent ||
@@ -70,7 +71,7 @@ const locale = resolvedLocale();
 // this app (INERTIA_SSR defaults to false and there is no `bootstrap/ssr`
 // bundle), so the first render is client-side and waiting here cannot cause a
 // hydration mismatch — it only avoids mounting the UI with the wrong language.
-const dictionary = await loadDictionary(isLocale(locale) ? locale : DEFAULT_LOCALE);
+const dictionary = await loadDictionary(locale);
 
 configureReverbEcho();
 
@@ -79,14 +80,37 @@ void createInertiaApp({
     progress: {
         color: '#147d64',
     },
-    // The provider and the shell live here rather than in each page, so a new
-    // page cannot forget them and the layout mounts once per navigation.
-    withApp(element) {
-        return (
-            <I18nProvider locale={isLocale(locale) ? locale : DEFAULT_LOCALE} dictionary={dictionary}>
-                <Shell>{element}</Shell>
-            </I18nProvider>
-        );
+    /**
+     * Wrap each page rather than the whole app.
+     *
+     * `withApp` renders outside the Inertia component, so a layout placed there
+     * cannot call `usePage()` — it throws "usePage must be used within the
+     * Inertia component" and nothing mounts at all. Wrapping inside `resolve`
+     * puts the shell where the page context exists, and because every page
+     * resolves through here, no page can forget it.
+     */
+    resolve(name) {
+        const pages = import.meta.glob('./pages/*.tsx') as Record<
+            string,
+            () => Promise<{ default: ComponentType<Record<string, unknown>> }>
+        >;
+        const load = pages[`./pages/${name}.tsx`];
+        if (!load) throw new Error(`Page not found: ${name}`);
+
+        // Each page stays its own chunk: wrapping in the shell does not require
+        // importing every page into the entry bundle.
+        return load().then((module) => {
+            const Page = module.default;
+            return function PageWithShell(props: Record<string, unknown>) {
+                return (
+                    <I18nProvider locale={locale} dictionary={dictionary}>
+                        <Shell>
+                            <Page {...props} />
+                        </Shell>
+                    </I18nProvider>
+                );
+            };
+        });
     },
 });
 
