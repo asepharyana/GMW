@@ -1,10 +1,15 @@
 import { Link, usePage } from '@inertiajs/react';
 import { useConnectionStatus, useEchoPublic } from '@laravel/echo-react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { Activity, Bot, FileText, LayoutDashboard, Menu, Radio, Send, Shield, Trash2, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { useI18n } from '@/lib/i18n/provider';
 import { activeNavItem, navItems } from '@/lib/navigation';
+
+gsap.registerPlugin(useGSAP, ScrollTrigger);
 
 interface QueueStatusPayload {
     pending: number;
@@ -65,7 +70,8 @@ function getServerMobileSnapshot() {
 export function Shell({ children }: { children: ReactNode }) {
     const { t, tn, locale } = useI18n();
     const { url, props } = usePage<{ csrfToken?: string }>();
-    const active = activeNavItem(url.split(/[?#]/)[0]);
+    const routePath = url.split(/[?#]/)[0];
+    const active = activeNavItem(routePath);
     const connection = useConnectionStatus();
     const isMobile = useSyncExternalStore(subscribeMobile, getMobileSnapshot, getServerMobileSnapshot);
     const [queue, setQueue] = useState<QueueStatusPayload | null>(null);
@@ -76,6 +82,7 @@ export function Shell({ children }: { children: ReactNode }) {
     const [chatBusy, setChatBusy] = useState<'history' | 'send' | 'clear' | null>(null);
     const [chatError, setChatError] = useState('');
     const railRef = useRef<HTMLElement>(null);
+    const mainRef = useRef<HTMLElement>(null);
     const menuTriggerRef = useRef<HTMLButtonElement>(null);
     const assistantInputRef = useRef<HTMLInputElement>(null);
     const assistantTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -83,6 +90,136 @@ export function Shell({ children }: { children: ReactNode }) {
     const historyLoadedRef = useRef(false);
     const busyRef = useRef(false);
     const requestRef = useRef<AbortController | null>(null);
+
+    useGSAP(
+        () => {
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+            const stack = mainRef.current?.querySelector<HTMLElement>('.page-stack:not(.dashboard-page)');
+            if (!stack) return;
+
+            const visible: Element[] = [];
+            const belowFold: Element[] = [];
+            for (const section of Array.from(stack.children)) {
+                const bounds = section.getBoundingClientRect();
+                if (bounds.bottom > 0 && bounds.top < window.innerHeight * 0.9) visible.push(section);
+                else if (bounds.top >= window.innerHeight * 0.9) belowFold.push(section);
+            }
+
+            if (visible.length) {
+                gsap.from(visible, {
+                    y: 16,
+                    autoAlpha: 0,
+                    duration: 0.5,
+                    stagger: 0.075,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                });
+            }
+
+            stack.querySelectorAll<HTMLElement>('.stat-value').forEach((node, index) => {
+                const target = Number(node.textContent?.replace(/\D/g, '') ?? 0);
+                if (!Number.isFinite(target)) return;
+                const counter = { value: 0 };
+                gsap.to(counter, {
+                    value: target,
+                    duration: 1.05,
+                    delay: 0.16 + index * 0.07,
+                    ease: 'power2.out',
+                    onUpdate: () => {
+                        node.textContent = new Intl.NumberFormat(document.documentElement.lang || 'id').format(
+                            Math.round(counter.value),
+                        );
+                    },
+                });
+            });
+
+            const navIcon = mainRef.current
+                ?.closest('.app-shell')
+                ?.querySelector<HTMLElement>('.nav-link-active .nav-icon');
+            if (navIcon) {
+                gsap.fromTo(
+                    navIcon,
+                    { scale: 0.55, rotation: -24, autoAlpha: 0 },
+                    { scale: 1, rotation: 0, autoAlpha: 1, duration: 0.62, ease: 'elastic.out(1, 0.55)' },
+                );
+            }
+
+            const filterTabs = stack.querySelectorAll<HTMLElement>('.filter-tabs > button');
+            if (filterTabs.length)
+                gsap.from(filterTabs, {
+                    y: 10,
+                    autoAlpha: 0,
+                    duration: 0.44,
+                    stagger: 0.055,
+                    ease: 'power3.out',
+                    delay: 0.15,
+                    clearProps: 'transform,opacity,visibility',
+                });
+            const archiveReadouts = stack.querySelectorAll<HTMLElement>('.records-toolbar > span');
+            if (archiveReadouts.length)
+                gsap.from(archiveReadouts, {
+                    x: (index) => (index === 0 ? -14 : 14),
+                    autoAlpha: 0,
+                    duration: 0.46,
+                    stagger: 0.08,
+                    ease: 'power3.out',
+                    delay: 0.2,
+                    clearProps: 'transform,opacity,visibility',
+                });
+
+            const stations = stack.querySelectorAll<HTMLElement>('.queue-station');
+            if (stations.length) {
+                gsap.from(stations, {
+                    x: -28,
+                    rotationY: -16,
+                    transformPerspective: 700,
+                    autoAlpha: 0,
+                    duration: 0.7,
+                    stagger: 0.11,
+                    ease: 'back.out(1.25)',
+                    clearProps: 'transform,opacity,visibility',
+                    delay: 0.3,
+                });
+                const queueValues = stack.querySelectorAll<HTMLElement>('.queue-number');
+                const numberFormat = new Intl.NumberFormat(document.documentElement.lang || 'id');
+                queueValues.forEach((node) => {
+                    const target = Number(node.textContent?.replace(/\D/g, '') ?? 0);
+                    if (!Number.isFinite(target)) return;
+                    const counter = { value: 0 };
+                    gsap.to(counter, {
+                        value: target,
+                        duration: 1,
+                        delay: 0.58,
+                        ease: 'power2.out',
+                        onUpdate: () => {
+                            node.textContent = numberFormat.format(Math.round(counter.value));
+                        },
+                    });
+                });
+                const coverageFill = stack.querySelector('.coverage-fill');
+                if (coverageFill) {
+                    gsap.fromTo(
+                        coverageFill,
+                        { scaleX: 0, transformOrigin: 'left' },
+                        { scaleX: 1, duration: 1.25, delay: 0.62, ease: 'power3.inOut', clearProps: 'transform' },
+                    );
+                }
+            }
+
+            for (const section of belowFold) {
+                gsap.from(section, {
+                    y: 18,
+                    autoAlpha: 0,
+                    duration: 0.55,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                    scrollTrigger: { trigger: section, start: 'top 88%', once: true },
+                });
+            }
+        },
+        { scope: mainRef, dependencies: [routePath], revertOnUpdate: true },
+    );
 
     // The pipeline label is derived, not stored: it has to follow the language
     // and the live queue together, and a stored string would freeze the old one.
@@ -399,7 +536,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     </div>
                 </header>
 
-                <main id="main-content" className="page-frame route-in" tabIndex={-1}>
+                <main id="main-content" className="page-frame route-in" tabIndex={-1} ref={mainRef}>
                     {children}
                 </main>
                 <footer className="page-footer">

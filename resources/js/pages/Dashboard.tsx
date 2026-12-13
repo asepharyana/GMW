@@ -1,6 +1,9 @@
 // HERO: the fourteen-day signal plot pairs actual message volume with a quiet verdict ring.
 import { Head, Link, router } from '@inertiajs/react';
 import { useEchoPublic } from '@laravel/echo-react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowRight, Hash, MessageSquare, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
@@ -9,6 +12,8 @@ import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
 import { useDebouncedCallback } from '@/lib/use-debounced-callback';
 import { dashboardStatusBadge } from '@/lib/verdicts';
+
+gsap.registerPlugin(useGSAP, ScrollTrigger);
 
 interface DashboardProps {
     stats: {
@@ -63,6 +68,14 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
     const [recentDecisions, setRecentDecisions] = useState<RecentDecision[] | null>(null);
     const [decisionsLoading, setDecisionsLoading] = useState(true);
     const [decisionsError, setDecisionsError] = useState('');
+    const dashboardRef = useRef<HTMLDivElement>(null);
+    const animatedDecisionStates = useRef(new Map<string, string>());
+    const previousRankValues = useRef(new Map<string, number>());
+    const rankMotionReady = useRef(false);
+    const previousStats = useRef(stats);
+    const previousActivity = useRef(activity);
+    const previousAxisTop = useRef<number | null>(null);
+    const previousVerdictAngles = useRef<{ clean: number; deleted: number; total: number } | null>(null);
     const refreshDecisionsRef = useRef<() => void>(() => {});
     const days = activity;
     const maxActivity = Math.max(1, ...days.map((item) => item.count));
@@ -82,6 +95,382 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
     const maxChannel = Math.max(1, ...leaderboards.topChannels.map((channel) => channel.messageCount));
     const maxUser = Math.max(1, ...leaderboards.topUsers.map((user) => user.messageCount));
     const selected = days.find((item) => item.day === hovered);
+    const focusedIndex = hovered ? days.findIndex((item) => item.day === hovered) : -1;
+    const tracePath = days
+        .map((item, index) => {
+            const x = ((index + 0.5) / days.length) * 100;
+            const y = 100 - (item.count / axisTop) * 100;
+            return (index === 0 ? 'M' : 'L') + ' ' + x.toFixed(2) + ' ' + y.toFixed(2);
+        })
+        .join(' ');
+
+    useGSAP(
+        () => {
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+            const root = dashboardRef.current;
+            if (!root) return;
+
+            const timeline = gsap.timeline({ defaults: { ease: 'power3.out' } });
+            timeline.from('.eyebrow-line', { scaleX: 0, transformOrigin: 'left', duration: 0.38 });
+            timeline.from(
+                '.page-heading h1',
+                { yPercent: 110, rotationX: -18, autoAlpha: 0, duration: 0.76 },
+                '-=0.12',
+            );
+            timeline.from(
+                '.page-heading p, .heading-actions > *',
+                { y: 12, autoAlpha: 0, duration: 0.48, stagger: 0.08 },
+                '-=0.4',
+            );
+            timeline.from(
+                '.stat-card',
+                {
+                    y: 30,
+                    rotationX: -10,
+                    scale: 0.96,
+                    autoAlpha: 0,
+                    duration: 0.76,
+                    stagger: 0.09,
+                    transformPerspective: 900,
+                    clearProps: 'transform,opacity,visibility',
+                },
+                '-=0.18',
+            );
+            timeline.from(
+                '.stat-icon',
+                { rotation: -26, scale: 0.55, autoAlpha: 0, duration: 0.58, stagger: 0.07, ease: 'back.out(1.8)', clearProps: 'transform,opacity,visibility' },
+                '<+=0.12',
+            );
+            const statValues = root.querySelectorAll<HTMLElement>('.stat-value');
+            const statCounts = [stats.totalMessages, stats.activeUsers, stats.activeChannels, stats.deletedVerdicts];
+            statCounts.forEach((count, index) => {
+                const element = statValues[index];
+                if (!element) return;
+                const counter = { value: 0 };
+                timeline.to(
+                    counter,
+                    {
+                        value: count,
+                        duration: 1.12,
+                        ease: 'power2.out',
+                        onUpdate: () => {
+                            element.textContent = formatNumber(Math.round(counter.value));
+                        },
+                    },
+                    index === 0 ? '-=0.58' : '<+=0.07',
+                );
+            });
+            timeline.from('.activity-panel', { y: 24, scale: 0.985, autoAlpha: 0, duration: 0.7 }, '-=0.52');
+            timeline.from(
+                '.chart-grid > span',
+                { scaleX: 0, transformOrigin: 'left', duration: 0.42, stagger: 0.07 },
+                '-=0.38',
+            );
+            timeline.from(
+                '.chart-bar',
+                { scaleY: 0, transformOrigin: 'bottom', duration: 0.76, stagger: 0.028, ease: 'elastic.out(1, 0.65)' },
+                '-=0.26',
+            );
+
+            const trace = root.querySelector<SVGPathElement>('.chart-trace path');
+            if (trace) {
+                const length = trace.getTotalLength();
+                gsap.set(trace, { strokeDasharray: length, strokeDashoffset: length });
+                timeline.to(trace, { strokeDashoffset: 0, duration: 1.25, ease: 'power2.inOut' }, '-=0.82');
+            }
+            timeline.fromTo(
+                '.chart-scan',
+                { xPercent: -130, autoAlpha: 0 },
+                { xPercent: 530, autoAlpha: 0.85, duration: 1.28, ease: 'power1.inOut' },
+                '-=1.08',
+            );
+            timeline.to('.chart-scan', { autoAlpha: 0, duration: 0.3 }, '-=0.18');
+
+            timeline.from('.verdict-panel', { y: 26, x: 14, autoAlpha: 0, duration: 0.68 }, '-=0.52');
+            timeline.fromTo(
+                '.verdict-ring',
+                {
+                    scale: 0.7,
+                    rotation: -175,
+                    autoAlpha: 0,
+                    '--clean-angle': '0deg',
+                    '--deleted-angle': '0deg',
+                    '--total-angle': '0deg',
+                },
+                {
+                    scale: 1,
+                    rotation: -90,
+                    autoAlpha: 1,
+                    '--clean-angle': cleanAngle + 'deg',
+                    '--deleted-angle': deletedAngle + 'deg',
+                    '--total-angle': (totalVerdicts ? 360 : 0) + 'deg',
+                    duration: 1.3,
+                    ease: 'back.out(1.45)',
+                },
+                '-=0.34',
+            );
+            timeline.from('.verdict-legend > div', { x: 12, autoAlpha: 0, duration: 0.4, stagger: 0.08 }, '-=0.76');
+            timeline.from(
+                '.verdict-panel .panel-footnote p',
+                { y: 8, autoAlpha: 0, duration: 0.38, stagger: 0.07 },
+                '-=0.44',
+            );
+            const marker = root.querySelector<SVGCircleElement>('.chart-trace-marker');
+            if (marker)
+                gsap.to(marker, {
+                    scale: 1.55,
+                    transformOrigin: 'center',
+                    duration: 1.15,
+                    repeat: -1,
+                    yoyo: true,
+                    ease: 'sine.inOut',
+                });
+            root.querySelectorAll<HTMLElement>('.overview-analysis-panel, .ranking-panel, .overview-note').forEach(
+                (panel) => {
+                    gsap.from(panel, {
+                        y: 16,
+                        autoAlpha: 0,
+                        duration: 0.48,
+                        ease: 'power3.out',
+                        clearProps: 'transform,opacity,visibility',
+                        scrollTrigger: { trigger: panel, start: 'top 88%', once: true },
+                    });
+                },
+            );
+            root.querySelectorAll<HTMLElement>('.rank-meter > span').forEach((meter) => {
+                gsap.from(meter, {
+                    scaleX: 0,
+                    transformOrigin: 'left',
+                    duration: 0.82,
+                    ease: 'power3.out',
+                    scrollTrigger: { trigger: meter, start: 'top 91%', once: true },
+                });
+            });
+        },
+        { scope: dashboardRef },
+    );
+
+    useGSAP(
+        () => {
+            const root = dashboardRef.current;
+            if (!root || !recentDecisions) return;
+            const freshRows: HTMLElement[] = [];
+            const changedRows: HTMLElement[] = [];
+            const decisionById = new Map(recentDecisions.map((decision) => [decision.message_id, decision]));
+            root.querySelectorAll<HTMLElement>('.overview-analysis-row[data-motion-key]').forEach((row) => {
+                const id = row.dataset.motionKey;
+                const decision = id ? decisionById.get(id) : undefined;
+                if (!id || !decision) return;
+                const signature = [decision.status, decision.action, decision.reason].join('|');
+                const previous = animatedDecisionStates.current.get(id);
+                if (previous === undefined) freshRows.push(row);
+                else if (previous !== signature) changedRows.push(row);
+                animatedDecisionStates.current.set(id, signature);
+            });
+            if (freshRows.length) {
+                gsap.from(freshRows, {
+                    y: 22,
+                    rotationX: -4,
+                    transformPerspective: 900,
+                    autoAlpha: 0,
+                    duration: 0.56,
+                    stagger: 0.075,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                });
+            }
+            changedRows.forEach((row) => {
+                gsap.fromTo(
+                    row,
+                    { x: -5, backgroundColor: 'rgba(184,226,199,0.54)' },
+                    {
+                        x: 0,
+                        backgroundColor: '',
+                        duration: 0.78,
+                        ease: 'power2.out',
+                        clearProps: 'transform,backgroundColor',
+                    },
+                );
+            });
+        },
+        { scope: dashboardRef, dependencies: [recentDecisions] },
+    );
+
+    useGSAP(
+        () => {
+            const root = dashboardRef.current;
+            if (!root) return;
+            const nextValues = new Map<string, number>();
+            const freshRows: HTMLElement[] = [];
+            const changedRows: Array<{ row: HTMLElement; previous: number; next: number }> = [];
+            root.querySelectorAll<HTMLElement>('.ranking-row[data-rank-key]').forEach((row) => {
+                const key = row.dataset.rankKey;
+                const value = Number(row.dataset.motionValue ?? 0);
+                if (!key || !Number.isFinite(value)) return;
+                const previous = previousRankValues.current.get(key);
+                if (rankMotionReady.current && previous === undefined) freshRows.push(row);
+                else if (rankMotionReady.current && previous !== value)
+                    changedRows.push({ row, previous: previous ?? 0, next: value });
+                nextValues.set(key, value);
+            });
+            previousRankValues.current = nextValues;
+            if (!rankMotionReady.current) {
+                rankMotionReady.current = true;
+                return;
+            }
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            if (freshRows.length) {
+                gsap.from(freshRows, {
+                    x: 20,
+                    y: 8,
+                    autoAlpha: 0,
+                    duration: 0.48,
+                    stagger: 0.06,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                });
+            }
+            changedRows.forEach(({ row, previous, next }) => {
+                const meter = row.querySelector<HTMLElement>('.rank-meter > span');
+                if (!meter || next <= 0) return;
+                gsap.fromTo(
+                    meter,
+                    { scaleX: previous / next, transformOrigin: 'left' },
+                    { scaleX: 1, duration: 0.72, ease: 'power3.out', clearProps: 'transform' },
+                );
+                gsap.fromTo(
+                    row,
+                    { backgroundColor: 'rgba(184,226,199,0.4)' },
+                    { backgroundColor: '', duration: 0.9, ease: 'power2.out', clearProps: 'backgroundColor' },
+                );
+            });
+        },
+        { scope: dashboardRef, dependencies: [leaderboards.topChannels, leaderboards.topUsers] },
+    );
+
+    useEffect(() => {
+        const root = dashboardRef.current;
+        const previous = previousStats.current;
+        const before = [
+            previous.totalMessages,
+            previous.activeUsers,
+            previous.activeChannels,
+            previous.deletedVerdicts,
+        ];
+        const after = [stats.totalMessages, stats.activeUsers, stats.activeChannels, stats.deletedVerdicts];
+        previousStats.current = stats;
+        if (!root || before.every((value, index) => value === after[index])) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+        const nodes = root.querySelectorAll<HTMLElement>('.stat-value');
+        const activeTweens: gsap.core.Tween[] = [];
+        after.forEach((value, index) => {
+            if (value === before[index]) return;
+            const node = nodes[index];
+            if (!node) return;
+            const visibleValue = Number(node.textContent?.replace(/\D/g, '') ?? before[index]);
+            const counter = { value: Number.isFinite(visibleValue) ? visibleValue : before[index] };
+            activeTweens.push(
+                gsap.to(counter, {
+                    value,
+                    duration: 0.78,
+                    ease: 'power2.out',
+                    onUpdate: () => {
+                        node.textContent = formatNumber(Math.round(counter.value));
+                    },
+                }),
+            );
+            const color = gsap.getProperty(node, 'color');
+            activeTweens.push(
+                gsap.fromTo(
+                    node,
+                    { color: '#147d64', scale: 1.03 },
+                    { color, scale: 1, duration: 0.9, ease: 'power2.out', clearProps: 'color,transform' },
+                ),
+            );
+        });
+        return () => activeTweens.forEach((tween) => tween.kill());
+    }, [stats.totalMessages, stats.activeUsers, stats.activeChannels, stats.deletedVerdicts, formatNumber]);
+
+    useEffect(() => {
+        const next = { clean: cleanAngle, deleted: deletedAngle, total: totalVerdicts ? 360 : 0 };
+        const previous = previousVerdictAngles.current;
+        previousVerdictAngles.current = next;
+        if (!previous) return;
+        if (previous.clean === next.clean && previous.deleted === next.deleted && previous.total === next.total) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const ring = dashboardRef.current?.querySelector<HTMLElement>('.verdict-ring');
+        if (!ring) return;
+        const tween = gsap.fromTo(
+            ring,
+            {
+                '--clean-angle': previous.clean + 'deg',
+                '--deleted-angle': previous.deleted + 'deg',
+                '--total-angle': previous.total + 'deg',
+            },
+            {
+                '--clean-angle': next.clean + 'deg',
+                '--deleted-angle': next.deleted + 'deg',
+                '--total-angle': next.total + 'deg',
+                duration: 1.05,
+                ease: 'power3.inOut',
+            },
+        );
+        return () => {
+            tween.kill();
+        };
+    }, [cleanAngle, deletedAngle, totalVerdicts]);
+
+    useEffect(() => {
+        const root = dashboardRef.current;
+        if (previousAxisTop.current === null) {
+            previousAxisTop.current = axisTop;
+            previousActivity.current = activity;
+            return;
+        }
+        const previous = previousActivity.current;
+        const previousTop = previousAxisTop.current;
+        previousActivity.current = activity;
+        previousAxisTop.current = axisTop;
+        if (!root || previous === activity || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+        const previousCounts = new Map(previous.map((item) => [item.day, item.count]));
+        const tweens: gsap.core.Tween[] = [];
+        root.querySelectorAll<HTMLButtonElement>('.chart-bar-column').forEach((column) => {
+            const day = column.dataset.day;
+            const oldCount = day ? previousCounts.get(day) : undefined;
+            const newItem = activity.find((item) => item.day === day);
+            if (!newItem) return;
+            const previousRatio = oldCount === undefined ? 0 : (oldCount / previousTop) * 100;
+            const targetRatio = (newItem.count / axisTop) * 100;
+            if (previousRatio === targetRatio) return;
+            tweens.push(
+                gsap.fromTo(
+                    column,
+                    { '--bar-height': previousRatio + '%' },
+                    {
+                        '--bar-height': targetRatio + '%',
+                        duration: 0.72,
+                        delay: Math.max(0, activity.indexOf(newItem)) * 0.012,
+                        ease: 'power3.out',
+                    },
+                ),
+            );
+        });
+        const trace = root.querySelector<SVGPathElement>('.chart-trace path');
+        if (trace) {
+            const length = trace.getTotalLength();
+            tweens.push(
+                gsap.fromTo(
+                    trace,
+                    { strokeDasharray: length, strokeDashoffset: length },
+                    { strokeDasharray: length, strokeDashoffset: 0, duration: 0.92, ease: 'power2.inOut' },
+                ),
+            );
+        }
+        return () => tweens.forEach((tween) => tween.kill());
+    }, [activity, axisTop]);
 
     useEffect(() => {
         let disposed = false;
@@ -147,7 +536,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
     return (
         <>
             <Head title={t('dashboard.title')} />
-            <div className="page-stack">
+            <div className="page-stack dashboard-page" ref={dashboardRef}>
                 <PageHeading
                     eyebrow={t('dashboard.eyebrow')}
                     title={t('dashboard.heading')}
@@ -221,7 +610,15 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                     </span>
                                 ))}
                             </div>
-                            <div className="chart-plot">
+                            <div
+                                className={'chart-plot ' + (focusedIndex >= 0 ? 'chart-plot-focused' : '')}
+                                style={
+                                    {
+                                        '--chart-focus-x':
+                                            focusedIndex >= 0 ? ((focusedIndex + 0.5) / days.length) * 100 + '%' : '0%',
+                                    } as CSSProperties
+                                }
+                            >
                                 {days.length === 0 && (
                                     <div className="chart-no-data">{t('dashboard.activityEmpty')}</div>
                                 )}
@@ -230,11 +627,28 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                         <span key={line} />
                                     ))}
                                 </div>
+                                {days.length > 1 && (
+                                    <svg
+                                        className="chart-trace"
+                                        viewBox="0 0 100 100"
+                                        preserveAspectRatio="none"
+                                        aria-hidden="true"
+                                    >
+                                        <path d={tracePath} />
+                                        <circle
+                                            className="chart-trace-marker"
+                                            cx={((days.length - 0.5) / days.length) * 100}
+                                            cy={100 - ((days[days.length - 1]?.count ?? 0) / axisTop) * 100}
+                                            r="1.55"
+                                        />
+                                    </svg>
+                                )}
                                 <div className="chart-bars">
                                     {days.map((item, index) => (
                                         <button
                                             type="button"
                                             key={item.day}
+                                            data-day={item.day}
                                             className={`chart-bar-column ${index === days.length - 1 ? 'chart-bar-current' : ''} ${hovered === item.day ? 'chart-bar-selected' : ''}`}
                                             style={
                                                 {
@@ -260,6 +674,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                         </button>
                                     ))}
                                 </div>
+                                <div className="chart-scan" aria-hidden="true" />
                             </div>
                         </div>
                         <div className="chart-caption">
@@ -284,6 +699,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                 {
                                     '--clean-angle': `${cleanAngle}deg`,
                                     '--deleted-angle': `${deletedAngle}deg`,
+                                    '--total-angle': `${totalVerdicts ? 360 : 0}deg`,
                                 } as CSSProperties
                             }
                         >
@@ -356,7 +772,11 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         {recentDecisions?.map((decision) => {
                             const badge = dashboardStatusBadge(t, decision.status);
                             return (
-                                <article key={decision.message_id} className="overview-analysis-row">
+                                <article
+                                    key={decision.message_id}
+                                    className="overview-analysis-row"
+                                    data-motion-key={decision.message_id}
+                                >
                                     <div className="overview-analysis-header">
                                         <div>
                                             <strong>{decision.username}</strong>
@@ -411,6 +831,8 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             <Link
                                 href={`/messages?channelId=${encodeURIComponent(channel.channelId)}`}
                                 className="ranking-row"
+                                data-rank-key={'channel:' + channel.channelId}
+                                data-motion-value={channel.messageCount}
                                 key={channel.channelId}
                             >
                                 <span className="rank-index">{String(index + 1).padStart(2, '0')}</span>
@@ -458,7 +880,12 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             <span>{t('dashboard.messageColumn')}</span>
                         </div>
                         {leaderboards.topUsers.map((user, index) => (
-                            <div className="ranking-row" key={user.userId}>
+                            <div
+                                className="ranking-row"
+                                data-rank-key={'member:' + user.userId}
+                                data-motion-value={user.messageCount}
+                                key={user.userId}
+                            >
                                 <span className="rank-index">{String(index + 1).padStart(2, '0')}</span>
                                 <span className={`record-avatar avatar-tone-${index % 5}`}>
                                     {user.username.slice(0, 2).toUpperCase()}

@@ -1,5 +1,8 @@
 import { Head, router } from '@inertiajs/react';
 import { useEchoPublic } from '@laravel/echo-react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
     Activity,
     ArrowDown,
@@ -12,7 +15,7 @@ import {
     ShieldCheck,
     TriangleAlert,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
 import {
     EmptyState,
@@ -28,6 +31,8 @@ import { useI18n } from '@/lib/i18n/provider';
 import { type CursorPage, useCursorFeed } from '@/lib/use-cursor-feed';
 import { useDebouncedCallback } from '@/lib/use-debounced-callback';
 import { actionLabel, actionStatusBadge, verdictBadge } from '@/lib/verdicts';
+
+gsap.registerPlugin(useGSAP, ScrollTrigger);
 
 interface VerdictItem {
     message_id: string;
@@ -67,6 +72,11 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
     const { formatNumber, formatDateTime } = useFormatters();
     const [statusFilter, setStatusFilter] = useState('');
     const statusRef = useRef('');
+    const pageRef = useRef<HTMLDivElement>(null);
+    const verdictSnapshots = useRef(new Map<string, string>());
+    const actionSnapshots = useRef(new Map<string, string>());
+    const previousQueue = useRef(queue);
+    const previousCoverage = useRef<number | null>(null);
 
     const feed = useCursorFeed<VerdictItem, string, CursorPage<VerdictItem>>({
         initialItems: verdicts.items,
@@ -83,6 +93,65 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
             return (await response.json()) as CursorPage<VerdictItem>;
         },
     });
+
+    useGSAP(
+        () => {
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            const root = pageRef.current;
+            if (!root) return;
+            const newRows: HTMLElement[] = [];
+            const changedRows: HTMLElement[] = [];
+            const verdictById = new Map(feed.items.map((item) => [item.message_id, item]));
+            root.querySelectorAll<HTMLElement>('.record-row[data-motion-key]').forEach((row) => {
+                const id = row.dataset.motionKey;
+                const item = id ? verdictById.get(id) : undefined;
+                if (!id || !item) return;
+                const signature = [item.status, item.ai_status, item.action, item.reason].join('|');
+                const previous = verdictSnapshots.current.get(id);
+                if (previous === undefined) newRows.push(row);
+                else if (previous !== signature) changedRows.push(row);
+                verdictSnapshots.current.set(id, signature);
+            });
+            const actionById = new Map(actions.items.map((item) => [item.id, item]));
+            root.querySelectorAll<HTMLElement>('.action-row[data-motion-key]').forEach((row) => {
+                const id = row.dataset.motionKey;
+                const item = id ? actionById.get(id) : undefined;
+                if (!id || !item) return;
+                const signature = [item.status, item.executed_at, item.error].join('|');
+                const previous = actionSnapshots.current.get(id);
+                if (previous === undefined) newRows.push(row);
+                else if (previous !== signature) changedRows.push(row);
+                actionSnapshots.current.set(id, signature);
+            });
+            if (newRows.length) {
+                gsap.from(newRows, {
+                    x: 24,
+                    y: 11,
+                    rotationY: -4,
+                    transformPerspective: 850,
+                    autoAlpha: 0,
+                    duration: 0.52,
+                    stagger: 0.04,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                });
+            }
+            changedRows.forEach((row) => {
+                gsap.fromTo(
+                    row,
+                    { x: -5, backgroundColor: 'rgba(184,226,199,0.54)' },
+                    {
+                        x: 0,
+                        backgroundColor: '',
+                        duration: 0.78,
+                        ease: 'power2.out',
+                        clearProps: 'transform,backgroundColor',
+                    },
+                );
+            });
+        },
+        { scope: pageRef, dependencies: [feed.items, actions.items] },
+    );
 
     function refreshAll() {
         router.reload({ only: ['stats', 'queue', 'coverage', 'actions'] });
@@ -143,10 +212,92 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
     const successRate = Math.min(100, Math.max(0, coverage.coverageRate));
     const failedAttempts = Math.max(0, coverage.total - coverage.completed);
 
+    useEffect(() => {
+        const root = pageRef.current;
+        const previous = previousQueue.current;
+        previousQueue.current = queue;
+        if (
+            !root ||
+            (previous.pending === queue.pending &&
+                previous.claimed === queue.claimed &&
+                previous.retryWait === queue.retryWait &&
+                previous.dead === queue.dead &&
+                previous.analyzed === queue.analyzed)
+        )
+            return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const values = [queue.pending, queue.claimed, queue.retryWait, queue.dead, queue.analyzed];
+        const tweens: gsap.core.Tween[] = [];
+        root.querySelectorAll<HTMLElement>('.queue-number').forEach((node, index) => {
+            const current = Number(node.textContent?.replace(/\D/g, '') ?? 0);
+            const counter = { value: Number.isFinite(current) ? current : 0 };
+            const target = values[index] ?? 0;
+            tweens.push(
+                gsap.to(counter, {
+                    value: target,
+                    duration: 0.82,
+                    ease: 'power2.out',
+                    onUpdate: () => {
+                        node.textContent = formatNumber(Math.round(counter.value));
+                    },
+                }),
+            );
+            tweens.push(
+                gsap.fromTo(
+                    node,
+                    { color: '#147d64', scale: 1.06 },
+                    {
+                        color: gsap.getProperty(node, 'color'),
+                        scale: 1,
+                        duration: 0.92,
+                        ease: 'power2.out',
+                        clearProps: 'color,transform',
+                    },
+                ),
+            );
+        });
+        return () => tweens.forEach((tween) => tween.kill());
+    }, [queue.pending, queue.claimed, queue.retryWait, queue.dead, queue.analyzed, formatNumber]);
+
+    useEffect(() => {
+        const previous = previousCoverage.current;
+        previousCoverage.current = successRate;
+        if (
+            previous === null ||
+            previous === successRate ||
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        )
+            return;
+        const fill = pageRef.current?.querySelector<HTMLElement>('.coverage-fill');
+        if (!fill || successRate <= 0) return;
+        const tween = gsap.fromTo(
+            fill,
+            { scaleX: previous / successRate, transformOrigin: 'left' },
+            { scaleX: 1, duration: 1, ease: 'power3.inOut', clearProps: 'transform' },
+        );
+        return () => {
+            tween.kill();
+        };
+    }, [successRate]);
+
+    useEffect(() => {
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const activeTab = pageRef.current?.querySelector<HTMLElement>('.filter-tabs button.active');
+        if (!activeTab) return;
+        const tween = gsap.fromTo(
+            activeTab,
+            { scale: 0.96, y: 2 },
+            { scale: 1, y: 0, duration: 0.36, ease: 'back.out(2)', clearProps: 'transform' },
+        );
+        return () => {
+            tween.kill();
+        };
+    }, [statusFilter]);
+
     return (
         <>
             <Head title={t('moderation.title')} />
-            <div className="page-stack">
+            <div className="page-stack moderation-page" ref={pageRef}>
                 <PageHeading
                     eyebrow={t('moderation.eyebrow')}
                     title={t('moderation.heading')}
@@ -305,7 +456,11 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                             {feed.items.map((verdict, index) => {
                                 const badge = verdictBadge(t, verdict.status, verdict.action, verdict.ai_status);
                                 return (
-                                    <article key={verdict.message_id} className="record-row">
+                                    <article
+                                        key={verdict.message_id}
+                                        className="record-row"
+                                        data-motion-key={verdict.message_id}
+                                    >
                                         <RecordAvatar name={verdict.username} index={index} />
                                         <div className="record-content">
                                             <div className="record-topline">
@@ -396,7 +551,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                             {actions.items.map((action) => {
                                 const presentation = actionStatusBadge(t, action.status);
                                 return (
-                                    <article key={action.id} className="action-row">
+                                    <article key={action.id} className="action-row" data-motion-key={action.id}>
                                         <span className="action-icon">
                                             {presentation.tone === 'good' ? (
                                                 <Check size={15} />

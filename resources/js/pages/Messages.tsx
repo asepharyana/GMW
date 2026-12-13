@@ -1,5 +1,7 @@
 import { Head, usePage } from '@inertiajs/react';
 import { useEchoPublic } from '@laravel/echo-react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import { ArrowDown, FileText, Hash, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
@@ -57,6 +59,8 @@ export default function Messages({ channels, messages }: MessagesProps) {
     const [channelId, setChannelId] = useState(initialFilters.channel);
     const [search, setSearch] = useState(initialFilters.search);
     const previousQuery = useRef<string | null>(null);
+    const pageRef = useRef<HTMLDivElement>(null);
+    const messageSnapshots = useRef(new Map<string, string>());
 
     const feed = useCursorFeed<MessageItem, MessageFilters, MessagePage>({
         initialItems: messages.items,
@@ -74,6 +78,60 @@ export default function Messages({ channels, messages }: MessagesProps) {
             return (await response.json()) as MessagePage;
         },
     });
+
+    useGSAP(
+        () => {
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            const root = pageRef.current;
+            if (!root) return;
+            const fresh: HTMLElement[] = [];
+            const changed: HTMLElement[] = [];
+            const byId = new Map(feed.items.map((item) => [item.id, item]));
+            root.querySelectorAll<HTMLElement>('.record-row[data-motion-key]').forEach((row) => {
+                const id = row.dataset.motionKey;
+                const item = id ? byId.get(id) : undefined;
+                if (!id || !item) return;
+                const signature = [
+                    item.content,
+                    item.edited_content,
+                    item.deleted_at,
+                    item.ai_status,
+                    item.verdict_status,
+                ].join('|');
+                const previous = messageSnapshots.current.get(id);
+                if (previous === undefined) fresh.push(row);
+                else if (previous !== signature) changed.push(row);
+                messageSnapshots.current.set(id, signature);
+            });
+            if (fresh.length) {
+                gsap.from(fresh, {
+                    x: 24,
+                    y: 12,
+                    rotationY: -5,
+                    transformPerspective: 900,
+                    autoAlpha: 0,
+                    duration: 0.56,
+                    stagger: 0.045,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                });
+            }
+            changed.forEach((row) => {
+                gsap.fromTo(
+                    row,
+                    { x: -5, backgroundColor: 'rgba(184,226,199,0.54)' },
+                    {
+                        x: 0,
+                        backgroundColor: '',
+                        duration: 0.78,
+                        ease: 'power2.out',
+                        clearProps: 'transform,backgroundColor',
+                    },
+                );
+            });
+        },
+        { scope: pageRef, dependencies: [feed.items] },
+    );
 
     // A dashboard link changes only the query string, so the page component stays
     // mounted. Follow that change instead of keeping the old filter on screen.
@@ -113,7 +171,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
     return (
         <>
             <Head title={t('messages.title')} />
-            <div className="page-stack">
+            <div className="page-stack messages-page" ref={pageRef}>
                 <PageHeading
                     eyebrow={t('messages.eyebrow')}
                     title={t('messages.heading')}
@@ -244,7 +302,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                             );
                             const channel = channelNames.get(message.channel_id) ?? message.channel_id;
                             return (
-                                <article key={message.id} className="record-row">
+                                <article key={message.id} className="record-row" data-motion-key={message.id}>
                                     <RecordAvatar name={message.username} index={index} />
                                     <div className="record-content">
                                         <div className="record-topline">

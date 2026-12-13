@@ -16,11 +16,13 @@
     "dependencies": {
         "@fontsource-variable/jetbrains-mono": "^5.3.0",
         "@fontsource-variable/manrope": "^5.3.2",
+        "@gsap/react": "^2.1.2",
         "@inertiajs/react": "^3.8.0",
         "@inertiajs/vite": "^3.8.0",
         "@laravel/echo-react": "^2.0.0",
         "@tailwindcss/vite": "^4.3.3",
         "cn": "^0.5.2",
+        "gsap": "^3.15.1",
         "laravel-echo": "^2.0.0",
         "lucide-react": "^1.87.0",
         "pusher-js": "^8.4.0",
