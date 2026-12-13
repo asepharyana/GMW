@@ -190,7 +190,8 @@ pub async fn run_once(
         tracing::warn!(%err, "Failed to record abandoned analysis attempts");
     }
 
-    if let Err(err) = db::query!("SELECT reclaim_expired_claims(200) AS reclaimed")
+    let max_attempts = cfg.ai_analysis_max_attempts as i32;
+    if let Err(err) = db::query!("SELECT reclaim_expired_claims(200, {max_attempts}) AS reclaimed")
         .select_one()
         .await
     {

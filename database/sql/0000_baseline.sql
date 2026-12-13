@@ -115,13 +115,16 @@ $$;
 --
 -- Name: reclaim_expired_claims(integer); Type: FUNCTION; Schema: public; Owner: -
 --
-CREATE FUNCTION public.reclaim_expired_claims(p_limit integer DEFAULT 200) RETURNS integer
+CREATE FUNCTION public.reclaim_expired_claims(p_limit integer DEFAULT 200, p_max_attempts integer DEFAULT 5) RETURNS integer
     LANGUAGE plpgsql
     AS $$
 DECLARE n integer;
 BEGIN
+  -- `claim_messages` counts an attempt when it hands the row to a worker; this
+  -- must count the abandoned one too, or a message whose analysis always kills
+  -- the worker never reaches the retry limit and is retried for ever.
   WITH expired AS (
-    SELECT id FROM messages
+    SELECT id, attempts FROM messages
      WHERE ai_status = 'claimed'
        AND lease_until IS NOT NULL
        AND lease_until < (extract(epoch from now())*1000)::bigint
@@ -130,7 +133,8 @@ BEGIN
      LIMIT p_limit
   )
   UPDATE messages m
-     SET ai_status = 'pending',
+     SET ai_status   = CASE WHEN m.attempts + 1 >= p_max_attempts THEN 'dead' ELSE 'pending' END,
+         attempts     = m.attempts + 1,
          lease_until  = NULL,
          worker_id    = NULL,
          last_error   = COALESCE(m.last_error, 'lease expired: worker died mid-flight')
