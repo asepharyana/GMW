@@ -10,6 +10,7 @@ pub fn create() -> Application {
 pub fn configure() -> ApplicationBuilder {
     crate::configure().for_testing(env!("CARGO_MANIFEST_DIR")).with_envs([
         ("APP_ENV", "testing"),
+        ("NODE_ENV", "testing"),
         ("APP_DEBUG", "true"),
         ("BROADCAST_CONNECTION", "discard"),
         ("CACHE_STORE", "memory"),
