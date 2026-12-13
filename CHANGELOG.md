@@ -1,3 +1,11 @@
+## [1.19.6](https://github.com/MythEclipse/GMW/compare/v1.19.5...v1.19.6) (2026-12-13)
+
+
+### Bug Fixes
+
+* **enforcer:** stop discarding state transitions and audit writes ([2020c1f](https://github.com/MythEclipse/GMW/commit/2020c1f899aa00c10963e18caf01d318b1cb53cf))
+* **retention:** sweep message_edits and stop swallowing the messages delete ([6cd44a8](https://github.com/MythEclipse/GMW/commit/6cd44a8e818d97eade768e11f2f47de42a86bb1f))
+
 ## [1.19.5](https://github.com/MythEclipse/GMW/compare/v1.19.4...v1.19.5) (2026-12-13)
 
 ## [1.19.4](https://github.com/MythEclipse/GMW/compare/v1.19.3...v1.19.4) (2026-12-13)
