@@ -917,10 +917,27 @@ mod tests {
 
     #[tokio::test]
     async fn failed_attempts_are_recorded_and_success_clears_retry_state() {
-        let Ok(database_url) = std::env::var("GMW_DETAIL_TEST_DATABASE_URL") else {
-            eprintln!("Skipped: set GMW_DETAIL_TEST_DATABASE_URL to a disposable fixture database");
-            return;
-        };
+        // Prefer the dedicated fixture database, but fall back to the database the
+        // rest of the suite already uses. CI provides `DATABASE_URL` and does not set
+        // this variable, so without the fallback the test silently skipped there and
+        // the assertions never ran.
+        let database_url =
+            match std::env::var("GMW_DETAIL_TEST_DATABASE_URL").or_else(|_| std::env::var("DATABASE_URL")) {
+                Ok(url) => url,
+                Err(_) => {
+                    // A skipped test is a green tick over assertions that never ran;
+                    // in CI that hides regressions, so there it must fail.
+                    assert!(
+                        std::env::var("CI").is_err(),
+                        "no database for the worker test: set GMW_DETAIL_TEST_DATABASE_URL or DATABASE_URL"
+                    );
+                    eprintln!(
+                        "Skipped: set GMW_DETAIL_TEST_DATABASE_URL or DATABASE_URL to a disposable \
+                     fixture database"
+                    );
+                    return;
+                }
+            };
         let app = laravel::Application::configure()
             .replace_env(Env::default())
             .with_envs([
@@ -948,7 +965,14 @@ mod tests {
             is_nsfw: false,
         };
         let worker_id = "fixture-worker";
+        // This test builds its own application, so it must create the schema the
+        // way the shared harness does; without it the insert below fails on a
+        // database that was never migrated.
         app.scope(async || {
+            // This test builds its own application, so it must create the schema
+            // the way the shared harness does; without it the insert below fails
+            // on a database that was never migrated.
+            crate::testing::ensure_schema().await;
             db::query!(
                 "INSERT INTO messages (id, guild_id, channel_id, user_id, username, content, created_at, ai_status, attempts, worker_id)
                  VALUES ({message.id}, 'fixture-guild', {message.channel_id}, {message.author_id}, {message.username}, {message.content}, 1000, 'claimed', 1, {worker_id})"

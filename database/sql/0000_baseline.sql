@@ -347,6 +347,7 @@ CREATE TABLE public.verdicts (
     updated_at bigint DEFAULT ((EXTRACT(epoch FROM now()) * (1000)::numeric))::bigint NOT NULL,
     auto_delete_state text,
     auto_delete_claimed_at bigint,
+    auto_delete_attempts integer DEFAULT 0 NOT NULL,
     reason text,
     action text,
     CONSTRAINT verdicts_auto_delete_state_check CHECK ((auto_delete_state = ANY (ARRAY['pending'::text, 'claimed'::text, 'done'::text, 'failed'::text]))),

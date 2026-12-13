@@ -52,21 +52,32 @@ pub async fn ensure_schema() {
         .await
         .expect("schema advisory lock must be acquired");
 
-    let result = async {
+    let result: Result<(), laravel::Error> = async {
         let present = db::query!("SELECT to_regclass('public.messages') IS NOT NULL AS present")
             .select_one()
             .await?
             .and_then(|row| row.try_get::<bool>("present").ok())
             .unwrap_or(false);
 
-        if present {
-            return Ok::<(), laravel::Error>(());
+        if !present {
+            let baseline = include_str!("../database/sql/0000_baseline.sql");
+            // `unprepared` is required: the baseline is many statements separated
+            // by semicolons, and a prepared statement would only run the first one.
+            connection.query(db::AssertSqlSafe(baseline)).unprepared().await?;
         }
 
-        let baseline = include_str!("../database/sql/0000_baseline.sql");
-        // `unprepared` is required: the baseline is many statements separated by
-        // semicolons, and a prepared statement would only run the first one.
-        connection.query(db::AssertSqlSafe(baseline)).unprepared().await?;
+        // A database created by an earlier baseline lacks the columns added by
+        // later migrations, and the presence check above would skip them for ever.
+        // Every statement here is idempotent (`IF NOT EXISTS` / `OR REPLACE`), so
+        // applying them unconditionally keeps a reused test database current.
+        for migration in [
+            include_str!("../database/sql/0008_verdict_auto_delete_attempts.sql"),
+            include_str!("../database/sql/0009_moderation_actions_created_index.sql"),
+            include_str!("../database/sql/0010_message_edits_cascade.sql"),
+            include_str!("../database/sql/0011_reclaim_counts_attempts.sql"),
+        ] {
+            connection.query(db::AssertSqlSafe(migration)).unprepared().await?;
+        }
         Ok(())
     }
     .await;

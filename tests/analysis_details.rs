@@ -11,9 +11,26 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failures() {
-    let Ok(database_url) = std::env::var("GMW_DETAIL_TEST_DATABASE_URL") else {
-        eprintln!("Skipped: set GMW_DETAIL_TEST_DATABASE_URL to a disposable fixture database");
-        return;
+    // Prefer the dedicated fixture database, but fall back to the database the
+    // rest of the suite already uses. CI provides `DATABASE_URL` and does not set
+    // this variable, so without the fallback the test silently skipped there and
+    // the assertions never ran.
+    let database_url = match std::env::var("GMW_DETAIL_TEST_DATABASE_URL").or_else(|_| std::env::var("DATABASE_URL")) {
+        Ok(url) => url,
+        Err(_) => {
+            // A skipped test is a green tick over assertions that never ran. That
+            // is tolerable on a laptop with no database, but in CI it hides real
+            // regressions, so there it must fail.
+            assert!(
+                std::env::var("CI").is_err(),
+                "no database for the detail test: set GMW_DETAIL_TEST_DATABASE_URL or DATABASE_URL"
+            );
+            eprintln!(
+                "Skipped: set GMW_DETAIL_TEST_DATABASE_URL or DATABASE_URL to a disposable \
+                 fixture database"
+            );
+            return;
+        }
     };
     let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let cipher = DataCipher::from_env_str(Some(key)).unwrap();
