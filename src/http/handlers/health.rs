@@ -5,6 +5,7 @@ use laravel::http::{Request, StatusCode};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::config::gmw::GmwConfig;
 use crate::discord::DiscordState;
 use crate::discord::health::GatewayStatusSnapshot;
 use crate::support::metrics::render_metrics;
@@ -68,8 +69,27 @@ pub async fn health(request: Request) -> (StatusCode, Json<Value>) {
     }
 }
 
-pub async fn discord_status(discord: Inject<DiscordState>) -> Json<GatewayStatusSnapshot> {
-    Json(discord.health.snapshot().await)
+/// Gateway state. The full snapshot names the monitored guilds and carries the
+/// Discord login/gateway error strings, so it is only served to a caller holding
+/// the operator's mutation token; everyone else gets the liveness-only view.
+pub async fn discord_status(discord: Inject<DiscordState>, request: Request) -> laravel::Result<Json<Value>> {
+    let expected = laravel::resolve::<GmwConfig>()
+        .await
+        .map(|c| c.mutation_token.trim().to_string())
+        .unwrap_or_default();
+    let provided = request
+        .headers()
+        .get("x-mutation-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+
+    if !expected.is_empty() && provided == expected {
+        let full: GatewayStatusSnapshot = discord.health.snapshot().await;
+        return Ok(Json(serde_json::to_value(full)?));
+    }
+    let public = discord.health.public_snapshot().await;
+    Ok(Json(serde_json::to_value(public)?))
 }
 
 pub async fn metrics() -> ([(String, String); 1], String) {

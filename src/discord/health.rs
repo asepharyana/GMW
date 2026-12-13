@@ -40,6 +40,27 @@ pub struct GatewayStatusSnapshot {
     pub monitored_guilds: Vec<MonitoredGuildStatus>,
 }
 
+/// The subset of the gateway state that is safe to serve without authentication.
+///
+/// `/discord/status` is reachable by anyone who can reach the dashboard, so it
+/// must not carry the monitored guild IDs, the Discord disconnect reason, or the
+/// login/gateway error strings: those describe the operator's infrastructure and
+/// can name the account or guild the bot belongs to. Liveness is all an
+/// unauthenticated caller needs. The full `GatewayStatusSnapshot` is served from
+/// the same path when a valid `x-mutation-token` is presented.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayHealthSnapshot {
+    pub state: String,
+    pub connected: bool,
+    pub ever_ready: bool,
+    pub ready_since: Option<i64>,
+    pub down_since: Option<i64>,
+    pub uptime_ms: i64,
+    pub invalidated: bool,
+    pub guilds_cached: usize,
+}
+
 #[derive(Debug)]
 struct InnerState {
     boot_at: i64,
@@ -165,6 +186,27 @@ impl GatewayHealthTracker {
         s.connected = false;
     }
 
+    /// The unauthenticated view: liveness only, no guild IDs or error strings.
+    pub async fn public_snapshot(&self) -> GatewayHealthSnapshot {
+        let now = now_ms();
+        let s = self.inner.read().await;
+        let guilds_cached = s.cache.as_ref().map(|c| c.guilds().len()).unwrap_or(0);
+        GatewayHealthSnapshot {
+            state: s.state.clone(),
+            connected: s.connected,
+            ever_ready: s.ever_ready,
+            ready_since: if s.connected { s.ready_since } else { None },
+            down_since: if s.connected {
+                None
+            } else {
+                Some(s.last_down_at.unwrap_or(s.boot_at))
+            },
+            uptime_ms: (now - s.boot_at).max(0),
+            invalidated: s.invalidated,
+            guilds_cached,
+        }
+    }
+
     pub async fn snapshot(&self) -> GatewayStatusSnapshot {
         let now = now_ms();
         let s = self.inner.read().await;
@@ -205,5 +247,52 @@ impl GatewayHealthTracker {
             guilds_cached,
             monitored_guilds,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The unauthenticated view must not carry the monitored guild IDs or the
+    /// gateway/login error strings: `/discord/status` is reachable by anyone who
+    /// can reach the dashboard.
+    #[tokio::test]
+    async fn public_snapshot_withholds_infrastructure_details() {
+        let health = GatewayHealthTracker::new(vec!["123456789012345678".to_string()]);
+        health
+            .mark_login_failed("Invalid token for guild 123456789012345678".to_string())
+            .await;
+
+        let public = serde_json::to_value(health.public_snapshot().await).expect("serialize");
+        let map = public.as_object().expect("object");
+
+        assert!(!map.contains_key("monitoredGuilds"), "guild IDs must not be public");
+        assert!(!map.contains_key("loginError"), "login error must not be public");
+        assert!(!map.contains_key("lastError"), "gateway error must not be public");
+        assert!(
+            !map.contains_key("lastDisconnect"),
+            "disconnect reason must not be public"
+        );
+        assert!(
+            !public.to_string().contains("123456789012345678"),
+            "no field may leak a monitored guild ID"
+        );
+        // Liveness is still reported.
+        assert!(map.contains_key("connected"));
+        assert!(map.contains_key("state"));
+    }
+
+    /// The authenticated snapshot keeps everything an operator needs.
+    #[tokio::test]
+    async fn full_snapshot_keeps_operator_details() {
+        let health = GatewayHealthTracker::new(vec!["123456789012345678".to_string()]);
+        health.mark_login_failed("token rejected".to_string()).await;
+
+        let full = serde_json::to_value(health.snapshot().await).expect("serialize");
+        let map = full.as_object().expect("object");
+
+        assert!(map.contains_key("monitoredGuilds"));
+        assert_eq!(map.get("loginError").and_then(|v| v.as_str()), Some("token rejected"));
     }
 }
