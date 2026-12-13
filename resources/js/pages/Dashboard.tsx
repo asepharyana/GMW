@@ -139,7 +139,15 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
             );
             timeline.from(
                 '.stat-icon',
-                { rotation: -26, scale: 0.55, autoAlpha: 0, duration: 0.58, stagger: 0.07, ease: 'back.out(1.8)', clearProps: 'transform,opacity,visibility' },
+                {
+                    rotation: -26,
+                    scale: 0.55,
+                    autoAlpha: 0,
+                    duration: 0.58,
+                    stagger: 0.07,
+                    ease: 'back.out(1.8)',
+                    clearProps: 'transform,opacity,visibility',
+                },
                 '<+=0.12',
             );
             const statValues = root.querySelectorAll<HTMLElement>('.stat-value');
