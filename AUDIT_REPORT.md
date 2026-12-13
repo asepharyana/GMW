@@ -20,13 +20,25 @@ produksi:
 - Orphan baris `message_edits` setelah retention (H1) — diperbaiki, dengan tes regresi.
 - Verdict yang hanya melanggar nickname dibuang (H3) — diperbaiki, dengan tes regresi.
 - Pencarian terenkripsi memotong hasil tanpa indikator (H4) — diperbaiki, kini dilaporkan lewat `searchTruncated`.
+- Lease yang ditinggalkan worker tidak dihitung sebagai percobaan, sehingga pesan yang selalu mematikan worker dicoba ulang selamanya (H2) — diperbaiki; kini mencapai batas dan menjadi `dead`, dengan tes regresi.
+- `/discord/status` publik mengekspos ID guild dan pesan error gateway (H6) — diperbaiki; tampilan publik kini hanya status hidup, detail lengkap butuh `x-mutation-token`.
+- `parse_bool` hanya menerima `"true"` sehingga `TRUE`/`1`/`yes` mematikan fitur diam-diam (M5) — diperbaiki.
 
 **Klaim C5 (`.env` produksi kosong sehingga aplikasi tidak bisa boot) tidak
 terbukti dan sudah dibantah** — lihat C5 untuk bukti dari sistem yang berjalan.
 Produksi menyuntikkan environment lewat `bws-exec`, bukan `.env`.
 
-Temuan dikategorikan menjadi **Critical (4 valid, 1 dibantah), High (7),
-Medium (6), Low (4)**.
+Temuan dikategorikan menjadi **Critical (4 valid, 1 dibantah), High (6 valid, 1
+dibantah), Medium (5 valid, 1 dibantah), Low (4)**. Setiap klaim yang dibantah
+disertai bukti dari sistem yang berjalan, bukan dari pembacaan kode saja.
+
+Yang **dibantah** (bukan bug, tidak ada perubahan kode):
+
+- **C5** — produksi tidak membaca `.env`; environment disuntik lewat `bws-exec`
+  dan semua kunci terisi.
+- **M1** — cursor teks tidak melewatkan baris; diuji 5/5 baris terkunjungi.
+- **H7** — reset nickname untuk pesan terhapus adalah desain: pelanggaran nickname
+  tidak hilang bersama pesannya.
 
 ---
 
