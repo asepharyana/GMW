@@ -1,3 +1,5 @@
+## [1.19.13](https://github.com/MythEclipse/GMW/compare/v1.19.12...v1.19.13) (2026-12-13)
+
 ## [1.19.12](https://github.com/MythEclipse/GMW/compare/v1.19.11...v1.19.12) (2026-12-13)
 
 
