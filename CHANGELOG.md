@@ -1,3 +1,10 @@
+## [1.20.2](https://github.com/MythEclipse/GMW/compare/v1.20.1...v1.20.2) (2026-12-13)
+
+
+### Performance Improvements
+
+* **channels:** read the channel name from one row, not every message ([5750397](https://github.com/MythEclipse/GMW/commit/57503970941919fa2e09f165d758a4ac2ebfbef0))
+
 ## [1.20.1](https://github.com/MythEclipse/GMW/compare/v1.20.0...v1.20.1) (2026-12-13)
 
 
