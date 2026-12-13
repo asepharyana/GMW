@@ -263,8 +263,15 @@ pub async fn send_message(
         }
     }
 
-    let enc_user = cipher.encrypt(user_message);
-    let enc_reply = cipher.encrypt(&final_reply);
+    // Never fall back to plaintext: if the turn cannot be encrypted it is not
+    // stored at all, and the failure is visible in the log.
+    let (enc_user, enc_reply) = match (cipher.encrypt(user_message), cipher.encrypt(&final_reply)) {
+        (Ok(u), Ok(r)) => (u, r),
+        (Err(err), _) | (_, Err(err)) => {
+            tracing::error!(%err, "Chatbot turn could not be encrypted; skipping persistence");
+            return Ok(final_reply);
+        }
+    };
     if let Err(err) = db::query!(
         "INSERT INTO chatbot_messages (user_id, user_message, bot_response)
          VALUES ({user_id}, {enc_user}, {enc_reply})"

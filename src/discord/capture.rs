@@ -85,7 +85,14 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &Data
     let user_id = msg.author.id.to_string();
     let username = msg.author.name.clone();
     let avatar_url = msg.author.avatar_url();
-    let content = cipher.encrypt(&get_display_content(msg));
+    // Refuse to capture rather than store the body in the clear.
+    let content = match cipher.encrypt(&get_display_content(msg)) {
+        Ok(content) => content,
+        Err(err) => {
+            tracing::error!(%err, "Message content could not be encrypted; dropping capture");
+            return;
+        }
+    };
     let created_at = msg.timestamp.unix_timestamp() * 1000;
     let metadata_str = build_message_metadata(ctx, msg).to_string();
 
@@ -287,8 +294,15 @@ pub async fn handle_message_update(
     let edited_at = now_ms();
     let refreshed_metadata = build_message_metadata(ctx, msg).to_string();
 
-    let enc_old_content = cipher.encrypt(&old_content);
-    let enc_new_content = cipher.encrypt(&new_content);
+    // An edit that cannot be encrypted must not overwrite the stored ciphertext
+    // with cleartext, so abandon the update and let the next event retry.
+    let (enc_old_content, enc_new_content) = match (cipher.encrypt(&old_content), cipher.encrypt(&new_content)) {
+        (Ok(old), Ok(new)) => (old, new),
+        (Err(err), _) | (_, Err(err)) => {
+            tracing::error!(%msg_id, %err, "Message edit could not be encrypted; skipping update");
+            return;
+        }
+    };
 
     if !old_content.is_empty()
         && let Err(err) = db::query!(

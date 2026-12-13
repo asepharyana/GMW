@@ -591,10 +591,17 @@ async fn persist_verdicts(
             let duration_i64 = i64::from(duration_ms);
             let flags_json = serde_json::to_string(&v.flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
-            let enc_analysis = cipher.encrypt(&v.analysis);
-            let enc_reason = cipher.encrypt_opt(v.reason.as_deref());
-            let enc_evidence_json =
-                serde_json::to_string(&cipher.encrypt_string_vec(&v.evidence)).unwrap_or_else(|_| "[]".to_string());
+            // A verdict that cannot be encrypted is not stored: writing it in the
+            // clear would leak the very analysis the cipher protects.
+            let (Ok(enc_analysis), Ok(enc_reason), Ok(enc_evidence)) = (
+                cipher.encrypt(&v.analysis),
+                cipher.encrypt_opt(v.reason.as_deref()),
+                cipher.encrypt_string_vec(&v.evidence),
+            ) else {
+                tracing::error!(message_id = %v.message_id, "Verdict could not be encrypted; skipping");
+                continue;
+            };
+            let enc_evidence_json = serde_json::to_string(&enc_evidence).unwrap_or_else(|_| "[]".to_string());
             let attempt_num = attempts_by_id.get(v.message_id.as_str()).copied().unwrap_or(1);
             let failed = v.status == VerdictStatus::Error;
             let (next_status, ready_at) = retry_schedule(cfg, attempt_num, ts);
@@ -684,10 +691,17 @@ async fn persist_verdicts(
             }
             let flags_json = serde_json::to_string(&promo_flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
-            let enc_analysis = cipher.encrypt(&v.analysis);
-            let enc_reason = cipher.encrypt_opt(v.reason.as_deref());
-            let enc_evidence_json =
-                serde_json::to_string(&cipher.encrypt_string_vec(&v.evidence)).unwrap_or_else(|_| "[]".to_string());
+            // A verdict that cannot be encrypted is not stored: writing it in the
+            // clear would leak the very analysis the cipher protects.
+            let (Ok(enc_analysis), Ok(enc_reason), Ok(enc_evidence)) = (
+                cipher.encrypt(&v.analysis),
+                cipher.encrypt_opt(v.reason.as_deref()),
+                cipher.encrypt_string_vec(&v.evidence),
+            ) else {
+                tracing::error!(message_id = %v.message_id, "Verdict could not be encrypted; skipping");
+                continue;
+            };
+            let enc_evidence_json = serde_json::to_string(&enc_evidence).unwrap_or_else(|_| "[]".to_string());
             let score = v.score;
             let confidence = v.confidence;
 

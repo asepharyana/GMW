@@ -539,7 +539,15 @@ async fn record_moderation_action(
     let id = Uuid::new_v4().to_string();
     let ts = now_ms();
     let executed_at = if status == "executed" { Some(ts) } else { None };
-    let enc_reason = cipher.encrypt(reason);
+    // The audit row is the record of a real enforcement action; if its reason
+    // cannot be encrypted, store nothing rather than the cleartext and say so.
+    let enc_reason = match cipher.encrypt(reason) {
+        Ok(reason) => reason,
+        Err(err) => {
+            tracing::error!(%id, %message_id, %err, "Moderation action reason could not be encrypted; skipping audit row");
+            return;
+        }
+    };
 
     // A moderation action that was executed but never recorded leaves no audit
     // trail at all, which is worse than a noisy failure: the operator cannot

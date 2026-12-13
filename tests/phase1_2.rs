@@ -158,8 +158,8 @@ fn data_cipher_aes256_gcm_round_trip() {
     assert!(cipher.is_enabled());
 
     let plain = "halo dunia 🌍 test enkripsi AES-256-GCM";
-    let enc1 = cipher.encrypt(plain);
-    let enc2 = cipher.encrypt(plain);
+    let enc1 = cipher.encrypt(plain).expect("encrypt");
+    let enc2 = cipher.encrypt(plain).expect("encrypt");
     assert!(enc1.starts_with(ENC_PREFIX));
     assert!(enc2.starts_with(ENC_PREFIX));
     assert_ne!(enc1, enc2); // unique random 96-bit nonce per encryption
@@ -167,11 +167,13 @@ fn data_cipher_aes256_gcm_round_trip() {
     assert_eq!(cipher.decrypt(&enc2), plain);
 
     // Idempotent encrypt & backward-compatible plaintext decrypt
-    assert_eq!(cipher.encrypt(&enc1), enc1);
+    assert_eq!(cipher.encrypt(&enc1).expect("encrypt"), enc1);
     assert_eq!(cipher.decrypt("legacy plaintext"), "legacy plaintext");
-    assert_eq!(cipher.encrypt(""), "");
+    assert_eq!(cipher.encrypt("").expect("encrypt"), "");
 
-    let vec_enc = cipher.encrypt_string_vec(&["a".to_string(), "b".to_string()]);
+    let vec_enc = cipher
+        .encrypt_string_vec(&["a".to_string(), "b".to_string()])
+        .expect("encrypt");
     assert!(vec_enc[0].starts_with(ENC_PREFIX));
     assert_eq!(
         cipher.decrypt_string_vec(vec_enc),

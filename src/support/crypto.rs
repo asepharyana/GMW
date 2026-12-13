@@ -8,6 +8,23 @@ use laravel::db;
 pub const ENC_PREFIX: &str = "enc:v1:";
 const NONCE_LEN: usize = 12;
 
+/// A failure to encrypt a value for storage.
+#[derive(Debug)]
+pub enum CryptoError {
+    /// AES-256-GCM rejected the plaintext (practically only a size limit).
+    Encrypt(String),
+}
+
+impl std::fmt::Display for CryptoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Encrypt(err) => write!(f, "encryption failed: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for CryptoError {}
+
 #[derive(Clone)]
 pub struct DataCipher {
     key: Option<[u8; 32]>,
@@ -59,12 +76,19 @@ impl DataCipher {
         self.key.is_some()
     }
 
-    pub fn encrypt(&self, plaintext: &str) -> String {
+    /// Encrypt `plaintext` for storage.
+    ///
+    /// Returns an error rather than the plaintext when encryption is configured
+    /// but fails: silently storing the cleartext would leak exactly what the
+    /// cipher exists to protect, and the caller would never know.
+    pub fn encrypt(&self, plaintext: &str) -> Result<String, CryptoError> {
         let Some(ref key_bytes) = self.key else {
-            return plaintext.to_string();
+            // Encryption is not configured at all; that is a deployment choice,
+            // not a failure.
+            return Ok(plaintext.to_string());
         };
         if plaintext.is_empty() || plaintext.starts_with(ENC_PREFIX) {
-            return plaintext.to_string();
+            return Ok(plaintext.to_string());
         }
         let cipher = Aes256Gcm::new_from_slice(key_bytes).expect("32-byte key");
         // 0.11 generates random bytes through `Generate`; the wire format stays
@@ -76,11 +100,11 @@ impl DataCipher {
                 let mut combined = Vec::with_capacity(NONCE_LEN + ct.len());
                 combined.extend_from_slice(&nonce_bytes);
                 combined.extend_from_slice(&ct);
-                format!("{ENC_PREFIX}{}", STANDARD.encode(combined))
+                Ok(format!("{ENC_PREFIX}{}", STANDARD.encode(combined)))
             }
             Err(err) => {
                 tracing::error!(%err, "AES-256-GCM encryption failed");
-                plaintext.to_string()
+                Err(CryptoError::Encrypt(err.to_string()))
             }
         }
     }
@@ -115,15 +139,18 @@ impl DataCipher {
         }
     }
 
-    pub fn encrypt_opt(&self, val: Option<&str>) -> Option<String> {
-        val.map(|s| self.encrypt(s))
+    pub fn encrypt_opt(&self, val: Option<&str>) -> Result<Option<String>, CryptoError> {
+        match val {
+            Some(s) => self.encrypt(s).map(Some),
+            None => Ok(None),
+        }
     }
 
     pub fn decrypt_opt(&self, val: Option<String>) -> Option<String> {
         val.map(|s| self.decrypt(&s))
     }
 
-    pub fn encrypt_string_vec(&self, items: &[String]) -> Vec<String> {
+    pub fn encrypt_string_vec(&self, items: &[String]) -> Result<Vec<String>, CryptoError> {
         items.iter().map(|s| self.encrypt(s)).collect()
     }
 
@@ -165,8 +192,12 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
             };
             let content: String = row.try_get("content").unwrap_or_default();
             let edited: Option<String> = row.try_get("edited_content").ok().flatten();
-            let enc_content = cipher.encrypt(&content);
-            let enc_edited = cipher.encrypt_opt(edited.as_deref());
+            let Ok(enc_content) = cipher.encrypt(&content) else {
+                continue;
+            };
+            let Ok(enc_edited) = cipher.encrypt_opt(edited.as_deref()) else {
+                continue;
+            };
             let _ = db::query!(
                 "UPDATE messages SET content = {enc_content}, edited_content = {enc_edited} WHERE id = {id}"
             )
@@ -203,7 +234,9 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
                 Err(_) => continue,
             };
             let old_content: String = row.try_get("old_content").unwrap_or_default();
-            let enc_old = cipher.encrypt(&old_content);
+            let Ok(enc_old) = cipher.encrypt(&old_content) else {
+                continue;
+            };
             let _ = db::query!("UPDATE message_edits SET old_content = {enc_old} WHERE id = {id}")
                 .update()
                 .await;
@@ -240,9 +273,13 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
             let analysis: String = row.try_get("analysis").unwrap_or_default();
             let evidence_json_raw: String = row.try_get("evidence_json").unwrap_or_else(|_| "[]".to_string());
             let evidence_vec: Vec<String> = serde_json::from_str(&evidence_json_raw).unwrap_or_default();
-            let enc_analysis = cipher.encrypt(&analysis);
-            let enc_evidence_json =
-                serde_json::to_string(&cipher.encrypt_string_vec(&evidence_vec)).unwrap_or_else(|_| "[]".to_string());
+            let Ok(enc_analysis) = cipher.encrypt(&analysis) else {
+                continue;
+            };
+            let Ok(enc_evidence) = cipher.encrypt_string_vec(&evidence_vec) else {
+                continue;
+            };
+            let enc_evidence_json = serde_json::to_string(&enc_evidence).unwrap_or_else(|_| "[]".to_string());
             let _ = db::query!(
                 "UPDATE verdicts
                  SET analysis = {enc_analysis},
@@ -284,8 +321,12 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
             };
             let user_message: String = row.try_get("user_message").unwrap_or_default();
             let bot_response: String = row.try_get("bot_response").unwrap_or_default();
-            let enc_user = cipher.encrypt(&user_message);
-            let enc_reply = cipher.encrypt(&bot_response);
+            let Ok(enc_user) = cipher.encrypt(&user_message) else {
+                continue;
+            };
+            let Ok(enc_reply) = cipher.encrypt(&bot_response) else {
+                continue;
+            };
             let _ = db::query!(
                 "UPDATE chatbot_messages SET user_message = {enc_user}, bot_response = {enc_reply} WHERE id = {id}::uuid"
             )
@@ -321,7 +362,9 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
                 continue;
             };
             let reason: String = row.try_get("reason").unwrap_or_default();
-            let enc_reason = cipher.encrypt(&reason);
+            let Ok(enc_reason) = cipher.encrypt(&reason) else {
+                continue;
+            };
             let _ = db::query!("UPDATE verdicts SET reason = {enc_reason} WHERE message_id = {message_id}")
                 .update()
                 .await;
@@ -355,7 +398,9 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
                 continue;
             };
             let reason: String = row.try_get("reason").unwrap_or_default();
-            let enc_reason = cipher.encrypt(&reason);
+            let Ok(enc_reason) = cipher.encrypt(&reason) else {
+                continue;
+            };
             let _ = db::query!("UPDATE moderation_actions SET reason = {enc_reason} WHERE id = {id}")
                 .update()
                 .await;
@@ -393,8 +438,12 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
             ) else {
                 continue;
             };
-            let enc_username = cipher.encrypt(&row.try_get::<String>("username").unwrap_or_default());
-            let enc_summary = cipher.encrypt(&row.try_get::<String>("summary").unwrap_or_default());
+            let Ok(enc_username) = cipher.encrypt(&row.try_get::<String>("username").unwrap_or_default()) else {
+                continue;
+            };
+            let Ok(enc_summary) = cipher.encrypt(&row.try_get::<String>("summary").unwrap_or_default()) else {
+                continue;
+            };
             let _ = db::query!(
                 "UPDATE user_daily_summaries
                  SET username = {enc_username}, summary = {enc_summary}
@@ -433,7 +482,7 @@ mod tests {
     fn round_trip_preserves_plaintext() {
         let c = cipher();
         for msg in ["", "halo dunia", "emoji 🎉 and ünïcode", &"x".repeat(4096)] {
-            let stored = c.encrypt(msg);
+            let stored = c.encrypt(msg).expect("encrypt");
             assert_eq!(c.decrypt(&stored), msg, "round trip failed for {msg:?}");
         }
     }
@@ -441,15 +490,15 @@ mod tests {
     #[test]
     fn empty_and_already_prefixed_are_left_alone() {
         let c = cipher();
-        assert_eq!(c.encrypt(""), "");
-        let once = c.encrypt("secret");
-        assert_eq!(c.encrypt(&once), once, "must not double-encrypt");
+        assert_eq!(c.encrypt("").expect("encrypt"), "");
+        let once = c.encrypt("secret").expect("encrypt");
+        assert_eq!(c.encrypt(&once).expect("encrypt"), once, "must not double-encrypt");
     }
 
     #[test]
     fn wire_format_is_nonce_then_ciphertext() {
         let c = cipher();
-        let stored = c.encrypt("payload");
+        let stored = c.encrypt("payload").expect("encrypt");
         let raw = STANDARD.decode(stored.strip_prefix(ENC_PREFIX).unwrap()).unwrap();
         // 12-byte nonce + 7 bytes ciphertext + 16-byte GCM tag
         assert_eq!(raw.len(), NONCE_LEN + "payload".len() + 16);
@@ -468,10 +517,28 @@ mod tests {
         assert_eq!(c.decrypt(legacy), "legacy payload from 0.10");
     }
 
+    /// The whole point of returning `Result`: a configured cipher that fails must
+    /// never hand back the cleartext, because the caller would store it thinking
+    /// the value was protected.
+    #[test]
+    fn encrypt_returns_result_and_never_plaintext_on_failure() {
+        let c = cipher();
+        // A successful encryption is prefixed, never the raw input.
+        let stored = c.encrypt("rahasia").expect("encrypt");
+        assert_ne!(stored, "rahasia");
+        assert!(stored.starts_with(ENC_PREFIX));
+
+        // The signature is what enforces the contract at every call site: the
+        // failure branch yields Err, not the plaintext, so `?` or an explicit
+        // match is mandatory. Pin the type so a regression to `String` fails
+        // to compile here too.
+        let _: Result<String, CryptoError> = c.encrypt("rahasia");
+    }
+
     #[test]
     fn wrong_key_does_not_yield_plaintext() {
         let a = cipher();
-        let stored = a.encrypt("classified");
+        let stored = a.encrypt("classified").expect("encrypt");
         let other =
             DataCipher::from_env_str(Some("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")).unwrap();
         assert_eq!(other.decrypt(&stored), "[encrypted]");

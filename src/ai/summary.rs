@@ -111,8 +111,14 @@ async fn summarize_one(
 
     let ts = now_ms();
     let model_name = ai.text_model();
-    let enc_username = cipher.encrypt(&username);
-    let enc_summary = cipher.encrypt(&summary);
+    // Skip the summary rather than store it in the clear.
+    let (enc_username, enc_summary) = match (cipher.encrypt(&username), cipher.encrypt(&summary)) {
+        (Ok(u), Ok(s)) => (u, s),
+        (Err(err), _) | (_, Err(err)) => {
+            tracing::error!(%err, "Daily summary could not be encrypted; skipping write");
+            return;
+        }
+    };
     if let Err(err) = db::query!(
         "INSERT INTO user_daily_summaries (
             user_id, guild_id, day, username, summary, message_count,

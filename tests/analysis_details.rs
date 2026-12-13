@@ -50,9 +50,16 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
     let message_id = format!("detail-{suffix}");
     let other_id = format!("other-{suffix}");
     let hidden_id = format!("hidden-{suffix}");
-    let content = cipher.encrypt("claim a free prize");
-    let analysis = cipher.encrypt("Tautan hadiah meminta kredensial; cocok dengan pola phishing.");
-    let evidence = serde_json::to_string(&cipher.encrypt_string_vec(&["claim a free prize".into()])).unwrap();
+    let content = cipher.encrypt("claim a free prize").expect("encrypt");
+    let analysis = cipher
+        .encrypt("Tautan hadiah meminta kredensial; cocok dengan pola phishing.")
+        .expect("encrypt");
+    let evidence = serde_json::to_string(
+        &cipher
+            .encrypt_string_vec(&["claim a free prize".into()])
+            .expect("encrypt"),
+    )
+    .unwrap();
     let action_id = format!("action-{suffix}");
     let other_action_id = format!("other-action-{suffix}");
     let secret_error = "API returned 503 at https://private.example?api_key=never-expose-me";
