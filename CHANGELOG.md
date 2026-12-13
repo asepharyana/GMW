@@ -1,3 +1,12 @@
+## [1.19.7](https://github.com/MythEclipse/GMW/compare/v1.19.6...v1.19.7) (2026-12-13)
+
+
+### Bug Fixes
+
+* **crypto:** never store plaintext when encryption fails ([03f8194](https://github.com/MythEclipse/GMW/commit/03f81943be20fafeccb14e9f6ac56e89ab8d2eee))
+* **messages:** report truncated encrypted search and finish the Indonesian copy ([c7c2c72](https://github.com/MythEclipse/GMW/commit/c7c2c72ceb30ba262650a64eaf1d1248f8fdce11))
+* **parser:** keep nickname-only verdicts that arrive on the message lane ([7ab7c63](https://github.com/MythEclipse/GMW/commit/7ab7c63ccfcbd46c0fb6fedf3395f6e75a605e63))
+
 ## [1.19.6](https://github.com/MythEclipse/GMW/compare/v1.19.5...v1.19.6) (2026-12-13)
 
 
