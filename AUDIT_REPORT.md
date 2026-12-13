@@ -29,7 +29,7 @@ terbukti dan sudah dibantah** — lihat C5 untuk bukti dari sistem yang berjalan
 Produksi menyuntikkan environment lewat `bws-exec`, bukan `.env`.
 
 Temuan dikategorikan menjadi **Critical (4 valid, 1 dibantah), High (6 valid, 1
-dibantah), Medium (5 valid, 1 dibantah), Low (4)**. Setiap klaim yang dibantah
+dibantah), Medium (5 valid, 1 dibantah), Low (3 valid, 1 sudah diperbaiki)**. Setiap klaim yang dibantah
 disertai bukti dari sistem yang berjalan, bukan dari pembacaan kode saja.
 
 Yang **dibantah** (bukan bug, tidak ada perubahan kode):
@@ -273,12 +273,20 @@ Sama dengan H1, tetapi sebagai masalah skema mandiri: tidak ada referensial inte
 
 **Rekomendasi:** Gunakan `Uuid` atau acak berkrip untuk suffix nickname cadangan.
 
-#### L2 — Tes detail memerlukan database eksternal, dilewati di CI
+#### L2 — Tes detail memerlukan database eksternal, dilewati di CI — **SUDAH DIPERBAIKI**
 **File:** `tests/analysis_details.rs:14`, `tests/phase3.rs:904`
 
 `GMW_DETAIL_TEST_DATABASE_URL` harus diatur, jika tidak tes dilewati (`eprintln!("Skipped...")`). CI tanpa database PostgreSQL tidak akan menjalankan tes inti ini.
 
-**Rekomendasi:** CI harus menyediakan layanan PostgreSQL (seperti yang dilakukan untuk tes fase 4 via `create_with_schema`) agar semua tes berjalan.
+**Perbaikan:** CI ternyata **sudah** menyediakan PostgreSQL lewat `DATABASE_URL`
+(`deploy.yml:39`); yang hilang hanyalah nama variabel kedua. Tes kini memakai
+`DATABASE_URL` bila `GMW_DETAIL_TEST_DATABASE_URL` tidak diset, dan **gagal** bila
+`CI` diset tanpa database sama sekali — bukan lulus diam-diam. `ensure_schema`
+juga tidak lagi melewati migrasi inkremental ketika `messages` sudah ada, dan
+baseline kini memuat `verdicts.auto_delete_attempts` dari migrasi `0008`.
+
+Terbukti: setelah tidak lagi di-skip, satu tes langsung gagal karena kolom yang
+tidak ada — regresi yang selama ini tersembunyi di balik skip.
 
 #### L3 — Penggunaan `.unwrap()` di jalur produksi (boilerplate)
 **File:** Berikutnya `src/app.rs:33, 35, 82`, `src/config/gmw.rs:96`, `src/support/crypto.rs:68, 102`
