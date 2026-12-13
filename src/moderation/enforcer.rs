@@ -484,8 +484,7 @@ async fn try_reset_nickname(
                 .await
                 && parse_offensive_flag(&resp.text).unwrap_or(false)
             {
-                let suffix = (now_ms() % 90000).abs() + 10000;
-                let random_nick = format!("User{suffix}");
+                let random_nick = fallback_nickname();
                 let _ = GuildId::new(gid)
                     .edit_member(http, UserId::new(uid), EditMember::new().nickname(&random_nick))
                     .await;
@@ -515,6 +514,16 @@ async fn try_reset_nickname(
 /// This write decides whether the enforcer looks at the verdict again: losing
 /// it silently leaves the row claimed, so the next tick re-runs enforcement on
 /// a message that was already handled. Log the failure instead of discarding it.
+/// A replacement nickname for a member whose own nickname was offensive.
+///
+/// The suffix used to be `now_ms() % 90000 + 10000`, which repeats every 90
+/// seconds: two resets in the same window produced the same name, and it could
+/// collide with a member who already had it. A UUID prefix is unique without
+/// asking Discord whether the name is taken.
+fn fallback_nickname() -> String {
+    format!("User{}", &Uuid::new_v4().simple().to_string()[..8])
+}
+
 async fn mark_enforcement_done(msg_id: &str) {
     if let Err(err) = db::query!("UPDATE verdicts SET auto_delete_state = 'done' WHERE message_id = {msg_id}")
         .update()
@@ -582,5 +591,30 @@ async fn record_moderation_action(
     .await
     {
         tracing::warn!(%id, %err, "Failed to broadcast moderation action event");
+    }
+}
+
+#[cfg(test)]
+mod fallback_nickname_tests {
+    use super::fallback_nickname;
+
+    /// The suffix must not repeat across calls made in the same instant. The
+    /// previous time-derived suffix cycled every 90 seconds, so a burst of resets
+    /// could hand two members the same nickname.
+    #[test]
+    fn fallback_nickname_is_unique_across_rapid_calls() {
+        let names: std::collections::HashSet<String> = (0..1000).map(|_| fallback_nickname()).collect();
+        assert_eq!(names.len(), 1000, "nickname suffixes collided");
+    }
+
+    #[test]
+    fn fallback_nickname_keeps_the_expected_shape() {
+        let name = fallback_nickname();
+        assert!(name.starts_with("User"));
+        assert_eq!(
+            name.len(),
+            "User".len() + 8,
+            "suffix length must stay within Discord's limit for a fallback"
+        );
     }
 }

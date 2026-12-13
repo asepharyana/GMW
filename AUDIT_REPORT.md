@@ -266,7 +266,7 @@ Sama dengan H1, tetapi sebagai masalah skema mandiri: tidak ada referensial inte
 
 ### Low
 
-#### L1 — `try_reset_nickname` suffix acak memiliki `.abs()` redundan dan rentan tabrakan
+#### L1 — `try_reset_nickname` suffix acak memiliki `.abs()` redundan dan rentan tabrakan — **SUDAH DIPERBAIKI**
 **File:** `src/moderation/enforcer.rs:475`
 
 `(now_ms() % 90000).abs() + 10000` — `now_ms()` selalu positif untuk epoch modern, `.abs()` tidak diperlukan. Hasil "User10000".."User99999" dapat tabrakan dengan nickname yang sudah ada.
