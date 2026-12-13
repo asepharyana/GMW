@@ -119,13 +119,18 @@ pub async fn run_once(
 
     let now = now_ms();
     let stale_cutoff = now - cfg.auto_delete_flagged_delay_ms.max(STALE_CLAIM_MS) as i64;
-    let _ = db::query!(
+    // A claimed verdict whose claim went stale is otherwise stranded for ever:
+    // it is never picked up again, so the moderation decision is silently lost.
+    if let Err(err) = db::query!(
         "UPDATE verdicts
          SET auto_delete_state = 'pending'
          WHERE auto_delete_state = 'claimed' AND auto_delete_claimed_at < {stale_cutoff}"
     )
     .update()
-    .await;
+    .await
+    {
+        tracing::error!(%err, "Failed to release stale auto-delete claims");
+    }
 
     let not_before = now - cfg.auto_delete_flagged_delay_ms as i64;
     let cooldown_cutoff = now - 900_000;
@@ -266,17 +271,24 @@ pub async fn run_once(
                 NicknameOutcome::Failed { retryable: false } => ("failed", MAX_ATTEMPTS),
                 NicknameOutcome::Failed { retryable: true } => ("failed", attempts + 1),
             };
-            let _ = db::query!(
+            // Losing this transition leaves the verdict claimed, so the next tick
+            // re-runs the same nickname reset against a message it already handled.
+            if let Err(err) = db::query!(
                 "UPDATE verdicts SET auto_delete_state = {next_state}, auto_delete_attempts = {next_attempts}
                  WHERE message_id = {msg_id}"
             )
             .update()
-            .await;
+            .await
+            {
+                tracing::error!(%msg_id, %next_state, %err, "Failed to record nickname enforcement state");
+            }
             continue;
         }
 
         if is_name_implicated(&emsg, &everdict) {
-            let _ = try_reset_nickname(
+            // The outcome already carries failure (`NicknameOutcome::Failed`) and
+            // is recorded in the transition above, so there is no Result to log.
+            try_reset_nickname(
                 cfg,
                 ai,
                 cipher,
@@ -529,7 +541,10 @@ async fn record_moderation_action(
     let executed_at = if status == "executed" { Some(ts) } else { None };
     let enc_reason = cipher.encrypt(reason);
 
-    let _ = db::query!(
+    // A moderation action that was executed but never recorded leaves no audit
+    // trail at all, which is worse than a noisy failure: the operator cannot
+    // tell the action happened. Log loudly rather than dropping it.
+    if let Err(err) = db::query!(
         "INSERT INTO moderation_actions (
             id, message_id, user_id, guild_id, action_type, reason,
             executed_by, status, error, created_at, executed_at,
@@ -543,14 +558,21 @@ async fn record_moderation_action(
          )"
     )
     .insert()
-    .await;
+    .await
+    {
+        tracing::error!(%id, %message_id, %action_type, %status, %err, "Failed to record moderation action");
+    }
 
-    let _ = (ModerationActionExecuted {
-        id,
+    // The action itself already happened; a failed broadcast must not hide it.
+    if let Err(err) = (ModerationActionExecuted {
+        id: id.clone(),
         message_id: Some(message_id.to_string()),
         action_type: action_type.to_string(),
         status: status.to_string(),
     })
     .dispatch()
-    .await;
+    .await
+    {
+        tracing::warn!(%id, %err, "Failed to broadcast moderation action event");
+    }
 }
