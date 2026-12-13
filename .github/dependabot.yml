@@ -22,105 +22,105 @@
 # a lane that is only ever used for version bumps should not drown the queue.
 version: 2
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Asia/Jakarta"
-    labels: ["dependencies"]
-    # Security updates ignore this limit, so a CVE is never queued behind a
-    # backlog of routine bumps.
-    open-pull-requests-limit: 5
-    groups:
-      production:
-        dependency-type: "production"
-      development:
-        dependency-type: "development"
+    - package-ecosystem: 'npm'
+      directory: '/'
+      schedule:
+          interval: 'weekly'
+          day: 'monday'
+          time: '06:00'
+          timezone: 'Asia/Jakarta'
+      labels: ['dependencies']
+      # Security updates ignore this limit, so a CVE is never queued behind a
+      # backlog of routine bumps.
+      open-pull-requests-limit: 5
+      groups:
+          production:
+              dependency-type: 'production'
+          development:
+              dependency-type: 'development'
 
-  # A pnpm/yarn workspace keeps its lockfile at the root, which the npm lane
-  # above already covers. The nested directories below are the ones that hold
-  # their OWN manifest and would otherwise be invisible.
-  - package-ecosystem: "npm"
-    directory: "/apps/tauri"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Asia/Jakarta"
-    labels: ["dependencies"]
-    open-pull-requests-limit: 3
-    groups:
-      production:
-        dependency-type: "production"
-      development:
-        dependency-type: "development"
+    # A pnpm/yarn workspace keeps its lockfile at the root, which the npm lane
+    # above already covers. The nested directories below are the ones that hold
+    # their OWN manifest and would otherwise be invisible.
+    - package-ecosystem: 'npm'
+      directory: '/apps/tauri'
+      schedule:
+          interval: 'weekly'
+          day: 'monday'
+          time: '06:00'
+          timezone: 'Asia/Jakarta'
+      labels: ['dependencies']
+      open-pull-requests-limit: 3
+      groups:
+          production:
+              dependency-type: 'production'
+          development:
+              dependency-type: 'development'
 
-  # Laravel / Symfony apps. The advisory for `phpunit/phpunit` on
-  # AETHRA-Organizer-Website sat open because no lane declared composer.
-  - package-ecosystem: "composer"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Asia/Jakarta"
-    labels: ["dependencies"]
-    open-pull-requests-limit: 3
-    groups:
-      production:
-        dependency-type: "production"
-      development:
-        dependency-type: "development"
+    # Laravel / Symfony apps. The advisory for `phpunit/phpunit` on
+    # AETHRA-Organizer-Website sat open because no lane declared composer.
+    - package-ecosystem: 'composer'
+      directory: '/'
+      schedule:
+          interval: 'weekly'
+          day: 'monday'
+          time: '06:00'
+          timezone: 'Asia/Jakarta'
+      labels: ['dependencies']
+      open-pull-requests-limit: 3
+      groups:
+          production:
+              dependency-type: 'production'
+          development:
+              dependency-type: 'development'
 
-  # Rust services. `zip` and `glib` advisories on scraper and zeavis-edu were
-  # open for the same reason as the composer one.
-  - package-ecosystem: "cargo"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Asia/Jakarta"
-    labels: ["dependencies"]
-    open-pull-requests-limit: 3
-    groups:
-      production:
-        dependency-type: "production"
-      development:
-        dependency-type: "development"
+    # Rust services. `zip` and `glib` advisories on scraper and zeavis-edu were
+    # open for the same reason as the composer one.
+    - package-ecosystem: 'cargo'
+      directory: '/'
+      schedule:
+          interval: 'weekly'
+          day: 'monday'
+          time: '06:00'
+          timezone: 'Asia/Jakarta'
+      labels: ['dependencies']
+      open-pull-requests-limit: 3
+      groups:
+          production:
+              dependency-type: 'production'
+          development:
+              dependency-type: 'development'
 
-  # Maven. ProjectBP1Teori's mysql-connector alert had no lane either.
-  - package-ecosystem: "maven"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Asia/Jakarta"
-    labels: ["dependencies"]
-    open-pull-requests-limit: 3
+    # Maven. ProjectBP1Teori's mysql-connector alert had no lane either.
+    - package-ecosystem: 'maven'
+      directory: '/'
+      schedule:
+          interval: 'weekly'
+          day: 'monday'
+          time: '06:00'
+          timezone: 'Asia/Jakarta'
+      labels: ['dependencies']
+      open-pull-requests-limit: 3
 
-  # Python. zeavis-edu carries Machine_Learning/requirements.txt.
-  - package-ecosystem: "pip"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Asia/Jakarta"
-    labels: ["dependencies"]
-    open-pull-requests-limit: 3
+    # Python. zeavis-edu carries Machine_Learning/requirements.txt.
+    - package-ecosystem: 'pip'
+      directory: '/'
+      schedule:
+          interval: 'weekly'
+          day: 'monday'
+          time: '06:00'
+          timezone: 'Asia/Jakarta'
+      labels: ['dependencies']
+      open-pull-requests-limit: 3
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Asia/Jakarta"
-    labels: ["dependencies"]
-    groups:
-      actions:
-        dependency-type: "production"
+    - package-ecosystem: 'github-actions'
+      directory: '/'
+      schedule:
+          interval: 'weekly'
+          day: 'monday'
+          time: '06:00'
+          timezone: 'Asia/Jakarta'
+      labels: ['dependencies']
+      groups:
+          actions:
+              dependency-type: 'production'
