@@ -42,6 +42,61 @@ Yang **dibantah** (bukan bug, tidak ada perubahan kode):
 
 ---
 
+## 1b. Verifikasi Ulang dan Perbaikan Sesi Ini (2026-12-13, lanjutan)
+
+Audit workflow multi-dimensi (7 agen pendeteksi + sintesis, 59 temuan) dijalankan
+ulang. Setelah **verifikasi setiap klaim terhadap kode aktual**, sebagian besar
+temuan ternyata **sudah diperbaiki** pada commit sebelumnya (`2020c1f8`,
+`03f81943`, `60949087`) atau **false positive**. Yang terbukti masih nyata
+diperbaiki di sesi ini:
+
+| Temuan | Status verifikasi | Tindakan |
+|---|---|---|
+| **H8** — digest mingguan tidak pernah terkirim pada instalasi baru | **Nyata** — `unwrap_or(now)` membuat selisih 0 `< WEEK_MS`, kembali tanpa mencatat | Diperbaiki: seed timestamp saat pertama terlihat; helper `digest_due()` murni + 3 tes regresi (`src/jobs/monitor.rs`) |
+| **M1** — perbandingan mutation token non-constant-time | **Nyata** — `provided != expected` short-circuit per byte | Diperbaiki: `constant_time_eq()` via `subtle::ConstantTimeEq`, dipakai di `mutation_guard.rs` **dan** `health.rs`; + 3 tes |
+| **M2** — `DATA_ENCRYPTION_KEY` tidak diwajibkan di produksi | **Nyata** — produksi bisa boot sambil menyimpan plaintext | Diperbaiki: fail-closed di produksi seperti `MUTATION_TOKEN`; tes `phase1_2` diperbarui; `.env.example` + README didokumentasikan |
+| **Notifier cursor** — kegagalan broadcast tetap memajukan cursor | **Nyata** — event live hilang permanen saat Reverb down | Diperbaiki: cursor berhenti di baris pertama yang gagal, dicoba ulang tick berikutnya (`src/moderation/notifier.rs`) |
+
+**False positive yang dikonfirmasi dan tidak diubah:**
+
+- **C2 "tidak ada tracing subscriber"** — salah. `laravel-rust` `Application::run`
+  memasang logger lewat `init_logging()` → `tracing::subscriber::set_global_default`
+  (`laravel-rust-0.3.0/src/foundation/console.rs`). Log produksi aktif.
+- **C3 "secrets terkomit di `.env.example`"** — salah. `.env.example` hanya berisi
+  placeholder; `.env` asli **gitignored** (`git check-ignore .env` mengonfirmasi).
+  `git grep "hunterz\|sk-"` tidak menemukan apa pun di file terlacak.
+- **H4 "route API tanpa auth"** — desain terdokumentasi: README menyatakan
+  "Pembacaan bersifat publik"; tulis dilindungi `x-mutation-token`. Bukan bug.
+- **"webserver_port dead config"** — salah. `src/config/server.rs` memetakan
+  `WEBSERVER_PORT`/`WEBSERVER_HOST` ke `SERVER_PORT`/`SERVER_HOST` framework.
+- **"capture swallows attachment errors / partial write"** — salah. Insert
+  attachment memakai `.await?` di dalam transaksi, jadi error me-rollback utuh.
+
+**Sengaja TIDAK diubah** (akan menjadi regresi):
+
+- Menambah guard `AND auto_delete_state = 'claimed'` pada transisi enforcer. Jika
+  peer sudah menandai `failed` sementara delete tick ini sukses, `mark_done`
+  akan terblokir selamanya dan baris retry tanpa henti. Reaper klaim-basi
+  (`claimed` + `claimed_at` basi → `pending`) sudah memulihkan tulisan yang
+  hilang, jadi pola sekarang konvergen dan aman.
+- Mengosongkan default `BOT_EXCLUDED_CHANNEL_IDS`/`AI_SKIP_ANALYSIS_USER_IDS`/
+  `AUTO_DELETE_EXEMPT_ROLE_IDS`. `.env` produksi **tidak** menetapkan nilai ini,
+  jadi default kode-lah yang berlaku; mengosongkannya akan berhenti mengecualikan
+  role admin dan menghapus pesan mereka — perubahan perilaku berbahaya.
+
+**Verifikasi build:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`npm run check`, `npm run types:check`, dan `npm run build` bersih.
+
+**Verifikasi tes:** `cargo test` dijalankan penuh terhadap PostgreSQL 18
+(`postgres:18` di `127.0.0.1:5432`, database `gmw_test`, via `DATABASE_URL`):
+**57 tes lulus, 0 gagal, 0 di-skip** di 8 biner tes — 24 unit + 1
+`analysis_details` + 8 `phase1_2` + 12 `phase3` + 8 `phase4_api` + 1
+`reclaim_attempts` + 3 `retention_cleanup`. Tes yang membutuhkan PostgreSQL
+(`phase4_api`, `analysis_details`, `reclaim_attempts`, `retention_cleanup`)
+benar-benar berjalan, bukan ter-skip.
+
+---
+
 ## 2. Temuan Detail
 
 ### Critical
