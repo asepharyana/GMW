@@ -1,3 +1,10 @@
+## [1.19.10](https://github.com/MythEclipse/GMW/compare/v1.19.9...v1.19.10) (2026-12-13)
+
+
+### Bug Fixes
+
+* **config:** read the usual spellings of a boolean instead of only "true" ([adaee15](https://github.com/MythEclipse/GMW/commit/adaee15b1a7bbdfbf75181f806ea3c88185d5034))
+
 ## [1.19.9](https://github.com/MythEclipse/GMW/compare/v1.19.8...v1.19.9) (2026-12-13)
 
 
