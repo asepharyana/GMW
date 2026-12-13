@@ -1,3 +1,10 @@
+## [1.19.16](https://github.com/MythEclipse/GMW/compare/v1.19.15...v1.19.16) (2026-12-13)
+
+
+### Bug Fixes
+
+* **release:** commit the lockfile the version bump already writes ([3523e94](https://github.com/MythEclipse/GMW/commit/3523e94efc7beff73aa9ff03c496c3ae97bfb80a))
+
 ## [1.19.15](https://github.com/MythEclipse/GMW/compare/v1.19.14...v1.19.15) (2026-12-13)
 
 ## [1.19.14](https://github.com/MythEclipse/GMW/compare/v1.19.13...v1.19.14) (2026-12-13)
