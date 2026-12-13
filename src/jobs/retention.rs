@@ -35,8 +35,26 @@ pub async fn run_retention_cleanup(cfg: &GmwConfig) -> laravel::Result<()> {
                  )"
             )
             .delete()
-            .await
-            .unwrap_or(0);
+            .await?;
+            if deleted < DELETE_BATCH as u64 {
+                break;
+            }
+        }
+
+        // `message_edits` has no foreign key to `messages`, so retention must
+        // clear the children itself. Without this, every edited message leaves
+        // its edit history behind once the message row is pruned.
+        for _ in 0..MAX_BATCHES_PER_TICK {
+            let deleted = db::query!(
+                "DELETE FROM message_edits WHERE id IN (
+                    SELECT e.id FROM message_edits e
+                    WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = e.message_id)
+                       OR e.edited_at < {cutoff}
+                    LIMIT {DELETE_BATCH}
+                 )"
+            )
+            .delete()
+            .await?;
             if deleted < DELETE_BATCH as u64 {
                 break;
             }
