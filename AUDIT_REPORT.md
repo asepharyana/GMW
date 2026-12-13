@@ -110,7 +110,7 @@ sejak awal.)
 
 **Rekomendasi:** Tambahkan `FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE` pada `message_edits`, atau jalankan cleanup `message_edits` dalam retention.
 
-#### H2 — Perhitungan `attempts` tidak konsisten antara `claim_messages` dan `reclaim_expired_claims`
+#### H2 — Perhitungan `attempts` tidak konsisten antara `claim_messages` dan `reclaim_expired_claims` — **SUDAH DIPERBAIKI**
 **File:** `src/moderation/worker.rs:168-198` dan `database/sql/0000_baseline.sql` (fungsi `claim_messages`)
 
 `claim_messages` melakukan `attempts = m.attempts + 1` setiap kali claim (termasuk re-claim setelah lease habis), sehingga setiap kematian worker mempercepat pesan menuju status `"dead"`. Namun `reclaim_expired_claims` **tidak** menambah `attempts`. Dua mekanisme reclamasi yang berjalan bersamaan (manual INSERT `analysis_attempts` dengan outcome `'abandoned'` di baris 168-191, dan fungsi SQL di baris 193) juga redundan.
@@ -155,7 +155,7 @@ ID channel, pengguna, dan role ini spesifik untuk satu guild. Sebagai default, m
 
 **Rekomendasi:** Ubah default menjadi kosong (`""`), dokumentasikan di `.env.example` bahwa nilai ini harus diisi per deployment.
 
-#### H6 — Endpoint `/discord/status` publik, mengekspos internals gateway
+#### H6 — Endpoint `/discord/status` publik, mengekspos internals gateway — **SUDAH DIPERBAIKI**
 **File:** `src/routes/api.rs:9`, `src/http/handlers/health.rs:71-73`
 
 Route terdaftar di bawah `.api(...)` tanpa middleware autentikasi. Mengembalikan `GatewayStatusSnapshot` lengkap (ID guild yang dipantau, status cache, waktu putus, kode disconnect, dsb).
@@ -164,7 +164,7 @@ Route terdaftar di bawah `.api(...)` tanpa middleware autentikasi. Mengembalikan
 
 **Rekomendasi:** Tambahkan autentikasi (mutation token atau session) pada endpoint ini, atau batasi hanya ke jaringan internal.
 
-#### H7 — Enforcer mencoba reset nickname meski pesan sudah dihapus
+#### H7 — Enforcer mencoba reset nickname meski pesan sudah dihapus — **TIDAK TERBUKTI (dibantah)**
 **File:** `src/moderation/enforcer.rs:278-300`
 
 Pemeriksaan `deleted_at.is_some()` (baris 297) ditempatkan **setelah** percobaan `try_reset_nickname` (baris 278-295). Jika pesan sudah terhapus, panggilan API Discord untuk reset nickname masih dilakukan (lebih lanjut memanggil LLM untuk verifikasi username di baris 463-483).
@@ -172,6 +172,23 @@ Pemeriksaan `deleted_at.is_some()` (baris 297) ditempatkan **setelah** percobaan
 **Skenario kegagalan:** Pesan sudah dihapus → tetap panggil Discord API + LLM untuk reset nickname yang tidak diperlukan → boros kuota dan rate limit.
 
 **Rekomendasi:** Pindahkan `deleted_at.is_some()` ke sebelum logika nickname.
+
+**Bantahan (diverifikasi):** ini perilaku yang disengaja, bukan bug. Kueri kandidat
+di `enforcer.rs:139-147` secara eksplisit memilih ulang pesan yang sudah dihapus
+**hanya** ketika kategorinya `offensive_nickname`/`offensive_username`:
+
+```sql
+OR (m.deleted_at IS NOT NULL AND v.categories && ARRAY['offensive_nickname','offensive_username']::text[])
+```
+
+Pesan yang dihapus karena pelanggaran nickname tetap meninggalkan pelanggaran pada
+**nickname pengguna**, yang tidak ikut hilang bersama pesannya. Karena itu reset
+nickname harus tetap berjalan; `deleted_at.is_some()` setelahnya hanya
+menghentikan jalur hapus-pesan, yang memang tidak ada lagi gunanya. Memindahkan
+pemeriksaan itu ke atas akan membiarkan nickname yang melanggar tidak pernah
+direset — regresi, bukan perbaikan.
+
+**Status: bukan bug.** Tidak ada perubahan kode.
 
 ---
 
