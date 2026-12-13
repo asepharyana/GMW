@@ -8,6 +8,9 @@ node_modules
 # `dist-verify/` produced 121 errors and turned `moon run :lint` red.
 apps/backend/dist*/
 apps/frontend/dist/
+# `tsc --incremental` writes this beside the tsconfig. It is build output, and
+# with `vcs.useIgnoreFile` biome would otherwise lint it as source.
+*.tsbuildinfo
 public/app/
 .muxer-queue.**
 .claude/
