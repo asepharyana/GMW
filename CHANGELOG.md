@@ -1,3 +1,13 @@
+## [1.19.17](https://github.com/MythEclipse/GMW/compare/v1.19.16...v1.19.17) (2026-12-13)
+
+
+### Bug Fixes
+
+* **config:** refuse to boot in production without DATA_ENCRYPTION_KEY ([8e3c580](https://github.com/MythEclipse/GMW/commit/8e3c580229124192877b1e2fec413bce32235c28))
+* **jobs:** send the weekly digest on a fresh install ([d437222](https://github.com/MythEclipse/GMW/commit/d43722256c8420029e0c716c7d6f7d8ad9c93747))
+* **notifier:** retry a verdict broadcast instead of dropping it ([43d026f](https://github.com/MythEclipse/GMW/commit/43d026f66d68470b940fc2c4d179d817c1d6c7a8))
+* **security:** compare the mutation token in constant time ([829c41b](https://github.com/MythEclipse/GMW/commit/829c41be85c05cafe35cb39b6c1a5a829622ba57))
+
 ## [1.19.16](https://github.com/MythEclipse/GMW/compare/v1.19.15...v1.19.16) (2026-12-13)
 
 
