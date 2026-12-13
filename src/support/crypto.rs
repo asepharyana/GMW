@@ -1,4 +1,5 @@
-use aes_gcm::aead::{Aead, KeyInit, OsRng, rand_core::RngCore};
+use aes_gcm::aead::consts::U12;
+use aes_gcm::aead::{Aead, Generate, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -66,10 +67,11 @@ impl DataCipher {
             return plaintext.to_string();
         }
         let cipher = Aes256Gcm::new_from_slice(key_bytes).expect("32-byte key");
-        let mut nonce_bytes = [0u8; NONCE_LEN];
-        OsRng.fill_bytes(&mut nonce_bytes);
-        let nonce = Nonce::from_slice(&nonce_bytes);
-        match cipher.encrypt(nonce, plaintext.as_bytes()) {
+        // 0.11 generates random bytes through `Generate`; the wire format stays
+        // nonce(12) || ciphertext, so data written by 0.10 still decrypts.
+        let nonce_bytes: [u8; NONCE_LEN] = Generate::generate();
+        let nonce = Nonce::<U12>::try_from(nonce_bytes.as_slice()).expect("12-byte nonce");
+        match cipher.encrypt(&nonce, plaintext.as_bytes()) {
             Ok(ct) => {
                 let mut combined = Vec::with_capacity(NONCE_LEN + ct.len());
                 combined.extend_from_slice(&nonce_bytes);
@@ -99,8 +101,12 @@ impl DataCipher {
             return "[encrypted]".to_string();
         }
         let (nonce_bytes, ct) = raw.split_at(NONCE_LEN);
+        let Ok(nonce) = Nonce::<U12>::try_from(nonce_bytes) else {
+            tracing::warn!("Encrypted field has a malformed nonce");
+            return "[encrypted]".to_string();
+        };
         let cipher = Aes256Gcm::new_from_slice(key_bytes).expect("32-byte key");
-        match cipher.decrypt(Nonce::from_slice(nonce_bytes), ct) {
+        match cipher.decrypt(&nonce, ct) {
             Ok(pt) => String::from_utf8(pt).unwrap_or_else(|_| "[encrypted]".to_string()),
             Err(err) => {
                 tracing::warn!(%err, "AES-256-GCM decryption failed");
@@ -411,4 +417,69 @@ pub async fn run_encryption_backfill(cipher: DataCipher) {
         total_summaries,
         "AES-256-GCM encryption backfill completed"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY_HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+    fn cipher() -> DataCipher {
+        DataCipher::from_env_str(Some(KEY_HEX)).expect("valid 32-byte key")
+    }
+
+    #[test]
+    fn round_trip_preserves_plaintext() {
+        let c = cipher();
+        for msg in ["", "halo dunia", "emoji 🎉 and ünïcode", &"x".repeat(4096)] {
+            let stored = c.encrypt(msg);
+            assert_eq!(c.decrypt(&stored), msg, "round trip failed for {msg:?}");
+        }
+    }
+
+    #[test]
+    fn empty_and_already_prefixed_are_left_alone() {
+        let c = cipher();
+        assert_eq!(c.encrypt(""), "");
+        let once = c.encrypt("secret");
+        assert_eq!(c.encrypt(&once), once, "must not double-encrypt");
+    }
+
+    #[test]
+    fn wire_format_is_nonce_then_ciphertext() {
+        let c = cipher();
+        let stored = c.encrypt("payload");
+        let raw = STANDARD.decode(stored.strip_prefix(ENC_PREFIX).unwrap()).unwrap();
+        // 12-byte nonce + 7 bytes ciphertext + 16-byte GCM tag
+        assert_eq!(raw.len(), NONCE_LEN + "payload".len() + 16);
+    }
+
+    /// Ciphertext written by aes-gcm 0.10 must still decrypt after the 0.11
+    /// upgrade, or every stored message body becomes `[encrypted]`.
+    ///
+    /// The vector is real output from aes-gcm 0.10.3 (nonce 01..0c, key 00..1f),
+    /// not a shape stand-in: it is the only way to prove the wire format did not
+    /// change underneath the upgrade.
+    #[test]
+    fn decrypts_ciphertext_from_the_previous_version() {
+        let c = cipher();
+        let legacy = "enc:v1:AQIDBAUGBwgJCgsMaY89tI/t0PYt2w8ocXfKTjAsjN6nQ2H1vBQHSwZ7pnHYVcmHWpjCSg==";
+        assert_eq!(c.decrypt(legacy), "legacy payload from 0.10");
+    }
+
+    #[test]
+    fn wrong_key_does_not_yield_plaintext() {
+        let a = cipher();
+        let stored = a.encrypt("classified");
+        let other =
+            DataCipher::from_env_str(Some("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")).unwrap();
+        assert_eq!(other.decrypt(&stored), "[encrypted]");
+    }
+
+    #[test]
+    fn disabled_cipher_marks_values_as_encrypted() {
+        let c = DataCipher::disabled();
+        assert_eq!(c.decrypt("enc:v1:whatever"), "[encrypted]");
+    }
 }
