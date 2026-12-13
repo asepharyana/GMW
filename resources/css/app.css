@@ -1245,6 +1245,12 @@ a.ranking-row:hover {
     font-size: 10px;
     color: var(--muted);
 }
+.pagination-note {
+    color: var(--warning);
+    max-width: 42ch;
+    text-align: center;
+    line-height: 1.5;
+}
 .load-more {
     width: 100%;
     min-height: 37px;

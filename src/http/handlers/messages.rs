@@ -8,6 +8,11 @@ use crate::support::crypto::DataCipher;
 use crate::support::cursor::{decode_cursor, encode_cursor};
 use crate::support::public_error::public_error_summary;
 
+/// Rows scanned for a search when the content is encrypted: the term can only be
+/// matched after decryption, so a fixed window is fetched and filtered in memory.
+/// The window size is reported back to the caller when it is exhausted.
+const SEARCH_SCAN_LIMIT: i64 = 500;
+
 #[laravel::query]
 pub struct ChannelsQuery {
     #[serde(rename = "guildId")]
@@ -111,7 +116,7 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
         format!("%{search_str}%")
     };
     let fetch_limit = if !search_str.is_empty() && cipher.is_enabled() {
-        500
+        SEARCH_SCAN_LIMIT
     } else {
         limit + 1
     };
@@ -140,6 +145,7 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
     .select()
     .await?;
 
+    let fetched_rows = rows.len();
     let mut items: Vec<Value> = rows
         .into_iter()
         .filter_map(|r| {
@@ -197,9 +203,19 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
         .collect();
 
     let has_more = items.len() > limit as usize;
+    let matched_rows = items.len();
     if has_more {
         items.truncate(limit as usize);
     }
+
+    // With encryption on, the search runs after decryption over a fixed window of
+    // rows. Report truncation only when the window was exhausted *and* it was
+    // still full of matches: a narrow term that matched once inside a full window
+    // has a complete result, and flagging it would be a false alarm.
+    let search_truncated = !search_str.is_empty()
+        && cipher.is_enabled()
+        && fetched_rows >= SEARCH_SCAN_LIMIT as usize
+        && matched_rows >= SEARCH_SCAN_LIMIT as usize;
 
     let next_cursor = if has_more {
         items.last().and_then(|last| {
@@ -214,6 +230,8 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
     Ok(json!({
         "items": items,
         "nextCursor": next_cursor,
+        "searchTruncated": search_truncated,
+        "searchScanLimit": SEARCH_SCAN_LIMIT,
     }))
 }
 

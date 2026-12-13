@@ -27,7 +27,12 @@ interface MessageItem {
 
 interface MessagesProps {
     channels: Array<{ id: string; name: string; messageCount: number }>;
-    messages: { items: MessageItem[]; nextCursor: string | null };
+    messages: {
+        items: MessageItem[];
+        nextCursor: string | null;
+        searchTruncated?: boolean;
+        searchScanLimit?: number;
+    };
 }
 
 type MessageFilters = { channel: string; search: string };
@@ -63,6 +68,8 @@ export default function Messages({ channels, messages }: MessagesProps) {
     const initialQuery = new URLSearchParams(urlQuery);
     const [items, setItems] = useState(messages.items);
     const [nextCursor, setNextCursor] = useState(messages.nextCursor);
+    const [searchTruncated, setSearchTruncated] = useState(Boolean(messages.searchTruncated));
+    const [searchScanLimit, setSearchScanLimit] = useState(messages.searchScanLimit ?? 0);
     const [channelId, setChannelId] = useState(initialQuery.get('channelId') ?? '');
     const [search, setSearch] = useState(initialQuery.get('search') ?? '');
     const [applied, setApplied] = useState<MessageFilters>({ channel: '', search: '' });
@@ -115,7 +122,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
             if (filters.search) params.set('search', filters.search);
             if (cursor) params.set('cursor', cursor);
             const response = await fetch(`/api/v1/messages?${params}`, { signal: controller.signal });
-            if (!response.ok) throw new Error('Messages could not be loaded. Please try again.');
+            if (!response.ok) throw new Error('Pesan tidak dapat dimuat. Coba lagi.');
             const data = (await response.json()) as MessagesProps['messages'];
             if (request !== requestNumber.current) return;
             setItems((previous) =>
@@ -124,6 +131,8 @@ export default function Messages({ channels, messages }: MessagesProps) {
                     : data.items,
             );
             setNextCursor(data.nextCursor);
+            setSearchTruncated(Boolean(data.searchTruncated));
+            setSearchScanLimit(data.searchScanLimit ?? 0);
             setApplied(filters);
             displayedFiltersRef.current = filters;
             hasOlderPages.current = Boolean(cursor);
@@ -232,10 +241,10 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                 <Search size={16} aria-hidden />
                                 <input
                                     type="search"
-                                    aria-label="Search message content"
+                                    aria-label="Cari isi pesan"
                                     value={search}
                                     onChange={(event) => setSearch(event.target.value)}
-                                    placeholder="Search message content…"
+                                    placeholder="Cari isi pesan…"
                                 />
                             </div>
                             <button type="submit" className="button button-primary">
@@ -247,7 +256,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                             <button
                                 type="button"
                                 className="icon-button filter-reset"
-                                aria-label="Clear filters"
+                                aria-label="Hapus filter"
                                 onClick={() => {
                                     setChannelId('');
                                     setSearch('');
@@ -260,13 +269,13 @@ export default function Messages({ channels, messages }: MessagesProps) {
                     </div>
                     <div className="records-toolbar">
                         <span>
-                            {formatNumber(items.length)} messages loaded
+                            {formatNumber(items.length)} pesan dimuat
                             {applied.channel
-                                ? ` in #${channelNames.get(applied.channel) ?? applied.channel}`
-                                : ' across all channels'}
-                            {applied.search ? ` matching “${applied.search}”` : ''}
+                                ? ` di #${channelNames.get(applied.channel) ?? applied.channel}`
+                                : ' di semua kanal'}
+                            {applied.search ? ` yang cocok dengan “${applied.search}”` : ''}
                             {loading && selectedFiltersDiffer
-                                ? ' · Loading selected filters; showing previous results'
+                                ? ' · Memuat filter yang dipilih; menampilkan hasil sebelumnya'
                                 : ''}
                         </span>
                         <span>
@@ -382,16 +391,22 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                 </h3>
                                 <p>
                                     {filtered
-                                        ? 'Try another channel or a different search phrase.'
-                                        : 'Captured guild messages will appear here as they arrive.'}
+                                        ? 'Coba kanal lain atau kata pencarian yang berbeda.'
+                                        : 'Pesan guild yang tertangkap akan muncul di sini.'}
                                 </p>
                             </div>
                         )}
                     </div>
                     <div className="pagination-footer">
                         <span>
-                            {loading ? 'Updating the archive…' : `Showing ${formatNumber(items.length)} records`}
+                            {loading ? 'Memperbarui arsip…' : `Menampilkan ${formatNumber(items.length)} catatan`}
                         </span>
+                        {searchTruncated && (
+                            <span className="pagination-note">
+                                Pencarian diperiksa pada {formatNumber(searchScanLimit)} pesan terbaru; hasil yang lebih
+                                lama tidak ikut ditelusuri.
+                            </span>
+                        )}
                         {nextCursor ? (
                             <button
                                 type="button"
@@ -404,7 +419,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                             </button>
                         ) : (
                             <span className="record-meta">
-                                {items.length > 0 ? 'You’re all caught up' : 'Waiting for messages'}
+                                {items.length > 0 ? 'Semua sudah termuat' : 'Menunggu pesan'}
                             </span>
                         )}
                     </div>
