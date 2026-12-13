@@ -1,7 +1,10 @@
 import { ChevronDown, FileSearch, RefreshCw } from 'lucide-react';
 import { useEchoPublic } from '@laravel/echo-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { formatDateTime, formatNumber } from '@/lib/format';
+import { useFormatters } from '@/lib/format';
+import type { MessageKey } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/provider';
+import { actionLabel } from '@/lib/verdicts';
 
 interface AnalysisSummaryProps {
     messageId: string;
@@ -56,54 +59,48 @@ interface MessageAnalysis {
     actions: EnforcementAction[];
 }
 
-export function actionLabel(action: string | null | undefined) {
-    switch (action) {
-        case 'clean':
-            return 'Tidak ada tindakan moderasi';
-        case 'delete_message':
-            return 'Hapus pesan';
-        case 'reset_nickname':
-            return 'Reset nickname';
-        default:
-            return action?.replaceAll('_', ' ') || 'Belum ada rekomendasi tindakan';
-    }
+/** The known attempt and action outcomes; anything else is shown with underscores removed. */
+const OUTCOMES: Record<string, MessageKey> = {
+    success: 'outcome.success',
+    llm_error: 'outcome.llm_error',
+    parse_error: 'outcome.parse_error',
+    abandoned: 'outcome.abandoned',
+    duplicate: 'outcome.duplicate',
+    executed: 'outcome.executed',
+    pending: 'outcome.pending',
+    failed: 'outcome.failed',
+    skipped: 'outcome.skipped',
+};
+
+function outcomeLabel(t: ReturnType<typeof useI18n>['t'], outcome: string): string {
+    const key = OUTCOMES[outcome];
+    return key ? t(key) : outcome.replaceAll('_', ' ');
 }
 
-function outcomeLabel(outcome: string) {
-    const labels: Record<string, string> = {
-        success: 'Analisis selesai',
-        llm_error: 'Layanan AI gagal merespons',
-        parse_error: 'Hasil AI tidak valid',
-        abandoned: 'Proses terhenti',
-        duplicate: 'Percobaan duplikat',
-        executed: 'Berhasil dijalankan',
-        pending: 'Menunggu eksekusi',
-        failed: 'Eksekusi gagal',
-        skipped: 'Tindakan dilewati',
-    };
-    return labels[outcome] || outcome.replaceAll('_', ' ');
-}
-
-function analysisState(status: string | null, aiStatus?: string | null) {
-    if (status === 'error')
-        return 'Analisis belum menghasilkan keputusan yang valid. Lihat detail proses untuk mengetahui kegagalan yang tercatat.';
-    if (status)
-        return 'Alasan belum tercatat untuk keputusan ini. Nilai keyakinan tidak dapat menggantikan penjelasan keputusan.';
+/**
+ * Why a record has no reason yet.
+ *
+ * The status wins over the AI status: a recorded `error` verdict is a final
+ * failure, while a null verdict means the analysis has not produced anything.
+ */
+function analysisStateKey(status: string | null, aiStatus?: string | null): MessageKey {
+    if (status === 'error') return 'analysisState.error';
+    if (status) return 'analysisState.noReason';
     switch (aiStatus) {
         case 'pending':
-            return 'Pesan masih dalam antrean. Belum ada hasil atau alasan keputusan dari AI.';
+            return 'analysisState.pending';
         case 'claimed':
-            return 'Pesan sedang dianalisis. Hasil dan alasan akan tersedia setelah proses selesai.';
+            return 'analysisState.claimed';
         case 'retry_wait':
-            return 'Analisis menunggu percobaan ulang. Belum ada keputusan final; detail proses memuat kegagalan yang tercatat.';
+            return 'analysisState.retry_wait';
         case 'dead':
-            return 'Analisis belum berhasil dan masuk pemulihan otomatis. Belum ada keputusan final.';
+            return 'analysisState.dead';
         case 'skipped':
-            return 'Pesan tidak diproses lebih lanjut. Belum ada alasan keputusan AI yang tercatat.';
+            return 'analysisState.skipped';
         case 'analyzed':
-            return 'Proses ditandai selesai, tetapi keputusan dan alasannya belum tersedia pada catatan ini.';
+            return 'analysisState.analyzed';
         default:
-            return 'Belum ada analisis yang tercatat untuk pesan ini.';
+            return 'analysisState.none';
     }
 }
 
@@ -117,6 +114,8 @@ export function AnalysisSummary({
     action,
     aiStatus,
 }: AnalysisSummaryProps) {
+    const { t } = useI18n();
+    const { formatDateTime, formatNumber } = useFormatters();
     const [open, setOpen] = useState(false);
     const [details, setDetails] = useState<MessageAnalysis | null>(null);
     const [loading, setLoading] = useState(false);
@@ -138,22 +137,19 @@ export function AnalysisSummary({
                 signal: controller.signal,
             });
             if (!response.ok)
-                throw new Error(
-                    response.status === 404
-                        ? 'Detail pesan tidak tersedia atau sudah tidak tersimpan.'
-                        : 'Detail analisis belum dapat dimuat. Coba lagi.',
-                );
+                throw new Error(response.status === 404 ? t('analysis.notFound') : t('analysis.loadFailed'));
             const data = (await response.json()) as MessageAnalysis;
             if (!controller.signal.aborted) setDetails(data);
         } catch (cause) {
             if (!controller.signal.aborted)
-                setError(cause instanceof Error ? cause.message : 'Detail analisis belum dapat dimuat.');
+                setError(cause instanceof Error ? cause.message : t('analysis.loadFailedDefault'));
         } finally {
             if (!controller.signal.aborted) setLoading(false);
         }
     }
 
     // An open receipt follows the refreshed record; closed receipts never fetch in the background.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the props are the refresh trigger, not values read here.
     useEffect(() => {
         setDetails(null);
         if (expandedRef.current) void loadDetails();
@@ -190,6 +186,7 @@ export function AnalysisSummary({
     const evidence = details?.verdict_evidence ?? [];
     const attempts = details?.analysis_attempts ?? [];
     const actions = details?.actions ?? [];
+    const stateExplanation = t(analysisStateKey(currentStatus, currentAiStatus));
 
     function toggleDetails() {
         const next = !open;
@@ -201,61 +198,60 @@ export function AnalysisSummary({
     return (
         <section
             className={`analysis-receipt ${currentStatus === 'error' ? 'analysis-receipt-error' : ''}`}
-            aria-label="Penjelasan analisis"
+            aria-label={t('analysis.aria')}
         >
             <div className="analysis-reason">
                 <div className="analysis-section-label">
                     <FileSearch size={14} />
                     <strong>
                         {previousDecision
-                            ? 'Alasan keputusan sebelumnya'
+                            ? t('analysis.reasonPrevious')
                             : currentStatus
-                              ? 'Alasan keputusan'
-                              : 'Status analisis'}
+                              ? t('analysis.reasonCurrent')
+                              : t('analysis.statusLabel')}
                     </strong>
                     <span className="analysis-source">
                         {recordedReason
-                            ? 'Tercatat dari analisis'
+                            ? t('analysis.sourceRecorded')
                             : recordedAnalysis
-                              ? 'Dari uraian analisis'
-                              : 'Penjelasan belum tersedia'}
+                              ? t('analysis.sourceAnalysis')
+                              : t('analysis.sourceMissing')}
                     </span>
                 </div>
                 {previousDecision && (
-                    <p className="analysis-previous-note">
-                        Keputusan ini berasal dari analisis sebelumnya. {analysisState(null, currentAiStatus)} Alasan
-                        dan keyakinan di bawah belum berlaku sebagai hasil pemeriksaan terbaru.
-                    </p>
+                    <p className="analysis-previous-note">{t('analysis.previousNote', { state: stateExplanation })}</p>
                 )}
-                <p>{recordedReason || recordedAnalysis || analysisState(currentStatus, currentAiStatus)}</p>
+                <p>{recordedReason || recordedAnalysis || stateExplanation}</p>
             </div>
             <div className="analysis-facts">
                 <div>
-                    <span>Kategori</span>
+                    <span>{t('analysis.categories')}</span>
                     <strong>
                         {currentCategories.length
                             ? currentCategories.map((category) => category.replaceAll('_', ' ')).join(', ')
                             : currentStatus === 'clean'
-                              ? 'Tidak ada kategori pelanggaran tercatat'
-                              : 'Belum tercatat'}
+                              ? t('analysis.categoriesNone')
+                              : t('analysis.categoriesUnrecorded')}
                     </strong>
                 </div>
                 <div>
-                    <span>{previousDecision ? 'Rekomendasi sebelumnya' : 'Rekomendasi AI'}</span>
+                    <span>
+                        {previousDecision ? t('analysis.recommendationPrevious') : t('analysis.recommendation')}
+                    </span>
                     <strong>
                         {currentStatus === 'error'
-                            ? 'Belum ada rekomendasi valid'
+                            ? t('analysis.recommendationInvalid')
                             : currentStatus
-                              ? actionLabel(currentAction)
-                              : 'Menunggu hasil analisis'}
+                              ? actionLabel(t, currentAction)
+                              : t('analysis.recommendationWaiting')}
                     </strong>
                 </div>
             </div>
             {hasConfidence && (
                 <p className="analysis-confidence">
-                    {previousDecision ? 'Keyakinan analisis sebelumnya' : 'Keyakinan model'}{' '}
-                    <strong>{Math.round(Math.min(1, Math.max(0, currentConfidence)) * 100)}%</strong> · Perkiraan model,
-                    bukan bukti pelanggaran atau jaminan kebenaran.
+                    {previousDecision ? t('analysis.confidencePrevious') : t('analysis.confidence')}{' '}
+                    <strong>{Math.round(Math.min(1, Math.max(0, currentConfidence)) * 100)}%</strong>{' '}
+                    {t('analysis.confidenceNote')}
                 </p>
             )}
             <button
@@ -265,32 +261,32 @@ export function AnalysisSummary({
                 aria-controls={regionId}
                 onClick={toggleDetails}
             >
-                <span>{open ? 'Tutup detail' : 'Lihat bukti & riwayat proses'}</span>
+                <span>{open ? t('analysis.closeDetails') : t('analysis.openDetails')}</span>
                 <ChevronDown size={15} className={open ? 'analysis-chevron-open' : ''} />
             </button>
             {open && (
                 <div id={regionId} className="analysis-details" aria-busy={loading}>
                     {loading && (
                         <p className="analysis-detail-loading" role="status">
-                            <RefreshCw size={13} className="animate-spin" /> Memuat catatan analisis…
+                            <RefreshCw size={13} className="animate-spin" /> {t('analysis.loading')}
                         </p>
                     )}
                     {error && (
                         <div className="analysis-detail-error" role="alert">
                             <p>{error}</p>
                             <button type="button" className="text-button" onClick={() => void loadDetails()}>
-                                Coba lagi
+                                {t('common.retry')}
                             </button>
                         </div>
                     )}
                     {details && (
                         <>
                             <div className="analysis-detail-section">
-                                <h4>Uraian analisis</h4>
-                                <p>{recordedAnalysis || 'Uraian analisis tidak tersimpan untuk catatan ini.'}</p>
+                                <h4>{t('analysis.description')}</h4>
+                                <p>{recordedAnalysis || t('analysis.descriptionMissing')}</p>
                             </div>
                             <div className="analysis-detail-section">
-                                <h4>Bukti yang dicatat AI</h4>
+                                <h4>{t('analysis.evidence')}</h4>
                                 {evidence.length > 0 ? (
                                     <ul className="analysis-evidence">
                                         {evidence.map((item, index) => (
@@ -300,66 +296,71 @@ export function AnalysisSummary({
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p>
-                                        Tidak ada kutipan bukti yang tersimpan. Ini bukan bukti bahwa pesan aman atau
-                                        melanggar.
-                                    </p>
+                                    <p>{t('analysis.evidenceNone')}</p>
                                 )}
                             </div>
                             <div className="analysis-detail-section">
-                                <h4>Hasil tindakan bot</h4>
-                                <p className="analysis-detail-note">
-                                    Rekomendasi AI dan tindakan yang benar-benar dijalankan dicatat terpisah.
-                                </p>
+                                <h4>{t('analysis.actions')}</h4>
+                                <p className="analysis-detail-note">{t('analysis.actionsNote')}</p>
                                 {actions.length > 0 ? (
                                     <ol className="analysis-history">
                                         {actions.map((item) => (
                                             <li key={item.id}>
                                                 <div className="analysis-history-title">
-                                                    <strong>{actionLabel(item.action_type)}</strong>
+                                                    <strong>{actionLabel(t, item.action_type)}</strong>
                                                     <span
                                                         className={`badge ${item.status === 'executed' ? 'badge-good' : item.status === 'failed' ? 'badge-danger' : 'badge-neutral'}`}
                                                     >
-                                                        {outcomeLabel(item.status)}
+                                                        {outcomeLabel(t, item.status)}
                                                     </span>
                                                 </div>
                                                 <p>
-                                                    <b>Alasan tindakan:</b>{' '}
-                                                    {item.reason?.trim() || 'Alasan tindakan tidak tersimpan.'}
+                                                    <b>{t('analysis.actionReason')}</b>{' '}
+                                                    {item.reason?.trim() || t('analysis.actionReasonMissing')}
                                                 </p>
                                                 {item.error && (
-                                                    <p className="analysis-error-text">Kendala: {item.error}</p>
+                                                    <p className="analysis-error-text">
+                                                        {t('analysis.problem', { error: item.error })}
+                                                    </p>
                                                 )}
                                                 <small>
-                                                    Dicatat {formatDateTime(item.created_at)}
+                                                    {t('analysis.recordedAt', {
+                                                        time: formatDateTime(item.created_at),
+                                                    })}
                                                     {item.executed_at
-                                                        ? ` · Eksekusi ${formatDateTime(item.executed_at)}`
-                                                        : ' · Waktu eksekusi belum tercatat'}
+                                                        ? t('analysis.executedAt', {
+                                                              time: formatDateTime(item.executed_at),
+                                                          })
+                                                        : t('analysis.executionNotRecorded')}
                                                 </small>
                                             </li>
                                         ))}
                                     </ol>
                                 ) : (
                                     <p>
-                                        Belum ada catatan eksekusi bot untuk pesan ini.
-                                        {details.deleted_at
-                                            ? ' Pesan tercatat telah dihapus, tetapi pelakunya tidak dapat dipastikan dari catatan eksekusi ini.'
-                                            : ''}
+                                        {t('analysis.actionsNone')}
+                                        {details.deleted_at ? t('analysis.actionsDeleted') : ''}
                                     </p>
                                 )}
                             </div>
                             <div className="analysis-detail-section">
-                                <h4>Riwayat percobaan analisis</h4>
+                                <h4>{t('analysis.attempts')}</h4>
                                 {details.last_error && (
-                                    <p className="analysis-error-text">Kendala terakhir: {details.last_error}</p>
+                                    <p className="analysis-error-text">
+                                        {t('analysis.lastError', { error: details.last_error })}
+                                    </p>
                                 )}
                                 {attempts.length > 0 ? (
                                     <ol className="analysis-history">
                                         {attempts.map((attempt, index) => (
                                             <li key={`${attempt.attempt}-${attempt.created_at}-${index}`}>
                                                 <div className="analysis-history-title">
-                                                    <strong>Percobaan {formatNumber(attempt.attempt)}</strong>
-                                                    <span>{outcomeLabel(attempt.outcome)}</span>
+                                                    <strong>
+                                                        {t('analysis.attemptNumber', {
+                                                            count: formatNumber(attempt.attempt),
+                                                        })}
+                                                    </strong>
+                                                    <span>{outcomeLabel(t, attempt.outcome)}</span>
                                                 </div>
                                                 {attempt.error && <p>{attempt.error}</p>}
                                                 <small>
@@ -372,58 +373,55 @@ export function AnalysisSummary({
                                         ))}
                                     </ol>
                                 ) : (
-                                    <p>Riwayat percobaan belum tersimpan untuk pesan ini.</p>
+                                    <p>{t('analysis.attemptsNone')}</p>
                                 )}
                                 {details.next_attempt_at &&
                                 (details.ai_status === 'retry_wait' ||
                                     details.ai_status === 'pending' ||
                                     details.ai_status === 'dead') ? (
                                     <p className="analysis-detail-note">
-                                        Jadwal proses tercatat: {formatDateTime(details.next_attempt_at)}. Waktu
-                                        eksekusi mengikuti antrean dan pemulihan.
+                                        {t('analysis.schedule', { time: formatDateTime(details.next_attempt_at) })}
                                     </p>
                                 ) : null}
-                                <p className="analysis-detail-note">
-                                    Menampilkan maksimal 10 percobaan dan 10 tindakan terbaru.
-                                </p>
+                                <p className="analysis-detail-note">{t('analysis.attemptsLimit')}</p>
                             </div>
                             <details className="analysis-metadata">
-                                <summary>Metadata analisis</summary>
+                                <summary>{t('analysis.metadata')}</summary>
                                 <dl>
                                     <div>
-                                        <dt>ID pesan</dt>
+                                        <dt>{t('analysis.metadataId')}</dt>
                                         <dd>{messageId}</dd>
                                     </div>
                                     <div>
-                                        <dt>Diputuskan</dt>
+                                        <dt>{t('analysis.metadataDecided')}</dt>
                                         <dd>{formatDateTime(details.verdict_created_at)}</dd>
                                     </div>
                                     <div>
-                                        <dt>Model</dt>
-                                        <dd>{details.verdict_model || 'Tidak tercatat'}</dd>
+                                        <dt>{t('analysis.metadataModel')}</dt>
+                                        <dd>{details.verdict_model || t('analysis.unrecorded')}</dd>
                                     </div>
                                     <div>
-                                        <dt>Durasi analisis</dt>
+                                        <dt>{t('analysis.metadataDuration')}</dt>
                                         <dd>
                                             {details.verdict_duration_ms != null
                                                 ? `${formatNumber(details.verdict_duration_ms)} ms`
-                                                : 'Tidak tercatat'}
+                                                : t('analysis.unrecorded')}
                                         </dd>
                                     </div>
                                     <div>
-                                        <dt>Versi kebijakan</dt>
-                                        <dd>{details.verdict_policy_version || 'Tidak tercatat'}</dd>
+                                        <dt>{t('analysis.metadataPolicy')}</dt>
+                                        <dd>{details.verdict_policy_version || t('analysis.unrecorded')}</dd>
                                     </div>
                                     <div>
-                                        <dt>Penanda analisis</dt>
-                                        <dd>{details.verdict_flags?.join(', ') || 'Tidak ada penanda tersimpan'}</dd>
+                                        <dt>{t('analysis.metadataFlags')}</dt>
+                                        <dd>{details.verdict_flags?.join(', ') || t('analysis.noFlags')}</dd>
                                     </div>
                                     <div>
-                                        <dt>Percobaan</dt>
+                                        <dt>{t('analysis.metadataAttempts')}</dt>
                                         <dd>
                                             {details.attempts != null
                                                 ? formatNumber(details.attempts)
-                                                : 'Tidak tercatat'}
+                                                : t('analysis.unrecorded')}
                                         </dd>
                                     </div>
                                 </dl>

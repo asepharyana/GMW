@@ -1,38 +1,42 @@
-export interface INavItem {
+import type { MessageKey } from '@/lib/i18n';
+
+export interface NavItem {
     href: string;
-    label: string;
-    shortLabel: string;
-    description: string;
+    /** Translation keys, resolved at render time so the rail follows the language. */
+    labelKey: MessageKey;
+    descriptionKey: MessageKey;
     order: number;
 }
 
-export const navItems: readonly INavItem[] = [
+export const navItems: readonly NavItem[] = [
     {
         href: '/dashboard',
-        label: 'Ringkasan',
-        shortLabel: 'Ringkasan',
-        description: 'Komunitas dalam satu pandang',
+        labelKey: 'nav.dashboard.label',
+        descriptionKey: 'nav.dashboard.description',
         order: 1,
     },
     {
         href: '/messages',
-        label: 'Pesan',
-        shortLabel: 'Pesan',
-        description: 'Arsip percakapan',
+        labelKey: 'nav.messages.label',
+        descriptionKey: 'nav.messages.description',
         order: 2,
     },
     {
         href: '/moderation',
-        label: 'Moderasi',
-        shortLabel: 'Moderasi',
-        description: 'Keputusan & penegakan',
+        labelKey: 'nav.moderation.label',
+        descriptionKey: 'nav.moderation.description',
         order: 3,
     },
 ] as const;
 
 export const DEFAULT_ROUTE = '/dashboard';
 
-export function activeNavItem(pathname: string): INavItem | null {
-    const normalized = pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+/** Strip the query, hash, and trailing slash so `/messages?x=1` matches `/messages`. */
+export function normalizePath(pathname: string): string {
+    return pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+}
+
+export function activeNavItem(pathname: string): NavItem | null {
+    const normalized = normalizePath(pathname);
     return navItems.find((item) => item.href === normalized) ?? null;
 }

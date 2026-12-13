@@ -1,12 +1,14 @@
 // HERO: the fourteen-day signal plot pairs actual message volume with a quiet verdict ring.
 import { Head, Link, router } from '@inertiajs/react';
 import { useEchoPublic } from '@laravel/echo-react';
-import { ArrowRight, CalendarDays, Hash, MessageSquare, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { ArrowRight, Hash, MessageSquare, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
-import { Shell } from '@/layouts/Shell';
+import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading, StatCard } from '@/components/ui';
+import { useFormatters } from '@/lib/format';
+import { useI18n } from '@/lib/i18n/provider';
 import { useDebouncedCallback } from '@/lib/use-debounced-callback';
-import { formatDateTime, formatNumber } from '@/lib/format';
+import { dashboardStatusBadge } from '@/lib/verdicts';
 
 interface DashboardProps {
     stats: {
@@ -38,12 +40,6 @@ interface RecentDecision {
     content: string;
 }
 
-const dayFormatter = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' });
-
-function dayLabel(day: string) {
-    return dayFormatter.format(new Date(`${day}T12:00:00+07:00`));
-}
-
 /**
  * Round an axis maximum up so its quarters are whole numbers.
  *
@@ -61,6 +57,8 @@ function niceAxisTop(max: number): number {
 }
 
 export default function Dashboard({ stats, activity, leaderboards }: DashboardProps) {
+    const { t, tn } = useI18n();
+    const { formatNumber, formatDateTime, formatDay } = useFormatters();
     const [hovered, setHovered] = useState<string | null>(null);
     const [recentDecisions, setRecentDecisions] = useState<RecentDecision[] | null>(null);
     const [decisionsLoading, setDecisionsLoading] = useState(true);
@@ -107,12 +105,11 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
             setDecisionsError('');
             try {
                 const response = await fetch('/api/v1/moderation/verdicts?limit=5', { signal: controller.signal });
-                if (!response.ok) throw new Error('Keputusan terbaru belum dapat dimuat. Coba lagi.');
+                if (!response.ok) throw new Error(t('dashboard.recentFailed'));
                 const data = (await response.json()) as { items: RecentDecision[] };
                 if (!disposed) setRecentDecisions(data.items);
             } catch (cause) {
-                if (!disposed)
-                    setDecisionsError(cause instanceof Error ? cause.message : 'Keputusan terbaru belum dapat dimuat.');
+                if (!disposed) setDecisionsError(cause instanceof Error ? cause.message : t('dashboard.recentFailed'));
             } finally {
                 inFlight = false;
                 if (!disposed) {
@@ -132,7 +129,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
             controller?.abort();
             refreshDecisionsRef.current = () => {};
         };
-    }, []);
+    }, [t]);
 
     // One coalesced reload for a burst of realtime events; `refreshDecisions`
     // additionally refetches the recent-decision strip.
@@ -148,96 +145,74 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
     useEchoPublic('gmw', 'moderation_action', reloadDashboardAndDecisions);
 
     return (
-        <Shell>
-            <Head title="Ringkasan · GMW" />
+        <>
+            <Head title={t('dashboard.title')} />
             <div className="page-stack">
-                <div className="page-heading">
-                    <div>
-                        <div className="eyebrow">
-                            <span className="eyebrow-line" /> GAMBARAN BESAR
-                        </div>
-                        <h1>
-                            Komunitas, dalam fokus<span className="heading-period">.</span>
-                        </h1>
-                        <p>Ringkasan arsip dan keputusan moderasi, dengan alasan di balik setiap hasil.</p>
-                    </div>
-                    <div className="heading-actions">
-                        <span className="date-label">
-                            <CalendarDays size={15} /> Ringkasan seluruh waktu
-                        </span>
-                        <Link href="/moderation" className="button button-primary">
-                            Buka moderasi <ArrowRight size={15} />
-                        </Link>
-                    </div>
-                </div>
+                <PageHeading
+                    eyebrow={t('dashboard.eyebrow')}
+                    title={t('dashboard.heading')}
+                    intro={t('dashboard.intro')}
+                    actions={
+                        <>
+                            <AllTimeLabel>{t('dashboard.allTime')}</AllTimeLabel>
+                            <Link href="/moderation" className="button button-primary">
+                                {t('dashboard.openModeration')} <ArrowRight size={15} />
+                            </Link>
+                        </>
+                    }
+                />
 
                 <div className="stats-grid">
-                    {[
-                        {
-                            label: 'Pesan di arsip',
-                            value: stats.totalMessages,
-                            icon: MessageSquare,
-                            note: 'Seluruh waktu · pesan belum dihapus',
-                            className: '',
-                        },
-                        {
-                            label: 'Member aktif',
-                            value: stats.activeUsers,
-                            icon: Users,
-                            note: 'Seluruh waktu · member dalam arsip',
-                            className: '',
-                        },
-                        {
-                            label: 'Channel aktif',
-                            value: stats.activeChannels,
-                            icon: Hash,
-                            note: 'Seluruh waktu · channel dalam arsip',
-                            className: '',
-                        },
-                        {
-                            label: 'Hasil butuh tindakan',
-                            value: stats.deletedVerdicts,
-                            icon: Trash2,
-                            note: 'Status deleted · bukan jumlah eksekusi bot',
-                            className: 'stat-tone-danger',
-                        },
-                    ].map((stat) => (
-                        <section key={stat.label} className={`stat-card ${stat.className}`}>
-                            <div className="stat-topline">
-                                <span className="stat-label">{stat.label}</span>
-                                <span className="stat-icon">
-                                    <stat.icon size={17} />
-                                </span>
-                            </div>
-                            <div className="stat-value">{formatNumber(stat.value)}</div>
-                            <div className="stat-note">{stat.note}</div>
-                        </section>
-                    ))}
+                    <StatCard
+                        label={t('dashboard.statMessages')}
+                        value={formatNumber(stats.totalMessages)}
+                        note={t('dashboard.statMessagesNote')}
+                        icon={MessageSquare}
+                    />
+                    <StatCard
+                        label={t('dashboard.statMembers')}
+                        value={formatNumber(stats.activeUsers)}
+                        note={t('dashboard.statMembersNote')}
+                        icon={Users}
+                    />
+                    <StatCard
+                        label={t('dashboard.statChannels')}
+                        value={formatNumber(stats.activeChannels)}
+                        note={t('dashboard.statChannelsNote')}
+                        icon={Hash}
+                    />
+                    <StatCard
+                        label={t('dashboard.statFlagged')}
+                        value={formatNumber(stats.deletedVerdicts)}
+                        note={t('dashboard.statFlaggedNote')}
+                        icon={Trash2}
+                        tone="danger"
+                    />
                 </div>
 
                 <div className="overview-charts">
                     <section className="panel activity-panel">
-                        <div className="panel-heading">
-                            <div>
-                                <div className="panel-kicker">DENYUT KOMUNITAS</div>
-                                <h2 className="panel-title">Aktivitas pesan</h2>
-                            </div>
-                            <span className="chart-legend">
-                                <span /> Pesan
-                            </span>
-                        </div>
+                        <PanelHeading
+                            kicker={t('dashboard.activityKicker')}
+                            title={t('dashboard.activityTitle')}
+                            aside={
+                                <span className="chart-legend">
+                                    <span /> {t('dashboard.activityLegend')}
+                                </span>
+                            }
+                        />
                         <div className="activity-summary">
                             <strong>{formatNumber(totalActivity)}</strong>
-                            <span>pesan dalam 14 hari terakhir · belum dihapus</span>
+                            <span>{tn('dashboard.activitySummary', totalActivity)}</span>
                             {selected && (
                                 <div className="chart-selection">
-                                    {dayLabel(selected.day)} <b>{formatNumber(selected.count)}</b>
+                                    {formatDay(selected.day)} <b>{formatNumber(selected.count)}</b>
                                 </div>
                             )}
                         </div>
                         <div
                             className={`activity-chart ${days.length === 0 ? 'activity-chart-empty' : ''}`}
-                            aria-label="Jumlah pesan harian yang belum dihapus selama 14 hari terakhir"
+                            aria-label={t('dashboard.activityAria')}
                         >
                             <div className="chart-y-axis">
                                 {yTicks.map((value, index) => (
@@ -248,7 +223,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             </div>
                             <div className="chart-plot">
                                 {days.length === 0 && (
-                                    <div className="chart-no-data">Belum ada aktivitas pada periode ini.</div>
+                                    <div className="chart-no-data">{t('dashboard.activityEmpty')}</div>
                                 )}
                                 <div className="chart-grid" aria-hidden>
                                     {[0, 1, 2, 3, 4].map((line) => (
@@ -270,14 +245,16 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                             onMouseLeave={() => setHovered(null)}
                                             onFocus={() => setHovered(item.day)}
                                             onBlur={() => setHovered(null)}
-                                            aria-label={`${dayLabel(item.day)}: ${formatNumber(item.count)} pesan`}
+                                            aria-label={tn('dashboard.barAria', item.count, {
+                                                day: formatDay(item.day),
+                                            })}
                                         >
                                             <span className="chart-bar" />
                                             <span className="chart-x-label">
                                                 {index === 0 ||
                                                 index === days.length - 1 ||
                                                 (index % 3 === 0 && index < days.length - 2)
-                                                    ? dayLabel(item.day)
+                                                    ? formatDay(item.day)
                                                     : ''}
                                             </span>
                                         </button>
@@ -287,23 +264,20 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         </div>
                         <div className="chart-caption">
                             <span>
-                                <span className="status-dot status-good" /> Jumlah harian · 14 hari terakhir, terpisah
-                                dari total arsip
+                                <span className="status-dot status-good" /> {t('dashboard.activityCaption')}
                             </span>
                             <Link href="/messages">
-                                Jelajahi arsip <ArrowRight size={13} />
+                                {t('dashboard.exploreArchive')} <ArrowRight size={13} />
                             </Link>
                         </div>
                     </section>
 
                     <section className="panel verdict-panel">
-                        <div className="panel-heading">
-                            <div>
-                                <div className="panel-kicker">TINJAUAN OTOMATIS</div>
-                                <h2 className="panel-title">Rincian hasil</h2>
-                            </div>
-                            <ShieldCheck size={19} className="muted-icon" />
-                        </div>
+                        <PanelHeading
+                            kicker={t('dashboard.verdictKicker')}
+                            title={t('dashboard.verdictTitle')}
+                            aside={<ShieldCheck size={19} className="muted-icon" />}
+                        />
                         <div
                             className={`verdict-ring ${totalVerdicts === 0 ? 'verdict-ring-empty' : ''}`}
                             style={
@@ -317,16 +291,16 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                 <strong>{totalVerdicts ? formatNumber(stats.cleanVerdicts) : '—'}</strong>
                                 <span>
                                     {totalVerdicts
-                                        ? `clean dari ${formatNumber(totalVerdicts)} hasil`
-                                        : 'belum ada keputusan'}
+                                        ? t('dashboard.ringClean', { count: formatNumber(totalVerdicts) })
+                                        : t('dashboard.ringEmpty')}
                                 </span>
                             </div>
                         </div>
                         <div className="verdict-legend">
                             {[
-                                { label: 'Bersih · tidak melanggar', value: stats.cleanVerdicts, tone: 'good' },
-                                { label: 'Dihapus · perlu tindakan', value: stats.deletedVerdicts, tone: 'danger' },
-                                { label: 'Gagal · analisis tidak selesai', value: stats.errorVerdicts, tone: 'error' },
+                                { label: t('dashboard.legendClean'), value: stats.cleanVerdicts, tone: 'good' },
+                                { label: t('dashboard.legendDeleted'), value: stats.deletedVerdicts, tone: 'danger' },
+                                { label: t('dashboard.legendError'), value: stats.errorVerdicts, tone: 'error' },
                             ].map((item) => (
                                 <div key={item.label}>
                                     <span>
@@ -342,122 +316,96 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         </div>
                         <div className="panel-footnote overview-analysis-explanation">
                             <p>
-                                {formatNumber(stats.cleanVerdicts)} hasil bersih dari {formatNumber(totalVerdicts)}{' '}
-                                hasil tercatat ({cleanPercent}%) · seluruh waktu.
+                                {t('dashboard.footnoteSummary', {
+                                    clean: formatNumber(stats.cleanVerdicts),
+                                    total: formatNumber(totalVerdicts),
+                                    percent: cleanPercent,
+                                })}
                             </p>
-                            <p>
-                                Persentase memakai total bersih + dihapus + error, bukan jumlah pesan atau tingkat
-                                keamanan komunitas. Error belum menghasilkan keputusan valid.
-                            </p>
-                            <p>
-                                Status dihapus menandakan perlu tindakan; rekomendasinya dapat berupa hapus pesan atau
-                                reset nickname. Eksekusi bot dicatat terpisah.
-                            </p>
+                            <p>{t('dashboard.footnoteBasis')}</p>
+                            <p>{t('dashboard.footnoteDeleted')}</p>
                         </div>
                     </section>
                 </div>
 
                 <section className="panel overview-analysis-panel">
-                    <div className="panel-heading">
-                        <div>
-                            <div className="panel-kicker">ALASAN DI BALIK KEPUTUSAN</div>
-                            <h2 className="panel-title">Analisis terbaru</h2>
-                        </div>
-                        <Link href="/moderation" className="text-button">
-                            Semua keputusan <ArrowRight size={14} />
-                        </Link>
-                    </div>
-                    <p className="overview-analysis-intro">
-                        Lima hasil terakhir beserta isi pesan, alasan, kategori, dan rekomendasi AI. Buka detail untuk
-                        melihat bukti dan tindakan bot yang tercatat.
-                    </p>
+                    <PanelHeading
+                        kicker={t('dashboard.recentKicker')}
+                        title={t('dashboard.recentTitle')}
+                        aside={
+                            <Link href="/moderation" className="text-button">
+                                {t('dashboard.allDecisions')} <ArrowRight size={14} />
+                            </Link>
+                        }
+                    />
+                    <p className="overview-analysis-intro">{t('dashboard.recentIntro')}</p>
                     {decisionsError && (
-                        <div className="overview-analysis-empty" role="alert">
-                            <p>
-                                {decisionsError}
-                                {recentDecisions
-                                    ? ' Daftar di bawah menampilkan hasil terakhir yang berhasil dimuat.'
-                                    : ''}
-                            </p>
-                            <button
-                                type="button"
-                                className="text-button"
-                                disabled={decisionsLoading}
-                                onClick={() => refreshDecisionsRef.current()}
-                            >
-                                Coba lagi
-                            </button>
-                        </div>
+                        <ErrorBanner
+                            message={`${decisionsError}${recentDecisions ? t('dashboard.recentStale') : ''}`}
+                            retryLabel={t('common.retry')}
+                            disabled={decisionsLoading}
+                            onRetry={() => refreshDecisionsRef.current()}
+                        />
                     )}
                     {decisionsLoading && (
                         <p className="overview-analysis-empty" role="status">
-                            <RefreshCw size={14} className="animate-spin" /> Memuat keputusan terbaru…
+                            <RefreshCw size={14} className="animate-spin" /> {t('dashboard.recentLoading')}
                         </p>
                     )}
                     <div className="overview-analysis-list" aria-busy={decisionsLoading}>
-                        {recentDecisions?.map((decision) => (
-                            <article key={decision.message_id} className="overview-analysis-row">
-                                <div className="overview-analysis-header">
-                                    <div>
-                                        <strong>{decision.username}</strong>
-                                        <time dateTime={new Date(decision.created_at).toISOString()}>
-                                            {formatDateTime(decision.created_at)}
-                                        </time>
+                        {recentDecisions?.map((decision) => {
+                            const badge = dashboardStatusBadge(t, decision.status);
+                            return (
+                                <article key={decision.message_id} className="overview-analysis-row">
+                                    <div className="overview-analysis-header">
+                                        <div>
+                                            <strong>{decision.username}</strong>
+                                            <time dateTime={new Date(decision.created_at).toISOString()}>
+                                                {formatDateTime(decision.created_at)}
+                                            </time>
+                                        </div>
+                                        <span className={`badge badge-${badge.tone}`}>{badge.label}</span>
                                     </div>
-                                    <span
-                                        className={`badge ${decision.status === 'clean' ? 'badge-good' : decision.status === 'deleted' ? 'badge-danger' : decision.status === 'error' ? 'badge-error' : 'badge-neutral'}`}
-                                    >
-                                        {decision.status === 'clean'
-                                            ? 'Tidak melanggar'
-                                            : decision.status === 'deleted'
-                                              ? 'Perlu tindakan'
-                                              : decision.status === 'error'
-                                                ? 'Analisis gagal'
-                                                : decision.status}
-                                    </span>
-                                </div>
-                                <p className="overview-analysis-body">
-                                    {decision.content || 'Isi pesan tidak tersedia pada catatan ini.'}
-                                </p>
-                                <AnalysisSummary
-                                    messageId={decision.message_id}
-                                    status={decision.status}
-                                    reason={decision.reason}
-                                    analysis={decision.analysis}
-                                    confidence={decision.confidence}
-                                    categories={decision.categories}
-                                    action={decision.action}
-                                    aiStatus={decision.ai_status}
-                                />
-                            </article>
-                        ))}
+                                    <p className="overview-analysis-body">
+                                        {decision.content || t('dashboard.noContent')}
+                                    </p>
+                                    <AnalysisSummary
+                                        messageId={decision.message_id}
+                                        status={decision.status}
+                                        reason={decision.reason}
+                                        analysis={decision.analysis}
+                                        confidence={decision.confidence}
+                                        categories={decision.categories}
+                                        action={decision.action}
+                                        aiStatus={decision.ai_status}
+                                    />
+                                </article>
+                            );
+                        })}
                     </div>
                     {recentDecisions?.length === 0 && !decisionsLoading && !decisionsError && (
-                        <div className="overview-analysis-empty">
-                            <ShieldCheck size={24} />
-                            <strong>Belum ada hasil analisis tercatat</strong>
-                            <p>
-                                Alasan dan bukti akan muncul setelah AI memproses pesan. Data kosong bukan kesimpulan
-                                bahwa semua pesan aman.
-                            </p>
-                        </div>
+                        <EmptyState
+                            icon={ShieldCheck}
+                            title={t('dashboard.recentEmptyTitle')}
+                            body={t('dashboard.recentEmptyBody')}
+                        />
                     )}
                 </section>
 
                 <div className="overview-rankings">
                     <section className="panel ranking-panel">
-                        <div className="panel-heading">
-                            <div>
-                                <div className="panel-kicker">TEMPAT PERCAKAPAN</div>
-                                <h2 className="panel-title">Channel aktif</h2>
-                            </div>
-                            <span className="count-label">
-                                {leaderboards.topChannels.length} channel · seluruh waktu
-                            </span>
-                        </div>
+                        <PanelHeading
+                            kicker={t('dashboard.channelsKicker')}
+                            title={t('dashboard.channelsTitle')}
+                            aside={
+                                <span className="count-label">
+                                    {tn('dashboard.channelsCount', leaderboards.topChannels.length)}
+                                </span>
+                            }
+                        />
                         <div className="ranking-columns">
-                            <span>CHANNEL</span>
-                            <span>PESAN</span>
+                            <span>{t('dashboard.channelColumn')}</span>
+                            <span>{t('dashboard.messageColumn')}</span>
                         </div>
                         {leaderboards.topChannels.map((channel, index) => (
                             <Link
@@ -484,27 +432,30 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             </Link>
                         ))}
                         {leaderboards.topChannels.length === 0 && (
-                            <div className="empty-state empty-state-compact">
-                                <Hash size={24} />
-                                <strong>Ruang untuk percakapan</strong>
-                                <p>Channel aktif akan muncul seiring pesan datang.</p>
-                            </div>
+                            <EmptyState
+                                compact
+                                icon={Hash}
+                                title={t('dashboard.channelsEmptyTitle')}
+                                body={t('dashboard.channelsEmptyBody')}
+                            />
                         )}
                         <Link href="/messages" className="panel-bottom-link">
-                            Telusuri pesan <ArrowRight size={14} />
+                            {t('dashboard.browseMessages')} <ArrowRight size={14} />
                         </Link>
                     </section>
                     <section className="panel ranking-panel">
-                        <div className="panel-heading">
-                            <div>
-                                <div className="panel-kicker">ORANG DI BALIK SINYAL</div>
-                                <h2 className="panel-title">Member aktif</h2>
-                            </div>
-                            <span className="count-label">{leaderboards.topUsers.length} member · seluruh waktu</span>
-                        </div>
+                        <PanelHeading
+                            kicker={t('dashboard.membersKicker')}
+                            title={t('dashboard.membersTitle')}
+                            aside={
+                                <span className="count-label">
+                                    {tn('dashboard.membersCount', leaderboards.topUsers.length)}
+                                </span>
+                            }
+                        />
                         <div className="ranking-columns">
-                            <span>MEMBER</span>
-                            <span>PESAN</span>
+                            <span>{t('dashboard.memberColumn')}</span>
+                            <span>{t('dashboard.messageColumn')}</span>
                         </div>
                         {leaderboards.topUsers.map((user, index) => (
                             <div className="ranking-row" key={user.userId}>
@@ -522,25 +473,24 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             </div>
                         ))}
                         {leaderboards.topUsers.length === 0 && (
-                            <div className="empty-state empty-state-compact">
-                                <Users size={24} />
-                                <strong>Komunitas Anda dimulai di sini</strong>
-                                <p>Aktivitas member akan muncul seiring pesan datang.</p>
-                            </div>
+                            <EmptyState
+                                compact
+                                icon={Users}
+                                title={t('dashboard.membersEmptyTitle')}
+                                body={t('dashboard.membersEmptyBody')}
+                            />
                         )}
-                        <div className="panel-bottom-note">
-                            Peringkat seluruh waktu · pesan di arsip yang belum dihapus
-                        </div>
+                        <div className="panel-bottom-note">{t('dashboard.rankingNote')}</div>
                     </section>
                 </div>
                 <div className="overview-note">
                     <ShieldCheck size={15} />
-                    <span>Konteks dulu. Setiap keputusan moderasi menyimpan alasan dan buktinya.</span>
+                    <span>{t('dashboard.note')}</span>
                     <Link href="/moderation">
-                        Lihat keputusan <ArrowRight size={13} />
+                        {t('dashboard.viewDecisions')} <ArrowRight size={13} />
                     </Link>
                 </div>
             </div>
-        </Shell>
+        </>
     );
 }

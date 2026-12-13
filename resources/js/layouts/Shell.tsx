@@ -2,6 +2,8 @@ import { Link, usePage } from '@inertiajs/react';
 import { useConnectionStatus, useEchoPublic } from '@laravel/echo-react';
 import { Activity, Bot, FileText, LayoutDashboard, Menu, Radio, Send, Shield, Trash2, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { useI18n } from '@/lib/i18n/provider';
 import { activeNavItem, navItems } from '@/lib/navigation';
 
 interface QueueStatusPayload {
@@ -60,16 +62,9 @@ function getServerMobileSnapshot() {
     return true;
 }
 
-function getPipelineStatus(queue: QueueStatusPayload | null, connection: string) {
-    if (connection !== 'connected' || !queue) return { label: 'Menunggu sinyal', tone: 'muted' };
-    if (queue.dead > 0) return { label: `Perlu pemulihan · ${queue.dead}`, tone: 'danger' };
-    if (queue.pending + queue.claimed > 0) return { label: 'Analisis berjalan', tone: 'warn' };
-    if (queue.retry_wait > 0) return { label: `Menunggu ulang · ${queue.retry_wait}`, tone: 'warn' };
-    return { label: 'Pipeline sehat', tone: 'good' };
-}
-
 export function Shell({ children }: { children: ReactNode }) {
-    const { url } = usePage();
+    const { t, tn, locale } = useI18n();
+    const { url, props } = usePage<{ csrfToken?: string }>();
     const active = activeNavItem(url.split(/[?#]/)[0]);
     const connection = useConnectionStatus();
     const isMobile = useSyncExternalStore(subscribeMobile, getMobileSnapshot, getServerMobileSnapshot);
@@ -88,7 +83,16 @@ export function Shell({ children }: { children: ReactNode }) {
     const historyLoadedRef = useRef(false);
     const busyRef = useRef(false);
     const requestRef = useRef<AbortController | null>(null);
-    const pipeline = getPipelineStatus(queue, connection);
+
+    // The pipeline label is derived, not stored: it has to follow the language
+    // and the live queue together, and a stored string would freeze the old one.
+    const pipeline = (() => {
+        if (connection !== 'connected' || !queue) return { label: t('pipeline.waiting'), tone: 'muted' };
+        if (queue.dead > 0) return { label: tn('pipeline.recovery', queue.dead), tone: 'danger' };
+        if (queue.pending + queue.claimed > 0) return { label: t('pipeline.analyzing'), tone: 'warn' };
+        if (queue.retry_wait > 0) return { label: tn('pipeline.retrying', queue.retry_wait), tone: 'warn' };
+        return { label: t('pipeline.healthy'), tone: 'good' };
+    })();
 
     useEchoPublic<QueueStatusPayload>('gmw', 'analysis_queue_status', setQueue);
 
@@ -172,17 +176,14 @@ export function Shell({ children }: { children: ReactNode }) {
         try {
             const response = await fetch(
                 `/api/v1/chatbot/history?userId=${encodeURIComponent(chatUserId())}&limit=20`,
-                {
-                    signal: controller.signal,
-                },
+                { signal: controller.signal },
             );
             if (!response.ok) throw new Error('History request failed');
             const data = (await response.json()) as { items: ChatMessage[] };
             setChatHistory([...data.items].reverse());
             historyLoadedRef.current = true;
         } catch {
-            if (!controller.signal.aborted)
-                setChatError('Riwayat tidak dapat dimuat. Anda bisa mencoba lagi atau memulai percakapan baru.');
+            if (!controller.signal.aborted) setChatError(t('assistant.historyFailed'));
         } finally {
             finishRequest();
         }
@@ -228,7 +229,7 @@ export function Shell({ children }: { children: ReactNode }) {
         } catch {
             if (!controller.signal.aborted) {
                 setChatInput(message);
-                setChatError('GMW tidak dapat membalas. Pesan Anda siap dicoba lagi.');
+                setChatError(t('assistant.sendFailed'));
             }
         } finally {
             finishRequest();
@@ -248,7 +249,7 @@ export function Shell({ children }: { children: ReactNode }) {
             setChatHistory([]);
             historyLoadedRef.current = true;
         } catch {
-            if (!controller.signal.aborted) setChatError('Riwayat tidak dapat dihapus. Coba lagi.');
+            if (!controller.signal.aborted) setChatError(t('assistant.clearFailed'));
         } finally {
             finishRequest();
         }
@@ -257,14 +258,14 @@ export function Shell({ children }: { children: ReactNode }) {
     return (
         <div className="app-shell">
             <a className="skip-link" href="#main-content">
-                Lewati ke konten utama
+                {t('common.skipToContent')}
             </a>
             {menuOpen && (
                 <button
                     type="button"
                     className="menu-backdrop"
                     onClick={closeMenu}
-                    aria-label="Tutup navigasi"
+                    aria-label={t('common.closeNavigation')}
                     tabIndex={-1}
                 />
             )}
@@ -272,7 +273,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 ref={railRef}
                 id="workspace-navigation"
                 className={`side-rail ${menuOpen ? 'side-rail-open' : ''}`}
-                aria-label="Navigasi ruang kerja"
+                aria-label={t('common.workspaceNavigation')}
                 inert={isMobile && !menuOpen}
             >
                 <div className="rail-topline">
@@ -280,31 +281,31 @@ export function Shell({ children }: { children: ReactNode }) {
                         href="/dashboard"
                         className="brand-lockup"
                         onClick={() => setMenuOpen(false)}
-                        aria-label="GMW ringkasan"
+                        aria-label={t('common.brandHome')}
                     >
                         <span className="brand-mark">
                             <Radio size={20} />
                         </span>
                         <span>
-                            <strong>GMW</strong>
-                            <small>guild moderation watcher</small>
+                            <strong>{t('common.appName')}</strong>
+                            <small>{t('common.brandSubtitle')}</small>
                         </span>
                     </Link>
                     <button
                         type="button"
                         className="icon-button rail-close"
                         onClick={closeMenu}
-                        aria-label="Tutup navigasi"
+                        aria-label={t('common.closeNavigation')}
                     >
                         <X size={18} />
                     </button>
                 </div>
 
                 <div className="rail-caption">
-                    <span>Ruang kerja</span>
+                    <span>{t('common.workspace')}</span>
                     <span className="rail-rule" />
                 </div>
-                <nav className="primary-nav" aria-label="Navigasi utama">
+                <nav className="primary-nav" aria-label={t('common.primaryNavigation')}>
                     {navItems.map((item) => {
                         const Icon = navIcons[item.href as keyof typeof navIcons] ?? Activity;
                         const isActive = active?.href === item.href;
@@ -320,8 +321,8 @@ export function Shell({ children }: { children: ReactNode }) {
                                     <Icon size={18} strokeWidth={isActive ? 2.2 : 1.8} />
                                 </span>
                                 <span className="nav-copy">
-                                    <strong>{item.label}</strong>
-                                    <small>{item.description}</small>
+                                    <strong>{t(item.labelKey)}</strong>
+                                    <small>{t(item.descriptionKey)}</small>
                                 </span>
                                 {isActive && <span className="nav-current" aria-hidden="true" />}
                             </Link>
@@ -331,7 +332,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
                 <div className="rail-bottom">
                     <div className="rail-caption">
-                        <span>Sistem</span>
+                        <span>{t('common.system')}</span>
                         <span className="rail-rule" />
                     </div>
                     <div className="system-card">
@@ -340,18 +341,20 @@ export function Shell({ children }: { children: ReactNode }) {
                             <span>{pipeline.label}</span>
                         </div>
                         <div className="system-card-detail">
-                            Gateway realtime {connection === 'connected' ? 'terhubung' : 'terputus'}
+                            {connection === 'connected'
+                                ? t('pipeline.gatewayConnected')
+                                : t('pipeline.gatewayDisconnected')}
                         </div>
                         <div className="system-card-meta">
                             <Radio size={12} />
-                            <span>Moderasi otomatis</span>
+                            <span>{t('common.autoModeration')}</span>
                         </div>
                     </div>
                     <div className="rail-footer">
                         <span className="avatar-small">P</span>
                         <span>
-                            <strong>Pembaca publik</strong>
-                            <small>Sesi hanya-baca</small>
+                            <strong>{t('common.publicReader')}</strong>
+                            <small>{t('common.readOnlySession')}</small>
                         </span>
                     </div>
                 </div>
@@ -365,16 +368,16 @@ export function Shell({ children }: { children: ReactNode }) {
                             type="button"
                             className="icon-button menu-trigger"
                             onClick={() => setMenuOpen(true)}
-                            aria-label="Open navigation"
+                            aria-label={t('common.openNavigation')}
                             aria-expanded={menuOpen}
                             aria-controls="workspace-navigation"
                         >
                             <Menu size={20} />
                         </button>
                         <div className="breadcrumb">
-                            <span>Ruang kerja</span>
+                            <span>{t('common.workspace')}</span>
                             <span className="breadcrumb-slash">/</span>
-                            <strong>{active?.label ?? 'Ringkasan'}</strong>
+                            <strong>{active ? t(active.labelKey) : t('nav.dashboard.label')}</strong>
                         </div>
                     </div>
                     <div className="topbar-actions">
@@ -382,6 +385,7 @@ export function Shell({ children }: { children: ReactNode }) {
                             <span className={`status-dot status-${pipeline.tone}`} />
                             <span>{pipeline.label}</span>
                         </div>
+                        <LanguageSwitcher locale={locale} path={url} csrfToken={props.csrfToken ?? ''} />
                         <button
                             type="button"
                             className="assistant-trigger"
@@ -390,7 +394,7 @@ export function Shell({ children }: { children: ReactNode }) {
                             aria-controls="gmw-assistant"
                         >
                             <Bot size={17} />
-                            <span>Tanya GMW</span>
+                            <span>{t('assistant.trigger')}</span>
                         </button>
                     </div>
                 </header>
@@ -400,7 +404,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 </main>
                 <footer className="page-footer">
                     <span>GMW / GUILD MODERATION WATCHER</span>
-                    <span>Catatan moderasi, dengan konteks.</span>
+                    <span>{t('common.footerNote')}</span>
                 </footer>
             </div>
 
@@ -408,7 +412,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 type="button"
                 className="mobile-assistant-trigger"
                 onClick={(event) => toggleAssistant(event.currentTarget)}
-                aria-label="Buka asisten GMW"
+                aria-label={t('assistant.open')}
                 aria-expanded={assistantOpen}
                 aria-controls="gmw-assistant"
             >
@@ -429,8 +433,8 @@ export function Shell({ children }: { children: ReactNode }) {
                                 <Bot size={18} />
                             </span>
                             <div>
-                                <strong id="assistant-heading">Asisten GMW</strong>
-                                <small>Pendamping operasional Anda</small>
+                                <strong id="assistant-heading">{t('assistant.title')}</strong>
+                                <small>{t('assistant.subtitle')}</small>
                             </div>
                         </div>
                         <div className="assistant-header-actions">
@@ -439,8 +443,8 @@ export function Shell({ children }: { children: ReactNode }) {
                                 className="icon-button"
                                 onClick={() => void clearChat()}
                                 disabled={chatBusy !== null || chatHistory.length === 0}
-                                title="Hapus riwayat"
-                                aria-label="Hapus riwayat"
+                                title={t('assistant.clearHistory')}
+                                aria-label={t('assistant.clearHistory')}
                             >
                                 <Trash2 size={16} />
                             </button>
@@ -448,8 +452,8 @@ export function Shell({ children }: { children: ReactNode }) {
                                 type="button"
                                 className="icon-button"
                                 onClick={closeAssistant}
-                                title="Tutup asisten"
-                                aria-label="Tutup asisten"
+                                title={t('assistant.close')}
+                                aria-label={t('assistant.close')}
                             >
                                 <X size={18} />
                             </button>
@@ -459,11 +463,11 @@ export function Shell({ children }: { children: ReactNode }) {
                         {chatHistory.length === 0 && (
                             <div className="assistant-empty">
                                 <Bot size={30} />
-                                <strong>Tanya tentang dasbor</strong>
-                                <p>Jelajahi aktivitas server, keputusan moderasi, dan riwayat pesan.</p>
+                                <strong>{t('assistant.emptyTitle')}</strong>
+                                <p>{t('assistant.emptyBody')}</p>
                             </div>
                         )}
-                        <div role="log" aria-label="Percakapan">
+                        <div role="log" aria-label={t('assistant.conversation')}>
                             {chatHistory.map((item) => (
                                 <div key={item.id} className="assistant-turn">
                                     <div className="assistant-user">{item.userMessage}</div>
@@ -477,10 +481,10 @@ export function Shell({ children }: { children: ReactNode }) {
                                 <span />
                                 <span />
                                 {chatBusy === 'send'
-                                    ? 'GMW sedang memeriksa dasbor…'
+                                    ? t('assistant.loadingSend')
                                     : chatBusy === 'history'
-                                      ? 'Memuat percakapan…'
-                                      : 'Menghapus riwayat…'}
+                                      ? t('assistant.loadingHistory')
+                                      : t('assistant.loadingClear')}
                             </div>
                         )}
                         {chatError && (
@@ -493,7 +497,7 @@ export function Shell({ children }: { children: ReactNode }) {
                                         onClick={() => void loadHistory()}
                                         disabled={chatBusy !== null}
                                     >
-                                        Coba muat riwayat
+                                        {t('assistant.retryHistory')}
                                     </button>
                                 )}
                             </div>
@@ -505,14 +509,14 @@ export function Shell({ children }: { children: ReactNode }) {
                             ref={assistantInputRef}
                             value={chatInput}
                             onChange={(event) => setChatInput(event.target.value)}
-                            placeholder="Tanya soal moderasi…"
-                            aria-label="Pesan untuk GMW"
+                            placeholder={t('assistant.placeholder')}
+                            aria-label={t('assistant.inputLabel')}
                             disabled={chatBusy !== null}
                         />
                         <button
                             type="submit"
                             disabled={chatBusy !== null || !chatInput.trim()}
-                            aria-label="Kirim pesan"
+                            aria-label={t('assistant.send')}
                         >
                             <Send size={16} />
                         </button>

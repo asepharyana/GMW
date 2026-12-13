@@ -3,7 +3,6 @@ import { useEchoPublic } from '@laravel/echo-react';
 import {
     Activity,
     ArrowDown,
-    ArrowUpRight,
     Check,
     Clock3,
     ListFilter,
@@ -13,11 +12,22 @@ import {
     ShieldCheck,
     TriangleAlert,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
-import { Shell } from '@/layouts/Shell';
-import { formatDateTime, formatNumber } from '@/lib/format';
+import {
+    EmptyState,
+    ErrorBanner,
+    PageHeading,
+    PanelHeading,
+    RecordAvatar,
+    RefreshBanner,
+    StatCard,
+} from '@/components/ui';
+import { useFormatters } from '@/lib/format';
+import { useI18n } from '@/lib/i18n/provider';
+import { type CursorPage, useCursorFeed } from '@/lib/use-cursor-feed';
 import { useDebouncedCallback } from '@/lib/use-debounced-callback';
+import { actionLabel, actionStatusBadge, verdictBadge } from '@/lib/verdicts';
 
 interface VerdictItem {
     message_id: string;
@@ -52,231 +62,149 @@ interface ModerationProps {
     actions: { items: ActionItem[] };
 }
 
-function verdictTone(status: string) {
-    return status === 'deleted' ? 'danger' : status === 'clean' ? 'good' : status === 'error' ? 'error' : 'neutral';
-}
-
-function verdictLabel(status: string, action?: string | null) {
-    if (status === 'deleted') return action === 'reset_nickname' ? 'Pelanggaran nama' : 'Pelanggaran terdeteksi';
-    if (status === 'clean') return 'Tidak ada pelanggaran';
-    if (status === 'error') return 'Analisis gagal';
-    return status;
-}
-
-function actionPresentation(status: string) {
-    const known: Record<string, { label: string; tone: string }> = {
-        executed: { label: 'Terlaksana', tone: 'good' },
-        success: { label: 'Berhasil', tone: 'good' },
-        failed: { label: 'Gagal', tone: 'danger' },
-        error: { label: 'Gagal', tone: 'danger' },
-        pending: { label: 'Menunggu eksekusi', tone: 'warn' },
-        planned: { label: 'Direncanakan', tone: 'neutral' },
-        skipped: { label: 'Dilewati', tone: 'neutral' },
-    };
-    return known[status] ?? { label: status.replaceAll('_', ' '), tone: 'neutral' };
-}
-
-function actionLabel(action: string) {
-    if (action === 'reset_nickname') return 'Reset nama panggilan';
-    if (action === 'delete_message') return 'Hapus pesan';
-    return action.replaceAll('_', ' ');
-}
-
 export default function Moderation({ stats, queue, coverage, verdicts, actions }: ModerationProps) {
+    const { t, tn } = useI18n();
+    const { formatNumber, formatDateTime } = useFormatters();
     const [statusFilter, setStatusFilter] = useState('');
-    const [displayedStatus, setDisplayedStatus] = useState('');
-    const [verdictItems, setVerdictItems] = useState(verdicts.items);
-    const [nextCursor, setNextCursor] = useState(verdicts.nextCursor);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState('');
-    const [refreshAvailable, setRefreshAvailable] = useState(false);
-    const requestRef = useRef<AbortController | null>(null);
-    const requestNumber = useRef(0);
-    const requestPending = useRef(false);
-    const hasOlderPages = useRef(false);
     const statusRef = useRef('');
-    const displayedStatusRef = useRef('');
-    const failedRequest = useRef<{ status: string; cursor?: string } | null>(null);
 
-    useEffect(() => () => requestRef.current?.abort(), []);
-
-    async function loadVerdicts(status: string, cursor?: string) {
-        requestRef.current?.abort();
-        const controller = new AbortController();
-        requestRef.current = controller;
-        const request = ++requestNumber.current;
-        requestPending.current = true;
-        setLoading(true);
-        setError('');
-        failedRequest.current = null;
-        if (!cursor) setRefreshAvailable(false);
-        try {
+    const feed = useCursorFeed<VerdictItem, string, CursorPage<VerdictItem>>({
+        initialItems: verdicts.items,
+        initialCursor: verdicts.nextCursor,
+        initialFilter: '',
+        keyOf: (item) => item.message_id,
+        errorMessage: t('moderation.loadFailed'),
+        load: async (status, cursor, signal) => {
             const params = new URLSearchParams();
             if (status) params.set('status', status);
             if (cursor) params.set('cursor', cursor);
-            const response = await fetch(`/api/v1/moderation/verdicts?${params}`, { signal: controller.signal });
-            if (!response.ok) throw new Error('Keputusan tidak dapat dimuat. Coba lagi.');
-            const data = (await response.json()) as ModerationProps['verdicts'];
-            if (request !== requestNumber.current) return;
-            setVerdictItems((previous) =>
-                cursor
-                    ? [...new Map([...previous, ...data.items].map((item) => [item.message_id, item])).values()]
-                    : data.items,
-            );
-            setNextCursor(data.nextCursor);
-            setDisplayedStatus(status);
-            displayedStatusRef.current = status;
-            hasOlderPages.current = Boolean(cursor);
-        } catch (cause) {
-            if (!controller.signal.aborted && request === requestNumber.current) {
-                failedRequest.current = { status, cursor };
-                setError(cause instanceof Error ? cause.message : 'Keputusan tidak dapat dimuat. Coba lagi.');
-            }
-        } finally {
-            if (request === requestNumber.current) {
-                requestPending.current = false;
-                setLoading(false);
-            }
-        }
-    }
-
-    function refreshVerdicts() {
-        if (hasOlderPages.current || requestPending.current || failedRequest.current) {
-            setRefreshAvailable(true);
-            return;
-        }
-        void loadVerdicts(statusRef.current);
-    }
+            const response = await fetch(`/api/v1/moderation/verdicts?${params}`, { signal });
+            if (!response.ok) throw new Error(t('moderation.loadFailed'));
+            return (await response.json()) as CursorPage<VerdictItem>;
+        },
+    });
 
     function refreshAll() {
         router.reload({ only: ['stats', 'queue', 'coverage', 'actions'] });
-        void loadVerdicts(statusRef.current);
+        feed.reload(statusRef.current);
     }
 
     // Coalesce a burst of realtime events into one reload plus one refetch.
     const reloadModeration = useDebouncedCallback(() => {
         router.reload({ only: ['stats', 'queue', 'coverage', 'actions'] });
-        refreshVerdicts();
+        feed.refreshFromEvent();
     });
     const reloadModerationStats = useDebouncedCallback(() => {
         router.reload({ only: ['stats', 'queue', 'coverage'] });
-        refreshVerdicts();
+        feed.refreshFromEvent();
     });
 
     useEchoPublic('gmw', 'moderation_action', reloadModeration);
     useEchoPublic('gmw', 'message_analyzed', reloadModerationStats);
 
-    const statItems = [
-        { label: 'Total keputusan', value: stats.total, note: 'Seluruh keputusan tercatat', icon: Shield, tone: '' },
-        {
-            label: 'Tanpa pelanggaran',
-            value: stats.clean,
-            note: 'Hasil analisis berstatus clean',
-            icon: ShieldCheck,
-            tone: 'good',
-        },
-        {
-            label: 'Pelanggaran terdeteksi',
-            value: stats.deleted,
-            note: 'Keputusan moderasi; lihat jenis tindakan',
-            icon: ShieldAlert,
-            tone: 'danger',
-        },
-        {
-            label: 'Analisis gagal',
-            value: stats.error,
-            note: 'Kegagalan analisis yang tercatat',
-            icon: TriangleAlert,
-            tone: 'error',
-        },
-    ];
     const stations = [
         {
-            label: 'Menunggu',
+            label: t('moderation.stationPending'),
             value: queue.pending,
             tone: 'muted',
-            description: 'Pesan baru menunggu giliran analisis.',
+            description: t('moderation.stationPendingNote'),
         },
         {
-            label: 'Dianalisis',
+            label: t('moderation.stationClaimed'),
             value: queue.claimed,
             tone: 'good',
-            description: 'Konten pesan sedang diperiksa oleh sistem.',
+            description: t('moderation.stationClaimedNote'),
         },
         {
-            label: 'Coba ulang',
+            label: t('moderation.stationRetry'),
             value: queue.retryWait,
             tone: 'warn',
-            description: 'Percobaan berikutnya sedang dijadwalkan.',
+            description: t('moderation.stationRetryNote'),
         },
         {
-            label: 'Pemulihan otomatis',
+            label: t('moderation.stationDead'),
             value: queue.dead,
             tone: 'danger',
-            description: 'Pesan berada dalam antrean pemulihan sistem.',
+            description: t('moderation.stationDeadNote'),
         },
         {
-            label: 'Selesai dianalisis',
+            label: t('moderation.stationAnalyzed'),
             value: queue.analyzed,
             tone: 'good',
-            description: 'Pemeriksaan selesai; lihat keputusan untuk hasil dan alasannya.',
+            description: t('moderation.stationAnalyzedNote'),
         },
     ];
     const filters = [
-        { value: '', label: 'Semua keputusan', count: stats.total },
-        { value: 'deleted', label: 'Pelanggaran', count: stats.deleted },
-        { value: 'clean', label: 'Bersih', count: stats.clean },
-        { value: 'error', label: 'Gagal', count: stats.error },
+        { value: '', label: t('moderation.filterAll'), count: stats.total },
+        { value: 'deleted', label: t('moderation.filterDeleted'), count: stats.deleted },
+        { value: 'clean', label: t('moderation.filterClean'), count: stats.clean },
+        { value: 'error', label: t('moderation.filterError'), count: stats.error },
     ];
     const successRate = Math.min(100, Math.max(0, coverage.coverageRate));
+    const failedAttempts = Math.max(0, coverage.total - coverage.completed);
 
     return (
-        <Shell>
-            <Head title="Moderasi — GMW" />
+        <>
+            <Head title={t('moderation.title')} />
             <div className="page-stack">
-                <div className="page-heading">
-                    <div>
-                        <span className="eyebrow">KEPUTUSAN JELAS. KONTEKS LENGKAP.</span>
-                        <h1>
-                            Moderasi<span className="heading-period">.</span>
-                        </h1>
-                        <p>Ikuti alur dari analisis ke tindakan, dengan alasan yang selalu terlihat.</p>
-                    </div>
-                    <div className="heading-actions">
-                        <button type="button" className="button button-quiet" disabled={loading} onClick={refreshAll}>
-                            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-                            Refresh
+                <PageHeading
+                    eyebrow={t('moderation.eyebrow')}
+                    title={t('moderation.heading')}
+                    intro={t('moderation.intro')}
+                    actions={
+                        <button
+                            type="button"
+                            className="button button-quiet"
+                            disabled={feed.loading}
+                            onClick={refreshAll}
+                        >
+                            <RefreshCw size={15} className={feed.loading ? 'animate-spin' : ''} />
+                            {t('common.refresh')}
                         </button>
-                    </div>
-                </div>
+                    }
+                />
                 <div className="stats-grid">
-                    {statItems.map(({ label, value, note, icon: Icon, tone }) => (
-                        <section key={label} className={`stat-card ${tone ? `stat-tone-${tone}` : ''}`}>
-                            <div className="stat-topline">
-                                <span className="stat-label">{label}</span>
-                                <span className="stat-icon">
-                                    <Icon size={17} strokeWidth={1.8} />
-                                </span>
-                            </div>
-                            <div className="stat-value">{formatNumber(value)}</div>
-                            <div className="stat-note">{note}</div>
-                        </section>
-                    ))}
+                    <StatCard
+                        label={t('moderation.statTotal')}
+                        value={formatNumber(stats.total)}
+                        note={t('moderation.statTotalNote')}
+                        icon={Shield}
+                    />
+                    <StatCard
+                        label={t('moderation.statClean')}
+                        value={formatNumber(stats.clean)}
+                        note={t('moderation.statCleanNote')}
+                        icon={ShieldCheck}
+                        tone="good"
+                    />
+                    <StatCard
+                        label={t('moderation.statDeleted')}
+                        value={formatNumber(stats.deleted)}
+                        note={t('moderation.statDeletedNote')}
+                        icon={ShieldAlert}
+                        tone="danger"
+                    />
+                    <StatCard
+                        label={t('moderation.statError')}
+                        value={formatNumber(stats.error)}
+                        note={t('moderation.statErrorNote')}
+                        icon={TriangleAlert}
+                        tone="error"
+                    />
                 </div>
 
                 <section className="panel queue-panel" aria-labelledby="pipeline-title">
-                    <div className="panel-heading">
-                        <div>
-                            <div className="panel-kicker">ALUR ANALISIS</div>
-                            <h2 className="panel-title" id="pipeline-title">
-                                Status proses, bukan keputusan moderasi
-                            </h2>
-                        </div>
-                        <span className="badge badge-neutral">
-                            <Activity size={13} />
-                            Antrean saat ini
-                        </span>
-                    </div>
+                    <PanelHeading
+                        id="pipeline-title"
+                        kicker={t('moderation.queueKicker')}
+                        title={t('moderation.queueTitle')}
+                        aside={
+                            <span className="badge badge-neutral">
+                                <Activity size={13} />
+                                {t('moderation.queueBadge')}
+                            </span>
+                        }
+                    />
                     <div className="queue-stations">
                         {stations.map((station) => (
                             <div key={station.label} className="queue-station">
@@ -292,17 +220,15 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                     <div className="queue-coverage">
                         <div className="coverage-heading">
                             <div>
-                                <strong>Tingkat keberhasilan proses analisis</strong>
-                                <span>
-                                    Hasil sukses dari seluruh percobaan selama 7 hari; bukan persentase pesan aman.
-                                </span>
+                                <strong>{t('moderation.coverageTitle')}</strong>
+                                <span>{t('moderation.coverageNote')}</span>
                             </div>
                             <strong>{coverage.total > 0 ? `${successRate}%` : '—'}</strong>
                         </div>
                         <div
                             className="coverage-track"
                             role="meter"
-                            aria-label="Persentase percobaan analisis berhasil selama 7 hari"
+                            aria-label={t('moderation.coverageAria')}
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={successRate}
@@ -310,35 +236,34 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                             <div className="coverage-fill" style={{ width: `${successRate}%` }} />
                         </div>
                         <div className="coverage-label">
-                            {formatNumber(coverage.completed)} percobaan berhasil dari {formatNumber(coverage.total)}{' '}
-                            total percobaan. {formatNumber(Math.max(0, coverage.total - coverage.completed))} percobaan
-                            tidak berakhir sukses. Satu pesan dapat memiliki lebih dari satu percobaan.
+                            {t('moderation.coverageDetail', {
+                                completed: formatNumber(coverage.completed),
+                                total: formatNumber(coverage.total),
+                                failed: formatNumber(failedAttempts),
+                            })}
                         </div>
                     </div>
                 </section>
 
                 <div className="moderation-columns">
                     <section className="panel" aria-labelledby="verdict-title">
-                        <div className="panel-heading">
-                            <div>
-                                <div className="panel-kicker">CATATAN KEPUTUSAN</div>
-                                <h2 className="panel-title" id="verdict-title">
-                                    Keputusan dan alasan analisis
-                                </h2>
-                            </div>
-                            <ListFilter size={17} className="record-meta" />
-                        </div>
-                        <div className="filter-tabs" aria-label="Filter keputusan analisis">
+                        <PanelHeading
+                            id="verdict-title"
+                            kicker={t('moderation.verdictKicker')}
+                            title={t('moderation.verdictTitle')}
+                            aside={<ListFilter size={17} className="record-meta" />}
+                        />
+                        <div className="filter-tabs" aria-label={t('moderation.filterAria')}>
                             {filters.map((filter) => (
                                 <button
-                                    key={filter.label}
+                                    key={filter.value || 'all'}
                                     type="button"
                                     aria-pressed={statusFilter === filter.value}
                                     className={statusFilter === filter.value ? 'active' : ''}
                                     onClick={() => {
                                         statusRef.current = filter.value;
                                         setStatusFilter(filter.value);
-                                        void loadVerdicts(filter.value);
+                                        feed.reload(filter.value);
                                     }}
                                 >
                                     {filter.label}
@@ -346,64 +271,42 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                 </button>
                             ))}
                         </div>
-                        {refreshAvailable && (
-                            <div className="refresh-banner" role="status">
-                                <span>Keputusan baru tersedia.</span>
-                                <button
-                                    type="button"
-                                    className="button button-quiet"
-                                    disabled={loading}
-                                    onClick={() => void loadVerdicts(statusRef.current)}
-                                >
-                                    Refresh
-                                    <ArrowUpRight size={14} />
-                                </button>
-                            </div>
+                        {feed.refreshAvailable && (
+                            <RefreshBanner
+                                message={t('moderation.newVerdicts')}
+                                label={t('common.refresh')}
+                                disabled={feed.loading}
+                                onRefresh={() => feed.reload(feed.appliedFilter)}
+                            />
                         )}
-                        {error && (
-                            <div className="error-banner" role="alert">
-                                <span>
-                                    {error}
-                                    {displayedStatus !== statusFilter
-                                        ? ' The previous filter results are still shown.'
-                                        : ''}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="button button-quiet"
-                                    disabled={loading}
-                                    onClick={() => {
-                                        const failed = failedRequest.current;
-                                        if (failed) void loadVerdicts(failed.status, failed.cursor);
-                                    }}
-                                >
-                                    Coba lagi
-                                </button>
-                            </div>
+                        {feed.error && (
+                            <ErrorBanner
+                                message={`${feed.error}${
+                                    feed.appliedFilter !== statusFilter ? t('messages.staleResults') : ''
+                                }`}
+                                retryLabel={t('common.retry')}
+                                disabled={feed.loading}
+                                onRetry={feed.retryFailed}
+                            />
                         )}
                         <div className="records-toolbar">
                             <span>
-                                Showing{' '}
-                                {filters.find((filter) => filter.value === displayedStatus)?.label.toLowerCase() ??
-                                    'verdicts'}
-                                {loading && statusFilter !== displayedStatus
-                                    ? ' · Memuat filter yang dipilih; menampilkan hasil sebelumnya'
-                                    : ''}
+                                {t('moderation.showing', {
+                                    filter:
+                                        filters
+                                            .find((filter) => filter.value === feed.appliedFilter)
+                                            ?.label.toLowerCase() ?? t('moderation.showingFallback'),
+                                })}
+                                {feed.loading && statusFilter !== feed.appliedFilter ? t('messages.staleFilter') : ''}
                             </span>
-                            <span>Terbaru dulu</span>
+                            <span>{t('messages.newestFirst')}</span>
                         </div>
-                        <div className="record-list" aria-busy={loading}>
-                            {verdictItems.map((verdict, index) => {
-                                const previous = Boolean(
-                                    verdict.ai_status &&
-                                    ['pending', 'claimed', 'retry_wait', 'dead', 'skipped'].includes(verdict.ai_status),
-                                );
-                                const tone = previous ? 'neutral' : verdictTone(verdict.status);
+                        <div className="record-list" aria-busy={feed.loading}>
+                            {feed.items.map((verdict, index) => {
+                                const badge = verdictBadge(t, verdict.status, verdict.action, verdict.ai_status);
                                 return (
                                     <article key={verdict.message_id} className="record-row">
-                                        <div className={`record-avatar avatar-tone-${index % 5}`} aria-hidden>
-                                            {verdict.username.slice(0, 2).toUpperCase()}
-                                        </div>
+                                        <RecordAvatar name={verdict.username} index={index} />
                                         <div className="record-content">
                                             <div className="record-topline">
                                                 <div className="record-topline-main">
@@ -415,23 +318,22 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                                         {formatDateTime(verdict.created_at)}
                                                     </time>
                                                 </div>
-                                                <span className={`badge badge-${tone}`}>
+                                                <span className={`badge badge-${badge.tone}`}>
                                                     <span
-                                                        className={`status-dot status-${tone === 'neutral' ? 'muted' : tone}`}
+                                                        className={`status-dot status-${badge.tone === 'neutral' ? 'muted' : badge.tone}`}
                                                     />
-                                                    {previous ? 'Keputusan sebelumnya: ' : ''}
-                                                    {verdictLabel(verdict.status, verdict.action)}
+                                                    {badge.label}
                                                 </span>
                                             </div>
                                             <p className="record-body">
                                                 {verdict.content || (
-                                                    <span className="record-meta">
-                                                        Tidak ada teks · lampiran atau pesan sistem
-                                                    </span>
+                                                    <span className="record-meta">{t('messages.noText')}</span>
                                                 )}
                                             </p>
                                             <div className="record-footer">
-                                                <span className="record-id">ID pesan: {verdict.message_id}</span>
+                                                <span className="record-id">
+                                                    {t('messages.messageId', { id: verdict.message_id })}
+                                                </span>
                                             </div>
                                             <AnalysisSummary
                                                 messageId={verdict.message_id}
@@ -447,59 +349,52 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                     </article>
                                 );
                             })}
-                            {verdictItems.length === 0 && (
-                                <div className="empty-state">
-                                    <ShieldCheck size={30} strokeWidth={1.4} />
-                                    <h3>
-                                        {displayedStatus
-                                            ? 'Tidak ada hasil yang cocok'
-                                            : 'Keputusan akan muncul di sini'}
-                                    </h3>
-                                    <p>
-                                        {displayedStatus
-                                            ? 'Pilih status lain untuk menelusuri log keputusan.'
-                                            : 'Saat GMW meninjau pesan, setiap keputusan dan alasannya dicatat.'}
-                                    </p>
-                                </div>
+                            {feed.items.length === 0 && (
+                                <EmptyState
+                                    icon={ShieldCheck}
+                                    title={
+                                        feed.appliedFilter
+                                            ? t('moderation.emptyFilteredTitle')
+                                            : t('moderation.emptyTitle')
+                                    }
+                                    body={
+                                        feed.appliedFilter
+                                            ? t('moderation.emptyFilteredBody')
+                                            : t('moderation.emptyBody')
+                                    }
+                                />
                             )}
                         </div>
                         <div className="pagination-footer">
                             <span>
-                                {loading
-                                    ? 'Updating decisions…'
-                                    : `${formatNumber(verdictItems.length)} verdicts loaded`}
+                                {feed.loading ? t('moderation.updating') : tn('moderation.loaded', feed.items.length)}
                             </span>
-                            {nextCursor ? (
+                            {feed.nextCursor ? (
                                 <button
                                     type="button"
                                     className="button button-quiet"
-                                    disabled={loading}
-                                    onClick={() => void loadVerdicts(displayedStatusRef.current, nextCursor)}
+                                    disabled={feed.loading}
+                                    onClick={feed.loadMore}
                                 >
                                     <ArrowDown size={14} />
-                                    Muat sebelumnya
+                                    {t('moderation.loadOlder')}
                                 </button>
                             ) : (
-                                <span className="record-meta">Akhir log</span>
+                                <span className="record-meta">{t('moderation.endOfLog')}</span>
                             )}
                         </div>
                     </section>
 
                     <aside className="panel" aria-labelledby="actions-title">
-                        <div className="panel-heading">
-                            <div>
-                                <div className="panel-kicker">AUDIT EKSEKUSI</div>
-                                <h2 className="panel-title" id="actions-title">
-                                    Riwayat tindakan
-                                </h2>
-                                <p className="panel-subtitle">
-                                    Keputusan AI dan keberhasilan eksekusi dicatat terpisah.
-                                </p>
-                            </div>
-                        </div>
+                        <PanelHeading
+                            id="actions-title"
+                            kicker={t('moderation.actionsKicker')}
+                            title={t('moderation.actionsTitle')}
+                            subtitle={t('moderation.actionsSubtitle')}
+                        />
                         <div className="action-list">
                             {actions.items.map((action) => {
-                                const presentation = actionPresentation(action.status);
+                                const presentation = actionStatusBadge(t, action.status);
                                 return (
                                     <article key={action.id} className="action-row">
                                         <span className="action-icon">
@@ -512,7 +407,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                             )}
                                         </span>
                                         <div className="action-copy">
-                                            <strong>{actionLabel(action.action_type)}</strong>
+                                            <strong>{actionLabel(t, action.action_type)}</strong>
                                             <span className={`badge badge-${presentation.tone}`}>
                                                 <span
                                                     className={`status-dot status-${presentation.tone === 'neutral' ? 'muted' : presentation.tone}`}
@@ -520,37 +415,36 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                                 {presentation.label}
                                             </span>
                                             <p>
-                                                <span className="action-reason-label">Alasan tindakan: </span>
-                                                {action.reason?.trim() ||
-                                                    'Alasan tindakan belum tersedia dalam catatan.'}
+                                                <span className="action-reason-label">
+                                                    {t('moderation.actionReason')}
+                                                </span>
+                                                {action.reason?.trim() || t('moderation.actionReasonMissing')}
                                             </p>
                                             {action.error && (
                                                 <p className="action-error">
-                                                    <span className="action-reason-label">Kesalahan eksekusi: </span>
+                                                    <span className="action-reason-label">
+                                                        {t('moderation.actionError')}
+                                                    </span>
                                                     {action.error}
                                                 </p>
                                             )}
                                             {action.message_id && (
-                                                <span className="record-id">ID pesan: {action.message_id}</span>
+                                                <span className="record-id">
+                                                    {t('messages.messageId', { id: action.message_id })}
+                                                </span>
                                             )}
                                             <div className="action-meta">
                                                 <span className="action-time">
-                                                    Dicatat{' '}
-                                                    <time dateTime={new Date(action.created_at).toISOString()}>
-                                                        {formatDateTime(action.created_at)}
-                                                    </time>
+                                                    {t('moderation.recordedAt', {
+                                                        time: formatDateTime(action.created_at),
+                                                    })}
                                                 </span>
                                                 <span className="action-time">
-                                                    {action.executed_at ? (
-                                                        <>
-                                                            Dieksekusi{' '}
-                                                            <time dateTime={new Date(action.executed_at).toISOString()}>
-                                                                {formatDateTime(action.executed_at)}
-                                                            </time>
-                                                        </>
-                                                    ) : (
-                                                        'Waktu eksekusi belum tercatat'
-                                                    )}
+                                                    {action.executed_at
+                                                        ? t('moderation.executedAt', {
+                                                              time: formatDateTime(action.executed_at),
+                                                          })
+                                                        : t('moderation.executionNotRecorded')}
                                                 </span>
                                             </div>
                                         </div>
@@ -558,23 +452,21 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                 );
                             })}
                             {actions.items.length === 0 && (
-                                <div className="empty-state empty-state-compact">
-                                    <Shield size={27} strokeWidth={1.4} />
-                                    <h3>Belum ada tindakan tercatat</h3>
-                                    <p>
-                                        Jenis tindakan, alasan, dan hasil eksekusi akan tampil ketika bot mencatat
-                                        tindakan.
-                                    </p>
-                                </div>
+                                <EmptyState
+                                    compact
+                                    icon={Shield}
+                                    title={t('moderation.actionsEmptyTitle')}
+                                    body={t('moderation.actionsEmptyBody')}
+                                />
                             )}
                         </div>
                         <div className="audit-note">
                             <Shield size={14} />
-                            <span>Tampilan ini hanya untuk membaca. Tindakan moderasi dijalankan oleh bot.</span>
+                            <span>{t('moderation.auditNote')}</span>
                         </div>
                     </aside>
                 </div>
             </div>
-        </Shell>
+        </>
     );
 }

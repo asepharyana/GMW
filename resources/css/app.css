@@ -319,6 +319,48 @@ svg {
     align-items: center;
     gap: 22px;
 }
+.language-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 9px 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface, #fff);
+    color: var(--muted);
+}
+.language-switcher select {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 2px 2px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink);
+    cursor: pointer;
+}
+.language-switcher select:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+.language-switcher noscript button {
+    margin-left: 4px;
+    font-size: 11px;
+}
+/* Text for screen readers and other assistive tech, without taking up space. */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
 .breadcrumb {
     display: flex;
     align-items: center;
@@ -567,6 +609,10 @@ svg {
 .stat-tone-danger .stat-icon,
 .stat-tone-danger .stat-value {
     color: var(--danger);
+}
+.stat-tone-warn .stat-icon,
+.stat-tone-warn .stat-value {
+    color: var(--warning);
 }
 .stat-tone-error .stat-icon,
 .stat-tone-error .stat-value {
@@ -2020,6 +2066,14 @@ a.ranking-row:hover {
     .assistant-trigger {
         min-height: 34px;
         padding-inline: 10px;
+    }
+    /* The switcher stays usable on a phone but loses its label padding. */
+    .language-switcher {
+        padding: 3px 6px 3px 6px;
+        gap: 4px;
+    }
+    .language-switcher select {
+        font-size: 10px;
     }
     .breadcrumb > span:first-child,
     .breadcrumb-slash {
