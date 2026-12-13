@@ -1,3 +1,11 @@
+## [1.19.4](https://github.com/MythEclipse/GMW/compare/v1.19.3...v1.19.4) (2026-12-13)
+
+
+### Bug Fixes
+
+* **ci:** format the synced ops-template workflows so the gate passes ([73f9106](https://github.com/MythEclipse/GMW/commit/73f91068cc381fd2b63297d26d7c8a452fc80df7))
+* **i18n:** use "Gagal" for the failed-analysis legend like the rest of the UI ([e99ed92](https://github.com/MythEclipse/GMW/commit/e99ed926d281f135881cd7808bdae1b86ab696bb))
+
 ## [1.19.3](https://github.com/MythEclipse/GMW/compare/v1.19.2...v1.19.3) (2026-12-12)
 
 
