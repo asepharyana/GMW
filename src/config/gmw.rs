@@ -156,7 +156,22 @@ impl GmwConfig {
         };
         let parse_bool = |k: &str, default: bool| -> bool {
             match opt_non_empty(k) {
-                Some(v) => v == "true",
+                Some(v) => match v.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" | "on" => true,
+                    "false" | "0" | "no" | "off" => false,
+                    // An unrecognised value is a configuration mistake, and
+                    // silently reading it as `false` turns a feature off without
+                    // saying so. Fall back to the default and make the typo loud.
+                    other => {
+                        tracing::warn!(
+                            key = k,
+                            value = other,
+                            default,
+                            "unrecognised boolean value; using the default"
+                        );
+                        default
+                    }
+                },
                 None => default,
             }
         };
@@ -271,5 +286,57 @@ impl GmwConfig {
             user_summary_max_tokens: parse_u32("USER_SUMMARY_MAX_TOKENS", 400)?,
             user_summary_max_backfill_days: parse_u64("USER_SUMMARY_MAX_BACKFILL_DAYS", 7)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_env() -> std::collections::HashMap<&'static str, &'static str> {
+        std::collections::HashMap::from([
+            ("MONITOR_GUILD_ID", "123456"),
+            ("AI_ANALYSIS_MAX_BATCH_SIZE", "25"),
+            ("AI_LLM_MEDIA_MAX_CONCURRENT", "4"),
+            ("AI_LLM_VISION_ANALYSIS_TIMEOUT_MS", "120000"),
+            ("AI_ANALYSIS_LLM_TIMEOUT_MS", "90000"),
+        ])
+    }
+
+    fn cfg_with(key: &'static str, value: &'static str) -> GmwConfig {
+        let mut env = base_env();
+        env.insert(key, value);
+        GmwConfig::from_env_lookup(|k| env.get(k).map(|v| (*v).to_string())).expect("config should parse")
+    }
+
+    /// `parse_bool` used to be `v == "true"`, so every other spelling of yes was
+    /// read as `false` and silently switched the feature off.
+    #[test]
+    fn parse_bool_accepts_the_usual_spellings_of_true() {
+        for value in ["true", "TRUE", "True", "1", "yes", "on", " true "] {
+            let cfg = cfg_with("USER_SUMMARY_ENABLED", value);
+            assert!(
+                cfg.user_summary_enabled,
+                "{value:?} must be read as true, not silently as false"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_bool_accepts_the_usual_spellings_of_false() {
+        for value in ["false", "FALSE", "0", "no", "off"] {
+            let cfg = cfg_with("USER_SUMMARY_ENABLED", value);
+            assert!(!cfg.user_summary_enabled, "{value:?} must be read as false");
+        }
+    }
+
+    /// A typo must not silently disable the feature: the default is used.
+    #[test]
+    fn parse_bool_falls_back_to_the_default_on_an_unknown_value() {
+        let cfg = cfg_with("USER_SUMMARY_ENABLED", "ture");
+        assert!(
+            cfg.user_summary_enabled,
+            "an unrecognised value must use the default (true) rather than acting as false"
+        );
     }
 }
