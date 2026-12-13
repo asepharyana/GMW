@@ -177,12 +177,26 @@ Pemeriksaan `deleted_at.is_some()` (baris 297) ditempatkan **setelah** percobaan
 
 ### Medium
 
-#### M1 — Cursor notifier menggunakan perbandingkaan leksikal `message_id` (text)
+#### M1 — Cursor notifier memakai perbandingan leksikal `message_id` — **TIDAK TERBUKTI (dibantah)**
 **File:** `src/moderation/notifier.rs:41-47`
 
 Cursor `(v.updated_at, v.message_id) > ({since_ms}, {since_id})`. Karena `message_id` adalah teks, perbandingan bersifat leksikal: `"100" < "99"`. Discord snowflake ID semakin panjang seiring waktu. Untuk baris dengan `updated_at` yang sama, urutan leksikal dapat melewatkan baris.
 
 **Rekomendasi:** Bandingkan ID sebagai integer (`message_id::bigint`) atau pastikan ID memiliki panjang tetap (zero-pad).
+
+**Bantahan (diverifikasi):** klaim "urutan leksikal dapat melewatkan baris" salah.
+Keyset pagination hanya melewatkan baris bila `WHERE` dan `ORDER BY` memakai
+perbandingan yang berbeda; di sini keduanya memakai perbandingan teks yang sama,
+jadi urutannya konsisten dan tidak ada baris yang terlewat — hanya urutannya yang
+bukan numerik.
+
+Diuji pada Postgres dengan lima id panjang campuran pada `updated_at` yang sama
+(`9, 99, 100, 101, 1000`): pagination berurutan mengunjungi **5 dari 5** baris,
+**0 terlewat**. Urutannya leksikal (`100, 1000, 101, 9, 99`), yang memang bukan
+urutan snowflake, tetapi itu soal urutan tampilan, bukan kehilangan data.
+
+**Status: bukan bug.** Tidak ada perubahan kode. (Mengurutkan sebagai `bigint`
+akan mengubah urutan, bukan memperbaiki kehilangan yang tidak terjadi.)
 
 #### M2 — `nickname_cooldown` adalah cache dalam memori per-proses
 **File:** `src/moderation/enforcer.rs:26-37, 410-412`
@@ -198,7 +212,7 @@ Loop `while` tanpa menyimpan progres. Jika aplikasi dimulai ulang, backfill dimu
 
 **Rekomendasi:** Tandai progres di `ui_state` atau gunakan tabel progres, sehingga backfill dapat dilanjutkan setelah restart.
 
-#### M4 — Tick enforcer (5s), notifier (3s), queue (10s) tidak dapat dikonfigurasi
+#### M4 — Tick enforcer (5s), notifier (3s), queue (10s) tidak dapat dikonfigurasi — **SUDAH DIPERBAIKI**
 **File:** `src/app.rs:93, 98, 103`
 
 Interval pekerja diambil dari konfigurasi (`worker_interval`, `retention_interval`, `summary_interval`), tetapi enforcer, notifier, dan queue status tetap hardcoded.
@@ -212,7 +226,7 @@ Nilai `"True"`, `"1"`, `"yes"` semua dianggap `false`. Tidak ada dokumentasi bah
 
 **Rekomendasi:** Terima representasi boolean umum, atau dokumentasikan secara eksplisit di `.env.example`.
 
-#### M6 — `message_edits` tidak punya foreign key
+#### M6 — `message_edits` tidak punya foreign key — **SUDAH DIPERBAIKI**
 **File:** `database/sql/0000_baseline.sql:216-221`
 
 Sama dengan H1, tetapi sebagai masalah skema mandiri: tidak ada referensial integritas pada `message_edits.message_id`.
