@@ -257,6 +257,9 @@ pub fn merge_analysis_results(messages: ParseBatchResult, nicknames: ParseBatchR
             continue;
         }
 
+        let name_deleted = nickname.status == VerdictStatus::Deleted;
+        let message_deleted = message.status == VerdictStatus::Deleted;
+
         let mut categories: Vec<String> = message
             .categories
             .iter()
@@ -264,13 +267,16 @@ pub fn merge_analysis_results(messages: ParseBatchResult, nicknames: ParseBatchR
             .cloned()
             .collect();
 
-        if message.status == VerdictStatus::Deleted && categories.is_empty() {
+        // A `deleted` message with no real categories used to be dropped here,
+        // but "deleted" can also come from a nickname-only violation: filtering
+        // out the name categories leaves `categories` empty and the verdict was
+        // discarded as missing, then retried until the message died. Only treat
+        // it as missing when the nickname did not carry the verdict either.
+        if message_deleted && categories.is_empty() && !name_deleted {
             missing.insert(message.message_id);
             continue;
         }
 
-        let name_deleted = nickname.status == VerdictStatus::Deleted;
-        let message_deleted = message.status == VerdictStatus::Deleted;
         if name_deleted {
             categories.push("offensive_nickname".to_string());
         }

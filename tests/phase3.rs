@@ -58,6 +58,54 @@ fn parser_merges_separated_message_and_nickname_lanes() {
     assert_eq!(merged.verdicts[0].action, VerdictAction::ResetNickname);
 }
 
+/// A nickname-only violation must survive the merge even when the message lane
+/// itself reports `deleted` with no categories beyond the name ones.
+///
+/// Filtering the name categories out of the message lane left `categories`
+/// empty, and the merge then treated the message as missing and dropped it: the
+/// nickname verdict was discarded and retried until the message went `dead`.
+#[test]
+fn parser_keeps_nickname_verdict_when_message_lane_is_deleted() {
+    let msgs = parse_batch_response(
+        r#"[{"message_id":"m1","status":"deleted","confidence":0.9,"categories":["offensive_nickname"],"analysis":"nickname melanggar"}]"#,
+        &["m1".into()],
+    );
+    let nicks = parse_batch_response(
+        r#"[{"message_id":"m1","status":"deleted","confidence":0.9,"categories":["offensive_nickname"],"reason":"nick kasar","analysis":"nick kasar"}]"#,
+        &["m1".into()],
+    );
+
+    let merged = merge_analysis_results(msgs, nicks);
+
+    assert!(
+        merged.missing.is_empty(),
+        "nickname-only verdict was reported missing: {:?}",
+        merged.missing
+    );
+    assert_eq!(merged.verdicts.len(), 1, "nickname verdict was dropped");
+    assert_eq!(merged.verdicts[0].status, VerdictStatus::Deleted);
+    assert_eq!(merged.verdicts[0].action, VerdictAction::ResetNickname);
+}
+
+/// The missing-message path must still fire for a `deleted` message lane with no
+/// categories when the nickname lane did not carry the verdict either.
+#[test]
+fn parser_still_reports_deleted_message_without_any_category_as_missing() {
+    let msgs = parse_batch_response(
+        r#"[{"message_id":"m1","status":"deleted","confidence":0.9,"categories":[],"analysis":"dihapus"}]"#,
+        &["m1".into()],
+    );
+    let nicks = parse_batch_response(
+        r#"[{"message_id":"m1","status":"clean","confidence":0.9,"categories":[],"analysis":"nick aman"}]"#,
+        &["m1".into()],
+    );
+
+    let merged = merge_analysis_results(msgs, nicks);
+
+    assert_eq!(merged.missing, vec!["m1".to_string()]);
+    assert!(merged.verdicts.is_empty());
+}
+
 #[test]
 fn parser_requires_explanations_for_clean_and_deleted_decisions() {
     let raw = r#"[
