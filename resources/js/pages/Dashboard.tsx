@@ -326,7 +326,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             {[
                                 { label: 'Bersih · tidak melanggar', value: stats.cleanVerdicts, tone: 'good' },
                                 { label: 'Dihapus · perlu tindakan', value: stats.deletedVerdicts, tone: 'danger' },
-                                { label: 'Error · analisis gagal', value: stats.errorVerdicts, tone: 'error' },
+                                { label: 'Gagal · analisis tidak selesai', value: stats.errorVerdicts, tone: 'error' },
                             ].map((item) => (
                                 <div key={item.label}>
                                     <span>
