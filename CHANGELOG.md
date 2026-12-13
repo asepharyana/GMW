@@ -1,3 +1,10 @@
+# [1.20.0](https://github.com/MythEclipse/GMW/compare/v1.19.17...v1.20.0) (2026-12-13)
+
+
+### Features
+
+* **i18n:** translate the interface into Indonesian and English ([cc7048b](https://github.com/MythEclipse/GMW/commit/cc7048b2806e5bd6c51fb015b6c341474c48a22e))
+
 ## [1.19.17](https://github.com/MythEclipse/GMW/compare/v1.19.16...v1.19.17) (2026-12-13)
 
 
