@@ -1,3 +1,11 @@
+## [1.19.8](https://github.com/MythEclipse/GMW/compare/v1.19.7...v1.19.8) (2026-12-13)
+
+
+### Bug Fixes
+
+* **retention:** rely on the message_edits cascade, and test it ([d3948e7](https://github.com/MythEclipse/GMW/commit/d3948e786eac584ef39cf401839f94ce13019c5d))
+* **worker:** count abandoned leases so a worker-killing message can die ([6b8a166](https://github.com/MythEclipse/GMW/commit/6b8a1668066694832d0ff7bc3cc23161e280054b))
+
 ## [1.19.7](https://github.com/MythEclipse/GMW/compare/v1.19.6...v1.19.7) (2026-12-13)
 
 
