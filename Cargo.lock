@@ -1213,6 +1213,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serenity",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

@@ -84,7 +84,7 @@ pub async fn discord_status(discord: Inject<DiscordState>, request: Request) -> 
         .map(str::trim)
         .unwrap_or("");
 
-    if !expected.is_empty() && provided == expected {
+    if !expected.is_empty() && crate::http::middleware::mutation_guard::constant_time_eq(provided, &expected) {
         let full: GatewayStatusSnapshot = discord.health.snapshot().await;
         return Ok(Json(serde_json::to_value(full)?));
     }
