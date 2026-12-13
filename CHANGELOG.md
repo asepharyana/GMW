@@ -1,3 +1,10 @@
+## [1.20.1](https://github.com/MythEclipse/GMW/compare/v1.20.0...v1.20.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **i18n:** mount the shell inside the Inertia tree ([e9ebfe9](https://github.com/MythEclipse/GMW/commit/e9ebfe9c52ec737cacafdd5eda7d2d6d00fa20f6))
+
 # [1.20.0](https://github.com/MythEclipse/GMW/compare/v1.19.17...v1.20.0) (2026-12-13)
 
 
