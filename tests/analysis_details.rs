@@ -130,7 +130,11 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
     assert!(!detail.to_string().contains("private.example"));
     assert!(!detail.to_string().contains("enc:v1:"));
 
-    let list = app.get("/api/v1/messages").await;
+    // Scope the list to the fixture's own channel. The list is ordered by
+    // `created_at DESC` with a fixed limit, so any unrelated row with a later
+    // timestamp pushes this one out of the window and the test fails for a reason
+    // that has nothing to do with what it is checking.
+    let list = app.get("/api/v1/messages?channelId=fixture-channel").await;
     list.assert_status(200);
     let list: Value = list.json();
     let summary = list["items"]
@@ -138,10 +142,17 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
         .unwrap()
         .iter()
         .find(|item| item["id"] == message_id)
-        .unwrap();
+        .unwrap_or_else(|| {
+            panic!(
+                "message {message_id} missing from its own channel listing: {}",
+                list["items"]
+            )
+        });
     assert_eq!(summary["verdict_analysis"], detail["verdict_analysis"]);
     assert_eq!(summary["verdict_action"], "delete_message");
-    let verdicts = app.get("/api/v1/moderation/verdicts").await;
+    // Filter by the fixture's own status for the same reason as the message list:
+    // an unfiltered `created_at DESC` window can be filled by unrelated rows.
+    let verdicts = app.get("/api/v1/moderation/verdicts?status=deleted").await;
     verdicts.assert_status(200);
     let verdicts: Value = verdicts.json();
     let verdict = verdicts["items"]
@@ -149,7 +160,12 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
         .unwrap()
         .iter()
         .find(|item| item["message_id"] == message_id)
-        .unwrap();
+        .unwrap_or_else(|| {
+            panic!(
+                "verdict for {message_id} missing from the deleted listing: {}",
+                verdicts["items"]
+            )
+        });
     assert_eq!(verdict["analysis"], detail["verdict_analysis"]);
     assert_eq!(verdict["ai_status"], "retry_wait");
     app.get(format!("/api/v1/messages/{hidden_id}"))
