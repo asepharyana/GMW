@@ -57,6 +57,7 @@ pub struct GmwConfig {
     pub ai_llm_media_max_concurrent: usize,
     pub ai_llm_max_completion_tokens: u32,
     pub ai_llm_vision_analysis_timeout_ms: u64,
+    pub ai_link_fetch_timeout_ms: u64,
 
     // Moderation worker
     pub ai_analysis_max_batch_size: usize,
@@ -269,6 +270,7 @@ impl GmwConfig {
             ai_llm_media_max_concurrent,
             ai_llm_max_completion_tokens: parse_u32("AI_LLM_MAX_COMPLETION_TOKENS", 16384)?,
             ai_llm_vision_analysis_timeout_ms,
+            ai_link_fetch_timeout_ms: parse_u64("AI_LINK_FETCH_TIMEOUT_MS", 8_000)?,
             ai_analysis_max_batch_size,
             ai_analysis_processing_timeout_ms,
             ai_analysis_llm_timeout_ms,

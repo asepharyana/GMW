@@ -532,6 +532,11 @@ pub fn collect_embed_and_component_links(embeds: &[Value], components: &[Value])
         push(embed.pointer("/author/url").and_then(Value::as_str));
         push(embed.pointer("/provider/url").and_then(Value::as_str));
         push(embed.pointer("/video/url").and_then(Value::as_str));
+        if let Some(desc) = embed.get("description").and_then(Value::as_str) {
+            for link in extract_links(desc) {
+                push(Some(&link));
+            }
+        }
         if let Some(fields) = embed.get("fields").and_then(Value::as_array) {
             for field in fields {
                 if let Some(value) = field.get("value").and_then(Value::as_str) {

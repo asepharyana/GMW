@@ -2,21 +2,28 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use laravel::db;
+use moka::future::Cache;
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::ai::client::AiClient;
 use crate::config::gmw::GmwConfig;
+use crate::discord::metadata::{collect_embed_and_component_links, extract_links};
+use crate::moderation::links::{LinkInspection, MAX_LINKS_PER_MESSAGE, SafeHttpClient, inspect_links};
 use crate::moderation::parser::{ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictStatus, parse_batch_response};
 use crate::moderation::policy::MODERATION_SYSTEM_PROMPT;
-use crate::moderation::vision::describe_media_urls;
+use crate::moderation::vision::{MediaCandidate, MediaKind, describe_media_candidates};
 use crate::support::crypto::DataCipher;
 use crate::support::public_error::public_error_summary;
+
+const MAX_MEDIA_PER_MESSAGE: usize = 6;
 
 #[derive(Clone)]
 pub struct ModerationWorkerState {
     pub worker_id: String,
+    pub safe_http: SafeHttpClient,
+    pub link_cache: Cache<String, LinkInspection>,
 }
 
 impl Default for ModerationWorkerState {
@@ -29,8 +36,278 @@ impl ModerationWorkerState {
     pub fn new() -> Self {
         Self {
             worker_id: format!("rust-worker-{}", Uuid::new_v4()),
+            safe_http: SafeHttpClient::new(),
+            link_cache: Cache::builder()
+                .max_capacity(500)
+                .time_to_live(Duration::from_secs(30 * 60))
+                .build(),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct StoredAttachment {
+    pub filename: String,
+    pub url: String,
+    pub discord_url: String,
+    pub content_type: String,
+}
+
+fn url_extension_is(url: &str, exts: &[&str]) -> bool {
+    let base = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    exts.iter().any(|ext| base.ends_with(ext))
+}
+
+fn classify_media_kind(content_type: &str, url: &str, filename: &str) -> Option<MediaKind> {
+    let ct = content_type.to_ascii_lowercase();
+    if ct.contains("gif") || url_extension_is(url, &[".gif"]) || url_extension_is(filename, &[".gif"]) {
+        return Some(MediaKind::Gif);
+    }
+    if ct.starts_with("video/")
+        || url_extension_is(url, &[".mp4", ".webm", ".mov", ".m4v"])
+        || url_extension_is(filename, &[".mp4", ".webm", ".mov", ".m4v"])
+    {
+        return Some(MediaKind::Video);
+    }
+    if ct.starts_with("image/")
+        || url_extension_is(url, &[".png", ".jpg", ".jpeg", ".webp", ".bmp"])
+        || url_extension_is(filename, &[".png", ".jpg", ".jpeg", ".webp", ".bmp"])
+    {
+        return Some(MediaKind::Image);
+    }
+    None
+}
+
+pub fn collect_message_links(
+    content: &str,
+    metadata: Option<&Value>,
+    attachment_urls: &HashSet<String>,
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://"))
+            || attachment_urls.contains(trimmed)
+        {
+            return;
+        }
+        if seen.insert(trimmed.to_string()) && out.len() < MAX_LINKS_PER_MESSAGE {
+            out.push(trimmed.to_string());
+        }
+    };
+
+    if let Some(meta) = metadata {
+        if let Some(links) = meta.get("links").and_then(Value::as_array) {
+            for link in links.iter().filter_map(Value::as_str) {
+                push(link);
+            }
+        }
+        if let Some(forwarded) = meta.get("forwarded").and_then(Value::as_array) {
+            for snap in forwarded {
+                if let Some(snap_content) = snap.get("content").and_then(Value::as_str) {
+                    for link in extract_links(snap_content) {
+                        push(&link);
+                    }
+                }
+                let snap_embeds = snap
+                    .get("embeds")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let snap_comps = snap
+                    .get("components")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for link in collect_embed_and_component_links(&snap_embeds, &snap_comps) {
+                    push(&link);
+                }
+            }
+        }
+    }
+
+    for link in extract_links(content) {
+        push(&link);
+    }
+
+    out
+}
+
+pub fn collect_message_media(
+    attachments: &[StoredAttachment],
+    metadata: Option<&Value>,
+    fetched_links: &[LinkInspection],
+) -> Vec<MediaCandidate> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |cand: MediaCandidate| {
+        if cand.url.trim().is_empty() || out.len() >= MAX_MEDIA_PER_MESSAGE {
+            return;
+        }
+        if seen.insert(cand.url.clone()) {
+            out.push(cand);
+        }
+    };
+
+    for att in attachments {
+        if let Some(kind) = classify_media_kind(&att.content_type, &att.url, &att.filename) {
+            let alt = (att.discord_url != att.url && !att.discord_url.is_empty()).then(|| att.discord_url.clone());
+            push(MediaCandidate {
+                url: att.url.clone(),
+                alternate_url: alt,
+                fallback_image_url: None,
+                kind,
+                label: format!("lampiran: {}", att.filename),
+            });
+        }
+    }
+
+    if let Some(meta) = metadata {
+        if let Some(meta_atts) = meta.get("attachments").and_then(Value::as_array) {
+            for att in meta_atts {
+                let Some(url) = att.get("url").and_then(Value::as_str) else {
+                    continue;
+                };
+                let filename = att.get("filename").and_then(Value::as_str).unwrap_or("file");
+                let ct = att.get("contentType").and_then(Value::as_str).unwrap_or("");
+                if let Some(kind) = classify_media_kind(ct, url, filename) {
+                    push(MediaCandidate {
+                        url: url.to_string(),
+                        alternate_url: None,
+                        fallback_image_url: None,
+                        kind,
+                        label: format!("lampiran: {filename}"),
+                    });
+                }
+            }
+        }
+
+        let push_embeds = |embeds: &[Value], push_fn: &mut dyn FnMut(MediaCandidate)| {
+            for embed in embeds {
+                let embed_kind = embed.get("kind").and_then(Value::as_str).unwrap_or("");
+                let thumb = embed
+                    .pointer("/thumbnail/url")
+                    .and_then(Value::as_str)
+                    .or_else(|| embed.pointer("/image/url").and_then(Value::as_str))
+                    .map(ToOwned::to_owned);
+
+                if let Some(video_url) = embed.pointer("/video/url").and_then(Value::as_str) {
+                    let is_gif = embed_kind.eq_ignore_ascii_case("gifv") || url_extension_is(video_url, &[".gif"]);
+                    push_fn(MediaCandidate {
+                        url: video_url.to_string(),
+                        alternate_url: None,
+                        fallback_image_url: thumb,
+                        kind: if is_gif { MediaKind::Gif } else { MediaKind::Video },
+                        label: if embed_kind.eq_ignore_ascii_case("gifv") {
+                            "GIF embed".to_string()
+                        } else {
+                            "video embed".to_string()
+                        },
+                    });
+                } else if let Some(img_url) = embed.pointer("/image/url").and_then(Value::as_str) {
+                    let kind = if url_extension_is(img_url, &[".gif"]) {
+                        MediaKind::Gif
+                    } else {
+                        MediaKind::Image
+                    };
+                    push_fn(MediaCandidate {
+                        url: img_url.to_string(),
+                        alternate_url: None,
+                        fallback_image_url: None,
+                        kind,
+                        label: "gambar embed".to_string(),
+                    });
+                } else if let Some(thumb_url) = embed.pointer("/thumbnail/url").and_then(Value::as_str) {
+                    let kind = if url_extension_is(thumb_url, &[".gif"]) {
+                        MediaKind::Gif
+                    } else {
+                        MediaKind::Image
+                    };
+                    push_fn(MediaCandidate {
+                        url: thumb_url.to_string(),
+                        alternate_url: None,
+                        fallback_image_url: None,
+                        kind,
+                        label: "thumbnail embed".to_string(),
+                    });
+                }
+            }
+        };
+
+        if let Some(embeds) = meta.get("embeds").and_then(Value::as_array) {
+            push_embeds(embeds, &mut push);
+        }
+
+        if let Some(stickers) = meta.get("stickers").and_then(Value::as_array) {
+            for sticker in stickers {
+                let format = sticker.get("format").and_then(Value::as_str).unwrap_or("");
+                if format.eq_ignore_ascii_case("lottie") {
+                    continue;
+                }
+                if let Some(url) = sticker.get("url").and_then(Value::as_str) {
+                    let name = sticker.get("name").and_then(Value::as_str).unwrap_or("stiker");
+                    push(MediaCandidate {
+                        url: url.to_string(),
+                        alternate_url: None,
+                        fallback_image_url: None,
+                        kind: if format.eq_ignore_ascii_case("gif") {
+                            MediaKind::Gif
+                        } else {
+                            MediaKind::Sticker
+                        },
+                        label: format!("stiker: {name}"),
+                    });
+                }
+            }
+        }
+
+        if let Some(forwarded) = meta.get("forwarded").and_then(Value::as_array) {
+            for snap in forwarded {
+                if let Some(embeds) = snap.get("embeds").and_then(Value::as_array) {
+                    push_embeds(embeds, &mut push);
+                }
+                if let Some(atts) = snap.get("attachments").and_then(Value::as_array) {
+                    for att in atts {
+                        if let Some(url) = att.get("url").and_then(Value::as_str) {
+                            let filename = att.get("filename").and_then(Value::as_str).unwrap_or("file");
+                            let ct = att.get("contentType").and_then(Value::as_str).unwrap_or("");
+                            if let Some(kind) = classify_media_kind(ct, url, filename) {
+                                push(MediaCandidate {
+                                    url: url.to_string(),
+                                    alternate_url: None,
+                                    fallback_image_url: None,
+                                    kind,
+                                    label: format!("lampiran forward: {filename}"),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for link in fetched_links {
+        for media in &link.discovered_media {
+            push(MediaCandidate {
+                url: media.url.clone(),
+                alternate_url: None,
+                fallback_image_url: media.fallback_image_url.clone(),
+                kind: if media.is_gif {
+                    MediaKind::Gif
+                } else if media.is_video {
+                    MediaKind::Video
+                } else {
+                    MediaKind::Image
+                },
+                label: media.label.clone(),
+            });
+        }
+    }
+
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -429,14 +706,14 @@ pub async fn run_once(
     // one query per message; the vision pre-pass itself still runs per message
     // and dedupes through `media_vision_cache`.
     let media_ids: Vec<String> = active.iter().filter(|m| m.has_media).map(|m| m.id.clone()).collect();
-    let mut images_by_message: HashMap<String, Vec<String>> = HashMap::new();
+    let mut attachments_by_message: HashMap<String, Vec<StoredAttachment>> = HashMap::new();
     if !media_ids.is_empty() {
         let ids_json = serde_json::to_string(&media_ids).unwrap_or_else(|_| "[]".to_string());
         // Same trade as the history query: an unreadable attachment lookup means
-        // the model cannot see images that were posted, so a visual violation is
+        // the model cannot see media that was posted, so a visual violation is
         // judged on text alone. Degrade, but say so.
         let att_rows = match db::query!(
-            "SELECT message_id, COALESCE(uploaded_url, discord_url) AS url, type
+            "SELECT message_id, filename, COALESCE(uploaded_url, discord_url) AS url, discord_url, type
              FROM attachments
              WHERE message_id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))"
         )
@@ -445,7 +722,7 @@ pub async fn run_once(
         {
             Ok(rows) => rows,
             Err(err) => {
-                tracing::warn!(%err, "Attachment metadata unavailable; analysing without images");
+                tracing::warn!(%err, "Attachment metadata unavailable; analysing without media");
                 Vec::new()
             }
         };
@@ -457,28 +734,51 @@ pub async fn run_once(
             ) else {
                 continue;
             };
-            if mime.starts_with("image/") {
-                images_by_message.entry(mid).or_default().push(url);
-            }
+            let filename = a.try_get::<String>("filename").unwrap_or_else(|_| "file".to_string());
+            let discord_url = a.try_get::<String>("discord_url").unwrap_or_default();
+            attachments_by_message.entry(mid).or_default().push(StoredAttachment {
+                filename,
+                url,
+                discord_url,
+                content_type: mime,
+            });
         }
     }
 
     let mut prompt_items = Vec::with_capacity(active.len());
     let mut expected_ids = Vec::with_capacity(active.len());
+    let link_timeout = Duration::from_millis(cfg.ai_link_fetch_timeout_ms.max(1_000));
 
     for msg in &active {
         expected_ids.push(msg.id.clone());
-        let mut media_notes = Vec::new();
-        if let Some(urls) = images_by_message.get(&msg.id)
-            && !urls.is_empty()
-        {
-            media_notes = describe_media_urls(cfg, ai, urls).await;
-        }
 
         let parsed_metadata: Option<Value> = msg
             .metadata
             .as_deref()
             .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+        let msg_attachments = attachments_by_message.get(&msg.id).map(Vec::as_slice).unwrap_or(&[]);
+        let mut att_urls: HashSet<String> = HashSet::new();
+        for att in msg_attachments {
+            att_urls.insert(att.url.clone());
+            if !att.discord_url.is_empty() {
+                att_urls.insert(att.discord_url.clone());
+            }
+        }
+
+        let links_to_fetch = collect_message_links(&msg.content, parsed_metadata.as_ref(), &att_urls);
+        let fetched_links = inspect_links(
+            &state.safe_http,
+            &state.link_cache,
+            &links_to_fetch,
+            link_timeout,
+            cfg.ai_llm_media_max_concurrent,
+        )
+        .await;
+        let fetched_links_json: Vec<Value> = fetched_links.iter().map(LinkInspection::to_prompt_json).collect();
+
+        let media_candidates = collect_message_media(msg_attachments, parsed_metadata.as_ref(), &fetched_links);
+        let media_notes = describe_media_candidates(cfg, ai, &state.safe_http, &media_candidates).await;
 
         let display_nick = parsed_metadata
             .as_ref()
@@ -507,6 +807,7 @@ pub async fn run_once(
             "content": msg.content,
             "created_at": msg.created_at,
             "media_descriptions": media_notes,
+            "fetched_links": fetched_links_json,
             "details": details,
         }));
     }
@@ -905,13 +1206,110 @@ fn retry_schedule(cfg: &GmwConfig, attempt: i32, now: i64) -> (&'static str, i64
 
 #[cfg(test)]
 mod tests {
-    use super::{ClaimedMessage, persist_verdicts, reschedule_failed, retry_schedule, verdict_attempt_outcome};
+    use super::{
+        ClaimedMessage, StoredAttachment, collect_message_links, collect_message_media, persist_verdicts,
+        reschedule_failed, retry_schedule, verdict_attempt_outcome,
+    };
     use crate::config::gmw::GmwConfig;
+    use crate::moderation::links::{DiscoveredMedia, LinkInspection};
     use crate::moderation::parser::{VerdictStatus, parse_batch_response};
+    use crate::moderation::vision::MediaKind;
     use crate::support::crypto::DataCipher;
     use laravel::config::Env;
     use laravel::db;
-    use std::collections::HashMap;
+    use serde_json::json;
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn collect_message_links_dedupes_caps_and_skips_attachments() {
+        let mut att_urls = HashSet::new();
+        att_urls.insert("https://cdn.discordapp.com/attachments/1/2/a.png".to_string());
+        let meta = json!({
+            "links": [
+                "https://cdn.discordapp.com/attachments/1/2/a.png",
+                "https://sonorahq.org/",
+                "https://demo.webly.site/app"
+            ],
+            "forwarded": [{
+                "content": "cek https://forwarded.example/page dan https://sonorahq.org/",
+                "embeds": [],
+                "components": []
+            }]
+        });
+        let links = collect_message_links(
+            "Nemu project https://sonorahq.org/ dan https://extra.example/1 https://extra.example/2 https://extra.example/3",
+            Some(&meta),
+            &att_urls,
+        );
+        assert_eq!(links.len(), 5);
+        assert!(!links.contains(&"https://cdn.discordapp.com/attachments/1/2/a.png".to_string()));
+        assert_eq!(links[0], "https://sonorahq.org/");
+    }
+
+    #[test]
+    fn collect_message_media_handles_images_gifs_videos_stickers_and_links() {
+        let attachments = vec![
+            StoredAttachment {
+                filename: "clip.mp4".into(),
+                url: "https://cdn.example/clip.mp4".into(),
+                discord_url: "https://cdn.discordapp.com/clip.mp4".into(),
+                content_type: "video/mp4".into(),
+            },
+            StoredAttachment {
+                filename: "anim.gif".into(),
+                url: "https://cdn.example/anim.gif".into(),
+                discord_url: "https://cdn.example/anim.gif".into(),
+                content_type: "image/gif".into(),
+            },
+        ];
+        let meta = json!({
+            "embeds": [{
+                "kind": "gifv",
+                "video": { "url": "https://media.tenor.com/abc.mp4" },
+                "thumbnail": { "url": "https://media.tenor.com/abc.png" }
+            }],
+            "stickers": [
+                { "name": "wave", "format": "png", "url": "https://cdn.discordapp.com/stickers/1.png" },
+                { "name": "lottie_skip", "format": "lottie", "url": "https://cdn.discordapp.com/stickers/2.json" }
+            ]
+        });
+        let fetched = vec![LinkInspection {
+            url: "https://example.com/pic.png".into(),
+            final_url: None,
+            status: Some(200),
+            fetch_status: "media".into(),
+            content_type: Some("image/png".into()),
+            title: None,
+            site_name: None,
+            description: None,
+            text_excerpt: None,
+            has_password_form: false,
+            note: None,
+            discovered_media: vec![DiscoveredMedia {
+                url: "https://example.com/pic.png".into(),
+                fallback_image_url: None,
+                is_gif: false,
+                is_video: false,
+                label: "gambar dari tautan".into(),
+            }],
+        }];
+
+        let media = collect_message_media(&attachments, Some(&meta), &fetched);
+        assert_eq!(media.len(), 5);
+        assert_eq!(media[0].kind, MediaKind::Video);
+        assert_eq!(
+            media[0].alternate_url.as_deref(),
+            Some("https://cdn.discordapp.com/clip.mp4")
+        );
+        assert_eq!(media[1].kind, MediaKind::Gif);
+        assert_eq!(media[2].kind, MediaKind::Gif);
+        assert_eq!(
+            media[2].fallback_image_url.as_deref(),
+            Some("https://media.tenor.com/abc.png")
+        );
+        assert_eq!(media[3].kind, MediaKind::Sticker);
+        assert_eq!(media[4].kind, MediaKind::Image);
+    }
 
     #[test]
     fn error_verdicts_do_not_count_as_successful_analysis_attempts() {
