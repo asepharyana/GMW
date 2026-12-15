@@ -1,3 +1,10 @@
+# [1.21.0](https://github.com/MythEclipse/GMW/compare/v1.20.8...v1.21.0) (2026-12-15)
+
+
+### Features
+
+* **capture:** capture rich message parts and render them in the dashboard ([c42f09c](https://github.com/MythEclipse/GMW/commit/c42f09c9525123431c3dc6b4d32c733e964d5130))
+
 ## [1.20.8](https://github.com/MythEclipse/GMW/compare/v1.20.7...v1.20.8) (2026-12-15)
 
 
