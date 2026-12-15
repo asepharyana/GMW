@@ -48,6 +48,53 @@ pub fn effective_categories(verdict: &EligibilityVerdict) -> Vec<String> {
     verdict.flags.clone()
 }
 
+/// Everything the "never analyse this message" decision depends on.
+///
+/// The capture path evaluates this at insert/edit time so a message that will
+/// never be judged is stored as `skipped` from its first write. It used to be
+/// inserted `pending` and only flipped by the worker a poll later — and the
+/// `message_created` broadcast in between made the message flash on the
+/// dashboard as "menunggu keputusan" before it disappeared.
+#[derive(Debug, Clone, Copy)]
+pub struct SkipAnalysisContext<'a> {
+    pub channel_id: &'a str,
+    pub thread_id: Option<&'a str>,
+    pub author_id: &'a str,
+    pub is_nsfw: bool,
+    pub is_private: bool,
+}
+
+pub fn should_skip_analysis(cfg: &GmwConfig, ctx: &SkipAnalysisContext<'_>) -> bool {
+    ctx.is_nsfw
+        || ctx.is_private
+        || cfg.ai_skip_analysis_channel_ids.contains(ctx.channel_id)
+        || ctx
+            .thread_id
+            .is_some_and(|tid| cfg.ai_skip_analysis_thread_ids.contains(tid))
+        || cfg.ai_skip_analysis_user_ids.contains(ctx.author_id)
+}
+
+/// The `ai_status` a captured or edited message must start in.
+pub fn capture_ai_status(cfg: &GmwConfig, ctx: &SkipAnalysisContext<'_>) -> &'static str {
+    if should_skip_analysis(cfg, ctx) {
+        "skipped"
+    } else {
+        "pending"
+    }
+}
+
+/// Reads `(nsfw, private)` from a stored metadata document's `channel` object.
+pub fn channel_skip_flags(metadata: Option<&Value>) -> (bool, bool) {
+    let flag = |key: &str| {
+        metadata
+            .and_then(|m| m.get("channel"))
+            .and_then(|c| c.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    (flag("nsfw"), flag("private"))
+}
+
 pub fn holds_exempt_role(cfg: &GmwConfig, msg: &EligibilityMessage) -> bool {
     let Some(roles) = msg
         .metadata

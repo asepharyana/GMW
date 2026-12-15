@@ -555,14 +555,16 @@ pub async fn run_once(
             is_private: r.try_get("is_private").unwrap_or(false),
         };
 
-        let should_skip = msg.is_nsfw
-            || msg.is_private
-            || cfg.ai_skip_analysis_channel_ids.contains(&msg.channel_id)
-            || msg
-                .thread_id
-                .as_ref()
-                .is_some_and(|tid| cfg.ai_skip_analysis_thread_ids.contains(tid))
-            || cfg.ai_skip_analysis_user_ids.contains(&msg.author_id);
+        let should_skip = crate::moderation::eligibility::should_skip_analysis(
+            cfg,
+            &crate::moderation::eligibility::SkipAnalysisContext {
+                channel_id: &msg.channel_id,
+                thread_id: msg.thread_id.as_deref(),
+                author_id: &msg.author_id,
+                is_nsfw: msg.is_nsfw,
+                is_private: msg.is_private,
+            },
+        );
 
         if should_skip {
             skip_ids.push(msg.id);

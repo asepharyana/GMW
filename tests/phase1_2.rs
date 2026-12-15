@@ -113,6 +113,93 @@ fn capture_filters_and_embed_signature() {
     assert_ne!(sig1, sig2);
 }
 
+#[test]
+fn capture_skip_status_is_decided_at_insert_time() {
+    use app::moderation::eligibility::{SkipAnalysisContext, capture_ai_status, channel_skip_flags};
+
+    let cfg = GmwConfig::from_env_lookup(|k| {
+        HashMap::from([
+            ("AI_SKIP_ANALYSIS_CHANNEL_IDS", "skip-chan"),
+            ("AI_SKIP_ANALYSIS_THREAD_IDS", "skip-thread"),
+            ("AI_SKIP_ANALYSIS_USER_IDS", "skip-user"),
+        ])
+        .get(k)
+        .map(|v| (*v).to_string())
+    })
+    .unwrap();
+
+    let base = SkipAnalysisContext {
+        channel_id: "normal",
+        thread_id: None,
+        author_id: "normal-user",
+        is_nsfw: false,
+        is_private: false,
+    };
+    // A message that will never be judged is born `skipped`, so it is never
+    // stored `pending` and never flashes on the dashboard as "menunggu".
+    assert_eq!(capture_ai_status(&cfg, &base), "pending");
+    assert_eq!(
+        capture_ai_status(
+            &cfg,
+            &SkipAnalysisContext {
+                is_private: true,
+                ..base
+            }
+        ),
+        "skipped"
+    );
+    assert_eq!(
+        capture_ai_status(&cfg, &SkipAnalysisContext { is_nsfw: true, ..base }),
+        "skipped"
+    );
+    assert_eq!(
+        capture_ai_status(
+            &cfg,
+            &SkipAnalysisContext {
+                channel_id: "skip-chan",
+                ..base
+            }
+        ),
+        "skipped"
+    );
+    assert_eq!(
+        capture_ai_status(
+            &cfg,
+            &SkipAnalysisContext {
+                thread_id: Some("skip-thread"),
+                ..base
+            }
+        ),
+        "skipped"
+    );
+    assert_eq!(
+        capture_ai_status(
+            &cfg,
+            &SkipAnalysisContext {
+                author_id: "skip-user",
+                ..base
+            }
+        ),
+        "skipped"
+    );
+
+    assert_eq!(
+        channel_skip_flags(Some(&json!({
+            "channel": { "nsfw": false, "private": true }
+        }))),
+        (false, true)
+    );
+    assert_eq!(
+        channel_skip_flags(Some(&json!({ "channel": { "nsfw": true, "private": false } }))),
+        (true, false)
+    );
+    // Absent/garbage metadata degrades to "not skipped by channel", never to
+    // "private" (which would silently drop a message from moderation).
+    assert_eq!(channel_skip_flags(None), (false, false));
+    assert_eq!(channel_skip_flags(Some(&json!({}))), (false, false));
+    assert_eq!(channel_skip_flags(Some(&json!("garbage"))), (false, false));
+}
+
 #[tokio::test]
 async fn gateway_health_tracker_transitions() {
     let tracker = GatewayHealthTracker::new(vec!["100".to_string()]);

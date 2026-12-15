@@ -93,7 +93,19 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &Data
         }
     };
     let created_at = msg.timestamp.unix_timestamp() * 1000;
-    let metadata_str = build_message_metadata(ctx, msg).to_string();
+    let metadata_value = build_message_metadata(ctx, msg);
+    let (is_nsfw, is_private) = crate::moderation::eligibility::channel_skip_flags(Some(&metadata_value));
+    let ai_status = crate::moderation::eligibility::capture_ai_status(
+        cfg,
+        &crate::moderation::eligibility::SkipAnalysisContext {
+            channel_id: &loc.channel_id,
+            thread_id: loc.thread_id.as_deref(),
+            author_id: &user_id,
+            is_nsfw,
+            is_private,
+        },
+    );
+    let metadata_str = metadata_value.to_string();
 
     let (is_reply, is_forward, is_crosspost, ref_msg_id, ref_ch_id, ref_guild_id) =
         if let Some(ref r) = msg.message_reference {
@@ -131,11 +143,11 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &Data
             "INSERT INTO messages (
                 id, guild_id, channel_id, thread_id, user_id, username, avatar_url,
                 content, created_at, type, is_reply, is_forward, is_crosspost,
-                reference_message_id, reference_channel_id, reference_guild_id, metadata
+                reference_message_id, reference_channel_id, reference_guild_id, metadata, ai_status
              ) VALUES (
                 {msg_id}, {guild_id}, {loc.channel_id}, {loc.thread_id}, {user_id}, {username}, {avatar_url},
                 {content}, {created_at}, 'text', {is_reply}, {is_forward}, {is_crosspost},
-                {ref_msg_id}, {ref_ch_id}, {ref_guild_id}, {metadata_str}
+                {ref_msg_id}, {ref_ch_id}, {ref_guild_id}, {metadata_str}, {ai_status}
              ) ON CONFLICT (id) DO NOTHING"
         )
         .insert()
@@ -167,17 +179,23 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &Data
     match tx_res {
         Ok(true) => {
             MESSAGES_CAPTURED_TOTAL.inc();
-            if let Err(err) = (MessageCreated {
-                id: msg_id.clone(),
-                guild_id,
-                channel_id: loc.channel_id,
-                thread_id: loc.thread_id,
-                user_id,
-                username,
-                created_at,
-            })
-            .dispatch()
-            .await
+            // A skipped message is never shown on any surface, so telling the
+            // dashboard it was created only makes it refetch for nothing. The
+            // row is already `skipped` at INSERT (not `pending`), so there is
+            // no window in which a refresh could pick it up as "menunggu
+            // keputusan".
+            if ai_status != "skipped"
+                && let Err(err) = (MessageCreated {
+                    id: msg_id.clone(),
+                    guild_id,
+                    channel_id: loc.channel_id,
+                    thread_id: loc.thread_id,
+                    user_id,
+                    username,
+                    created_at,
+                })
+                .dispatch()
+                .await
             {
                 tracing::warn!(%msg_id, %err, "Failed to broadcast message_created");
             }
@@ -290,6 +308,18 @@ pub async fn handle_message_update(
 
     let edited_at = now_ms();
     let refreshed_metadata = new_metadata.to_string();
+    let (is_nsfw, is_private) = crate::moderation::eligibility::channel_skip_flags(Some(&new_metadata));
+    let author_id = msg.author.id.to_string();
+    let ai_status = crate::moderation::eligibility::capture_ai_status(
+        cfg,
+        &crate::moderation::eligibility::SkipAnalysisContext {
+            channel_id: &loc.channel_id,
+            thread_id: loc.thread_id.as_deref(),
+            author_id: &author_id,
+            is_nsfw,
+            is_private,
+        },
+    );
 
     // An edit that cannot be encrypted must not overwrite the stored ciphertext
     // with cleartext, so abandon the update and let the next event retry.
@@ -318,7 +348,7 @@ pub async fn handle_message_update(
              edited_at = {edited_at},
              metadata = {refreshed_metadata},
              type = 'edited',
-             ai_status = 'pending',
+             ai_status = {ai_status},
              ready_for_work_at = (extract(epoch from now()) * 1000)::bigint,
              worker_id = NULL,
              lease_until = NULL,
@@ -340,10 +370,13 @@ pub async fn handle_message_update(
         return;
     }
 
+    // Always announced on edit: a row that was visible before an edit that
+    // turns it `skipped` (channel went private, author added to the skip list)
+    // must trigger a refresh so the dashboard drops it.
     if let Err(err) = (MessageUpdated {
         id: msg_id.clone(),
         edited_at,
-        ai_status: "pending".to_string(),
+        ai_status: ai_status.to_string(),
     })
     .dispatch()
     .await
