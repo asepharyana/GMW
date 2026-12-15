@@ -4,10 +4,10 @@ import { useEchoPublic } from '@laravel/echo-react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ArrowRight, Hash, MessageSquare, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { ArrowRight, Gauge, Hash, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
-import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading, StatCard } from '@/components/ui';
+import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading } from '@/components/ui';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
 import { contentText, readableText } from '@/lib/readable';
@@ -125,34 +125,38 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                 '-=0.4',
             );
             timeline.from(
-                '.stat-card',
+                '.hero-main',
                 {
-                    y: 30,
-                    rotationX: -10,
-                    scale: 0.96,
+                    y: 26,
+                    rotationX: -8,
                     autoAlpha: 0,
-                    duration: 0.76,
-                    stagger: 0.09,
-                    transformPerspective: 900,
+                    duration: 0.8,
+                    transformPerspective: 1000,
                     clearProps: 'transform,opacity,visibility',
                 },
                 '-=0.18',
             );
             timeline.from(
-                '.stat-icon',
+                '.hero-cell',
                 {
-                    rotation: -26,
-                    scale: 0.55,
+                    y: 22,
                     autoAlpha: 0,
-                    duration: 0.58,
+                    duration: 0.62,
                     stagger: 0.07,
-                    ease: 'back.out(1.8)',
+                    ease: 'power3.out',
                     clearProps: 'transform,opacity,visibility',
                 },
-                '<+=0.12',
+                '<+=0.1',
             );
-            const statValues = root.querySelectorAll<HTMLElement>('.stat-value');
-            const statCounts = [stats.totalMessages, stats.activeUsers, stats.activeChannels, stats.deletedVerdicts];
+            timeline.from('.hero-label, .hero-note', { y: 10, autoAlpha: 0, duration: 0.44, stagger: 0.06 }, '<+=0.12');
+            const statValues = root.querySelectorAll<HTMLElement>('.stat-value, .hero-cell-value');
+            const statCounts = [
+                stats.totalMessages,
+                stats.activeUsers,
+                stats.activeChannels,
+                stats.deletedVerdicts,
+                stats.cleanVerdicts,
+            ];
             statCounts.forEach((count, index) => {
                 const element = statValues[index];
                 if (!element) return;
@@ -198,26 +202,22 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
 
             timeline.from('.verdict-panel', { y: 26, x: 14, autoAlpha: 0, duration: 0.68 }, '-=0.52');
             timeline.fromTo(
-                '.verdict-ring',
+                '.spectrum-seg',
+                { scaleX: 0, autoAlpha: 0 },
                 {
-                    scale: 0.7,
-                    rotation: -175,
-                    autoAlpha: 0,
-                    '--clean-angle': '0deg',
-                    '--deleted-angle': '0deg',
-                    '--total-angle': '0deg',
-                },
-                {
-                    scale: 1,
-                    rotation: -90,
+                    scaleX: 1,
                     autoAlpha: 1,
-                    '--clean-angle': cleanAngle + 'deg',
-                    '--deleted-angle': deletedAngle + 'deg',
-                    '--total-angle': (totalVerdicts ? 360 : 0) + 'deg',
-                    duration: 1.3,
-                    ease: 'back.out(1.45)',
+                    transformOrigin: 'left center',
+                    duration: 0.9,
+                    stagger: 0.09,
+                    ease: 'power3.out',
                 },
                 '-=0.34',
+            );
+            timeline.from(
+                '.verdict-share > strong, .verdict-share > span',
+                { y: 14, autoAlpha: 0, duration: 0.52, stagger: 0.06 },
+                '-=0.78',
             );
             timeline.from('.verdict-legend > div', { x: 12, autoAlpha: 0, duration: 0.4, stagger: 0.08 }, '-=0.76');
             timeline.from(
@@ -367,12 +367,18 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
             previous.activeChannels,
             previous.deletedVerdicts,
         ];
-        const after = [stats.totalMessages, stats.activeUsers, stats.activeChannels, stats.deletedVerdicts];
+        const after = [
+            stats.totalMessages,
+            stats.activeUsers,
+            stats.activeChannels,
+            stats.deletedVerdicts,
+            stats.cleanVerdicts,
+        ];
         previousStats.current = stats;
         if (!root || before.every((value, index) => value === after[index])) return;
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-        const nodes = root.querySelectorAll<HTMLElement>('.stat-value');
+        const nodes = root.querySelectorAll<HTMLElement>('.stat-value, .hero-cell-value');
         const activeTweens: gsap.core.Tween[] = [];
         after.forEach((value, index) => {
             if (value === before[index]) return;
@@ -394,13 +400,20 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
             activeTweens.push(
                 gsap.fromTo(
                     node,
-                    { color: '#147d64', scale: 1.03 },
+                    { color: '#3df2b2', scale: 1.03 },
                     { color, scale: 1, duration: 0.9, ease: 'power2.out', clearProps: 'color,transform' },
                 ),
             );
         });
         return () => activeTweens.forEach((tween) => tween.kill());
-    }, [stats.totalMessages, stats.activeUsers, stats.activeChannels, stats.deletedVerdicts, formatNumber]);
+    }, [
+        stats.totalMessages,
+        stats.activeUsers,
+        stats.activeChannels,
+        stats.deletedVerdicts,
+        stats.cleanVerdicts,
+        formatNumber,
+    ]);
 
     useEffect(() => {
         const next = { clean: cleanAngle, deleted: deletedAngle, total: totalVerdicts ? 360 : 0 };
@@ -409,22 +422,12 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
         if (!previous) return;
         if (previous.clean === next.clean && previous.deleted === next.deleted && previous.total === next.total) return;
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-        const ring = dashboardRef.current?.querySelector<HTMLElement>('.verdict-ring');
-        if (!ring) return;
+        const segments = dashboardRef.current?.querySelectorAll<HTMLElement>('.spectrum-seg');
+        if (!segments?.length) return;
         const tween = gsap.fromTo(
-            ring,
-            {
-                '--clean-angle': previous.clean + 'deg',
-                '--deleted-angle': previous.deleted + 'deg',
-                '--total-angle': previous.total + 'deg',
-            },
-            {
-                '--clean-angle': next.clean + 'deg',
-                '--deleted-angle': next.deleted + 'deg',
-                '--total-angle': next.total + 'deg',
-                duration: 1.05,
-                ease: 'power3.inOut',
-            },
+            segments,
+            { scaleX: 0.86, transformOrigin: 'left center' },
+            { scaleX: 1, duration: 0.9, stagger: 0.06, ease: 'power3.out', clearProps: 'transform' },
         );
         return () => {
             tween.kill();
@@ -560,33 +563,64 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                     }
                 />
 
-                <div className="stats-grid">
-                    <StatCard
-                        label={t('dashboard.statMessages')}
-                        value={formatNumber(stats.totalMessages)}
-                        note={t('dashboard.statMessagesNote')}
-                        icon={MessageSquare}
-                    />
-                    <StatCard
-                        label={t('dashboard.statMembers')}
-                        value={formatNumber(stats.activeUsers)}
-                        note={t('dashboard.statMembersNote')}
-                        icon={Users}
-                    />
-                    <StatCard
-                        label={t('dashboard.statChannels')}
-                        value={formatNumber(stats.activeChannels)}
-                        note={t('dashboard.statChannelsNote')}
-                        icon={Hash}
-                    />
-                    <StatCard
-                        label={t('dashboard.statFlagged')}
-                        value={formatNumber(stats.deletedVerdicts)}
-                        note={t('dashboard.statFlaggedNote')}
-                        icon={Trash2}
-                        tone="danger"
-                    />
-                </div>
+                <section className="hero-readout" aria-label={t('dashboard.statMessages')}>
+                    <div className="hero-main">
+                        <div className="hero-label">
+                            <Gauge size={14} aria-hidden />
+                            {t('dashboard.statMessages')}
+                        </div>
+                        <div className="mega">
+                            <span className="stat-value">{formatNumber(stats.totalMessages)}</span>
+                        </div>
+                        <p className="hero-note">{t('dashboard.statMessagesNote')}</p>
+                    </div>
+                    <div className="hero-side">
+                        <div className="hero-cell">
+                            <div className="hero-cell-top">
+                                {t('dashboard.statMembers')}
+                                <Users size={16} aria-hidden />
+                            </div>
+                            <div>
+                                <span className="hero-cell-value">{formatNumber(stats.activeUsers)}</span>
+                                <div className="hero-cell-note">{t('dashboard.statMembersNote')}</div>
+                            </div>
+                        </div>
+                        <div className="hero-cell">
+                            <div className="hero-cell-top">
+                                {t('dashboard.statChannels')}
+                                <Hash size={16} aria-hidden />
+                            </div>
+                            <div>
+                                <span className="hero-cell-value">{formatNumber(stats.activeChannels)}</span>
+                                <div className="hero-cell-note">{t('dashboard.statChannelsNote')}</div>
+                            </div>
+                        </div>
+                        <div className="hero-cell tone-danger">
+                            <div className="hero-cell-top">
+                                {t('dashboard.statFlagged')}
+                                <Trash2 size={16} aria-hidden />
+                            </div>
+                            <div>
+                                <span className="hero-cell-value">{formatNumber(stats.deletedVerdicts)}</span>
+                                <div className="hero-cell-note">{t('dashboard.statFlaggedNote')}</div>
+                            </div>
+                        </div>
+                        <div className="hero-cell">
+                            <div className="hero-cell-top">
+                                {t('dashboard.legendClean')}
+                                <ShieldCheck size={16} aria-hidden />
+                            </div>
+                            <div>
+                                <span className="hero-cell-value">{formatNumber(stats.cleanVerdicts)}</span>
+                                <div className="hero-cell-note">
+                                    {totalVerdicts
+                                        ? `${cleanPercent}% · ${t('dashboard.ringClean', { count: formatNumber(totalVerdicts) })}`
+                                        : t('dashboard.ringEmpty')}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
 
                 <div className="overview-charts">
                     <section className="panel activity-panel">
@@ -702,23 +736,42 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                             title={t('dashboard.verdictTitle')}
                             aside={<ShieldCheck size={19} className="muted-icon" />}
                         />
-                        <div
-                            className={`verdict-ring ${totalVerdicts === 0 ? 'verdict-ring-empty' : ''}`}
-                            style={
-                                {
-                                    '--clean-angle': `${cleanAngle}deg`,
-                                    '--deleted-angle': `${deletedAngle}deg`,
-                                    '--total-angle': `${totalVerdicts ? 360 : 0}deg`,
-                                } as CSSProperties
-                            }
-                        >
-                            <div className="verdict-ring-center">
-                                <strong>{totalVerdicts ? formatNumber(stats.cleanVerdicts) : '—'}</strong>
+                        <div className="verdict-body">
+                            <div className="verdict-share">
+                                <strong>
+                                    {totalVerdicts ? formatNumber(cleanPercent) : '—'}
+                                    {totalVerdicts ? <em>%</em> : null}
+                                </strong>
                                 <span>
                                     {totalVerdicts
                                         ? t('dashboard.ringClean', { count: formatNumber(totalVerdicts) })
                                         : t('dashboard.ringEmpty')}
                                 </span>
+                            </div>
+                            <div
+                                className="spectrum"
+                                role="img"
+                                aria-label={`${t('dashboard.legendClean')} ${cleanPercent}% · ${t('dashboard.legendDeleted')} · ${t('dashboard.legendError')}`}
+                            >
+                                {stats.cleanVerdicts > 0 && (
+                                    <span
+                                        className="spectrum-seg spectrum-seg-good"
+                                        style={{ '--seg-grow': stats.cleanVerdicts } as CSSProperties}
+                                    />
+                                )}
+                                {stats.deletedVerdicts > 0 && (
+                                    <span
+                                        className="spectrum-seg spectrum-seg-danger"
+                                        style={{ '--seg-grow': stats.deletedVerdicts } as CSSProperties}
+                                    />
+                                )}
+                                {stats.errorVerdicts > 0 && (
+                                    <span
+                                        className="spectrum-seg spectrum-seg-error"
+                                        style={{ '--seg-grow': stats.errorVerdicts } as CSSProperties}
+                                    />
+                                )}
+                                {totalVerdicts === 0 && <span className="spectrum-empty" />}
                             </div>
                         </div>
                         <div className="verdict-legend">

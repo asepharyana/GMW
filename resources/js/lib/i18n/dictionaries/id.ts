@@ -29,6 +29,8 @@ export const id = {
     'common.dismiss': 'Tutup',
     'common.loading': 'Memuat…',
     'common.encryptedText': 'Teks tersimpan terenkripsi dan tidak dapat ditampilkan di sini.',
+    'common.themeLight': 'Ganti ke tema terang',
+    'common.themeDark': 'Ganti ke tema gelap',
 
     'nav.dashboard.label': 'Ringkasan',
     'nav.dashboard.description': 'Komunitas dalam satu pandang',

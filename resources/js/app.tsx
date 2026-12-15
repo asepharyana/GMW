@@ -78,7 +78,7 @@ configureReverbEcho();
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: '#147d64',
+        color: '#3df2b2',
     },
     /**
      * Wrap each page rather than the whole app.

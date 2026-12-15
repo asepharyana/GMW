@@ -1,9 +1,18 @@
 <!DOCTYPE html>
-<html lang="{{ page.props.locale or 'id' }}">
+<html lang="{{ page.props.locale or 'id' }}" data-theme="dark">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="theme-color" content="#151d1c">
+        <meta name="theme-color" content="#05080d">
+        <script>
+            // Apply the remembered theme before first paint so a light-mode
+            // reader never sees a dark flash. No stored value means dark.
+            try {
+                if (localStorage.getItem('gmw-theme') === 'light') {
+                    document.documentElement.dataset.theme = 'light';
+                }
+            } catch (_) {}
+        </script>
         {{ vite_react_refresh() }}
         {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
         {{ inertia_head }}

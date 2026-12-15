@@ -248,7 +248,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
             tweens.push(
                 gsap.fromTo(
                     node,
-                    { color: '#147d64', scale: 1.06 },
+                    { color: '#3df2b2', scale: 1.06 },
                     {
                         color: gsap.getProperty(node, 'color'),
                         scale: 1,

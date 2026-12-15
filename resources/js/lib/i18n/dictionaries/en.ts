@@ -27,6 +27,8 @@ export const en: Record<MessageKey, string> = {
     'common.dismiss': 'Dismiss',
     'common.loading': 'Loading…',
     'common.encryptedText': 'The stored text is encrypted and cannot be displayed here.',
+    'common.themeLight': 'Switch to light theme',
+    'common.themeDark': 'Switch to dark theme',
 
     'nav.dashboard.label': 'Overview',
     'nav.dashboard.description': 'The community at a glance',

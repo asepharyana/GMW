@@ -3,7 +3,20 @@ import { useConnectionStatus, useEchoPublic } from '@laravel/echo-react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { Activity, Bot, FileText, LayoutDashboard, Menu, Radio, Send, Shield, Trash2, X } from 'lucide-react';
+import {
+    Activity,
+    Bot,
+    FileText,
+    LayoutDashboard,
+    Menu,
+    Moon,
+    Radio,
+    Send,
+    Shield,
+    Sun,
+    Trash2,
+    X,
+} from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { useI18n } from '@/lib/i18n/provider';
@@ -34,6 +47,15 @@ const navIcons = {
 const mobileQuery = '(max-width: 767px)';
 
 const CHAT_USER_KEY = 'gmw-chat-user';
+const THEME_KEY = 'gmw-theme';
+
+type Theme = 'dark' | 'light';
+
+/** Read the theme the boot script wrote on <html>, so the toggle starts in sync. */
+function initialTheme(): Theme {
+    if (typeof document === 'undefined') return 'dark';
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
 
 /**
  * A stable id for this browser, so the assistant's history is per-visitor
@@ -81,6 +103,7 @@ export function Shell({ children }: { children: ReactNode }) {
     const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
     const [chatBusy, setChatBusy] = useState<'history' | 'send' | 'clear' | null>(null);
     const [chatError, setChatError] = useState('');
+    const [theme, setTheme] = useState<Theme>(initialTheme);
     const railRef = useRef<HTMLElement>(null);
     const mainRef = useRef<HTMLElement>(null);
     const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -232,6 +255,15 @@ export function Shell({ children }: { children: ReactNode }) {
     })();
 
     useEchoPublic<QueueStatusPayload>('gmw', 'analysis_queue_status', setQueue);
+
+    useEffect(() => {
+        document.documentElement.dataset.theme = theme;
+        try {
+            localStorage.setItem(THEME_KEY, theme);
+        } catch {
+            // Storage blocked: the theme still applies for this document.
+        }
+    }, [theme]);
 
     useEffect(() => {
         if (connection !== 'connected') setQueue(null);
@@ -394,6 +426,10 @@ export function Shell({ children }: { children: ReactNode }) {
 
     return (
         <div className="app-shell">
+            <div className="ground" aria-hidden="true">
+                <div className="ground-grid" />
+                <div className="ground-bloom" />
+            </div>
             <a className="skip-link" href="#main-content">
                 {t('common.skipToContent')}
             </a>
@@ -454,6 +490,9 @@ export function Shell({ children }: { children: ReactNode }) {
                                 className={`nav-link ${isActive ? 'nav-link-active' : ''}`}
                                 aria-current={isActive ? 'page' : undefined}
                             >
+                                <span className="nav-index" aria-hidden="true">
+                                    {String(item.order).padStart(2, '0')}
+                                </span>
                                 <span className="nav-icon">
                                     <Icon size={18} strokeWidth={isActive ? 2.2 : 1.8} />
                                 </span>
@@ -522,6 +561,15 @@ export function Shell({ children }: { children: ReactNode }) {
                             <span className={`status-dot status-${pipeline.tone}`} />
                             <span>{pipeline.label}</span>
                         </div>
+                        <button
+                            type="button"
+                            className="icon-button theme-toggle"
+                            onClick={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
+                            aria-label={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+                            title={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+                        >
+                            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+                        </button>
                         <LanguageSwitcher locale={locale} path={url} csrfToken={props.csrfToken ?? ''} />
                         <button
                             type="button"
