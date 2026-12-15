@@ -1,3 +1,10 @@
+## [1.20.7](https://github.com/MythEclipse/GMW/compare/v1.20.6...v1.20.7) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ui:** decrypt verdict reason and hide ciphertext in moderation views ([159e56e](https://github.com/MythEclipse/GMW/commit/159e56e425162adfb857fb025e088491c460766e))
+
 ## [1.20.6](https://github.com/MythEclipse/GMW/compare/v1.20.5...v1.20.6) (2026-12-13)
 
 
