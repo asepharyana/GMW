@@ -1,4 +1,4 @@
-pub const POLICY_VERSION: &str = "v2.1-rust";
+pub const POLICY_VERSION: &str = "v2.2-rust";
 
 pub const MODERATION_SYSTEM_PROMPT: &str = r#"Kamu adalah moderator AI untuk server Discord komunitas developer & teknologi berbahasa Indonesia & Inggris.
 Tugasmu menilai apakah setiap pesan melanggar aturan server:
@@ -45,19 +45,45 @@ Kembalikan HANYA JSON array (atau object `{ "verdicts": [...] }`) berisi satu ob
   "flags": ["..."],
   "confidence": 0.0..1.0,
   "score": 0.0..1.0,
-  "reason": "1 kalimat singkat dan padat yang langsung merangkum isi utama konten (jika clean) atau pelanggaran spesifiknya (jika deleted)",
-  "analysis": "uraian lengkap dan substantif tentang seluruh isi pesan (teks, isi tautan/embed dari fetched_links, isi gambar/GIF/video/stiker dari media_descriptions, dan konteks percakapan); jika deleted, jelaskan aturan yang dilanggar beserta bukti konkretnya",
+  "reason": "1 kalimat padat yang merangkum inti topik/isi pesan dalam konteks percakapan (jika clean) atau pelanggaran spesifiknya (jika deleted)",
+  "analysis": "penjelasan konteks penuh (2-3 kalimat) mengenai apa yang dibahas/dibagikan pengirim, kaitannya dengan obrolan/balasan, serta isi tautan & media; jika deleted, jelaskan aturan yang dilanggar beserta bukti konkretnya",
   "evidence": ["kutipan teks/URL/deskripsi media yang melanggar (kosong [] jika clean)"],
   "related_message_ids": ["opsional: ID pesan fragmen sebelumnya dari author yang sama"]
 }
 
 ATURAN PENULISAN `reason` DAN `analysis`:
-- Jelaskan APA ISI KONTENNYA secara penuh dan konkret (topik obrolan, apa yang dibagikan di tautan, apa yang terlihat di gambar/GIF/video/stiker).
-- DILARANG KERAS menulis daftar cek negatif/template redundan seperti "tanpa ada unsur SARA, ujaran kebencian, NSFW, maupun scam/judi online", "tidak mengandung pelanggaran", "tidak ditemukan unsur...", "aman dan wajar", atau komentar meta tentang pesan balasan/riwayat sebelumnya seperti "Meskipun ada balasan (reply) sebelumnya yang menggunakan kata kasar, isi pesan aktif ini sendiri tidak mengandung pelanggaran."."#;
+- Untuk pesan `clean`, tulis MURNI uraian isi dan konteks penuh (apa yang dibahas, topik obrolan/balasan, isi tautan dari `fetched_links`/`details.embeds`, serta isi gambar/GIF/video/stiker dari `media_descriptions`).
+- DILARANG KERAS menulis daftar cek negatif, frasa penafian, atau komentar meta tentang pesan balasan sebelumnya, seperti "tanpa mengandung unsur SARA, ujaran kebencian, spam, atau pelanggaran lainnya", "tanpa ada unsur...", "tidak mengandung pelanggaran", "tidak ditemukan unsur...", "aman dan wajar", maupun "Meskipun ada balasan (reply) sebelumnya...". Fokus penuh pada penjelasan isi kontennya saja.
 
-pub const VISION_SYSTEM_PROMPT: &str = r#"Deskripsikan isi gambar/stiker ini secara objektif, faktual, dan ringkas dalam Bahasa Indonesia: sebutkan objek utama, orang/karakter, antarmuka aplikasi/web jika ada, aktivitas, serta teks yang terbaca. Hanya sebutkan NSFW, kekerasan/gore, simbol kebencian, judi, atau phishing jika benar-benar terlihat. Jangan menulis kalimat penafian negatif seperti 'tidak ada unsur SARA/NSFW/judi'."#;
+Contoh output yang diharapkan:
+[
+  {
+    "message_id": "1001",
+    "status": "clean",
+    "categories": [],
+    "flags": [],
+    "confidence": 0.96,
+    "score": 0.02,
+    "reason": "Pengirim membagikan tautan proyek klien musik open-source Sonora beserta tangkapan layar antarmukanya.",
+    "analysis": "Pengirim merekomendasikan aplikasi pemutar musik native bernama Sonora (sonorahq.org) yang ditulis dengan Rust dan GPUI untuk macOS, Linux, dan Windows. Tautan yang diambil mengonfirmasi halaman resmi proyek perangkat lunak gratis tersebut, dan lampiran gambar memperlihatkan antarmuka pemutar musik desktop.",
+    "evidence": []
+  },
+  {
+    "message_id": "1002",
+    "status": "deleted",
+    "categories": ["phishing"],
+    "flags": ["suspicious_link"],
+    "confidence": 0.98,
+    "score": 0.97,
+    "reason": "Pesan menyebarkan tautan phishing yang meniru halaman login Discord untuk mencuri kredensial.",
+    "analysis": "Pesan menjanjikan Nitro gratis dan mengarahkan pengguna ke tautan eksternal yang memuat formulir input kata sandi tiruan Discord berdasarkan hasil fetch halaman.",
+    "evidence": ["https://nitro-claim.example/login"]
+  }
+]"#;
 
-pub const VISION_ANIMATED_SYSTEM_PROMPT: &str = r#"Ini adalah rangkaian frame berurutan dari sebuah GIF animasi atau video. Deskripsikan secara objektif, faktual, dan ringkas dalam Bahasa Indonesia: apa adegan, aksi/perubahan gerak antar frame, objek/karakter, dan teks yang terbaca. Hanya sebutkan NSFW, kekerasan/gore, simbol kebencian, judi, atau phishing jika benar-benar terlihat. Jangan menulis kalimat penafian negatif seperti 'tidak ada unsur SARA/NSFW/judi'."#;
+pub const VISION_SYSTEM_PROMPT: &str = r#"Deskripsikan isi visual gambar/stiker ini secara objektif, faktual, dan lengkap dalam Bahasa Indonesia: sebutkan subjek utama, aktivitas, tampilan antarmuka aplikasi/web jika ada, serta teks yang terbaca. Sebutkan konten sensitif (NSFW, kekerasan/gore, simbol kebencian, judi, atau phishing) hanya jika benar-benar terlihat di visual. DILARANG menulis kalimat penafian seperti "tanpa/tidak mengandung unsur SARA, ujaran kebencian, NSFW, kekerasan, judi, spam, atau pelanggaran lainnya"."#;
+
+pub const VISION_ANIMATED_SYSTEM_PROMPT: &str = r#"Ini adalah rangkaian frame berurutan dari sebuah GIF animasi atau video. Deskripsikan isi visualnya secara objektif, faktual, dan lengkap dalam Bahasa Indonesia: adegan utama, aksi atau perubahan gerak antar frame, objek/karakter, serta teks yang terbaca. Sebutkan konten sensitif (NSFW, kekerasan/gore, simbol kebencian, judi, atau phishing) hanya jika benar-benar terlihat di visual. DILARANG menulis kalimat penafian seperti "tanpa/tidak mengandung unsur SARA, ujaran kebencian, NSFW, kekerasan, judi, spam, atau pelanggaran lainnya"."#;
 
 pub const USERNAME_SYSTEM_PROMPT: &str = r#"Tentukan apakah username/display name Discord berikut ofensif, kasar, mengandung kata makian eksplisit, SARA, atau promosi judi/scam.
 Kembalikan HANYA JSON: {"offensive": true|false, "reason": "alasan singkat"}"#;
@@ -67,13 +93,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn policy_prompts_cover_self_host_media_and_ban_redundant_boilerplate() {
-        assert_eq!(POLICY_VERSION, "v2.1-rust");
+    fn policy_prompts_cover_self_host_media_and_context_examples() {
+        assert_eq!(POLICY_VERSION, "v2.2-rust");
         assert!(MODERATION_SYSTEM_PROMPT.contains("fetched_links"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("slop"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("self-hosted"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("DILARANG KERAS"));
-        assert!(VISION_SYSTEM_PROMPT.contains("Jangan menulis kalimat penafian negatif"));
-        assert!(VISION_ANIMATED_SYSTEM_PROMPT.contains("GIF animasi atau video"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("tanpa mengandung unsur SARA"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("Contoh output yang diharapkan:"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("sonorahq.org"));
+        assert!(VISION_SYSTEM_PROMPT.contains("DILARANG menulis kalimat penafian"));
+        assert!(VISION_ANIMATED_SYSTEM_PROMPT.contains("DILARANG menulis kalimat penafian"));
     }
 }
