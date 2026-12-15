@@ -105,7 +105,8 @@ export const id = {
     'analysisState.retry_wait':
         'Analisis menunggu percobaan ulang. Belum ada keputusan final; detail proses memuat kegagalan yang tercatat.',
     'analysisState.dead': 'Analisis belum berhasil dan masuk pemulihan otomatis. Belum ada keputusan final.',
-    'analysisState.skipped': 'Pesan tidak diproses lebih lanjut. Belum ada alasan keputusan AI yang tercatat.',
+    'analysisState.skipped':
+        'Analisis dilewati karena channel ini bersifat privat atau dikecualikan dari moderasi. Pesan tetap tersimpan, tetapi tidak dinilai AI.',
     'analysisState.analyzed':
         'Proses ditandai selesai, tetapi keputusan dan alasannya belum tersedia pada catatan ini.',
     'analysisState.none': 'Belum ada analisis yang tercatat untuk pesan ini.',

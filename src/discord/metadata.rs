@@ -1,5 +1,8 @@
 use serde_json::{Value, json};
-use serenity::all::{ChannelType, Message, MessageFlags};
+use serenity::all::{
+    ChannelType, Guild, GuildChannel, Message, MessageFlags, PermissionOverwrite, PermissionOverwriteType, Permissions,
+    RoleId,
+};
 use serenity::client::Context;
 
 #[derive(Debug, Clone)]
@@ -68,6 +71,75 @@ pub fn embed_evidence_signature(embeds: &[Value]) -> String {
         .join(";")
 }
 
+/// Applies the `@everyone` permission overwrites for one channel/category level.
+pub fn apply_everyone_overwrites(
+    mut permissions: Permissions,
+    overwrites: &[PermissionOverwrite],
+    everyone_role_id: RoleId,
+) -> Permissions {
+    for overwrite in overwrites {
+        if matches!(overwrite.kind, PermissionOverwriteType::Role(role_id) if role_id == everyone_role_id) {
+            permissions.remove(overwrite.deny);
+            permissions.insert(overwrite.allow);
+        }
+    }
+    permissions
+}
+
+/// Whether `@everyone` can view a channel after applying overwrites from the
+/// root category down to the channel itself (or its parent chain).
+pub fn everyone_can_view(
+    base_permissions: Permissions,
+    overwrite_levels: &[&[PermissionOverwrite]],
+    everyone_role_id: RoleId,
+) -> bool {
+    let permissions = overwrite_levels
+        .iter()
+        .fold(base_permissions, |permissions, overwrites| {
+            apply_everyone_overwrites(permissions, overwrites, everyone_role_id)
+        });
+    permissions.contains(Permissions::VIEW_CHANNEL)
+}
+
+/// Whether a channel is private to the guild's default `@everyone` role.
+///
+/// Discord keeps a channel readable by everyone unless the effective
+/// permissions after the `@everyone` role and the channel/category overwrites
+/// remove `View Channel`. A private channel (and every thread under it, which
+/// inherits its parent's visibility) is out of scope for AI moderation: its
+/// content is deliberately limited to the roles granted access, so analysing
+/// it would send restricted messages to the model.
+pub fn channel_hidden_from_everyone(
+    kind: ChannelType,
+    base_permissions: Permissions,
+    overwrite_levels: &[&[PermissionOverwrite]],
+    everyone_role_id: RoleId,
+) -> bool {
+    kind == ChannelType::PrivateThread || !everyone_can_view(base_permissions, overwrite_levels, everyone_role_id)
+}
+
+pub fn is_everyone_hidden_channel(guild: &Guild, channel: &GuildChannel) -> bool {
+    let everyone_role_id = guild.id.everyone_role();
+    let base_permissions = guild
+        .roles
+        .get(&everyone_role_id)
+        .map(|role| role.permissions)
+        .unwrap_or(Permissions::VIEW_CHANNEL);
+
+    let mut chain: Vec<&GuildChannel> = Vec::new();
+    let mut current = Some(channel);
+    while let Some(channel) = current {
+        chain.push(channel);
+        current = channel.parent_id.and_then(|parent_id| guild.channels.get(&parent_id));
+    }
+    chain.reverse();
+    let levels: Vec<&[PermissionOverwrite]> = chain
+        .iter()
+        .map(|channel| channel.permission_overwrites.as_slice())
+        .collect();
+    channel_hidden_from_everyone(channel.kind, base_permissions, &levels, everyone_role_id)
+}
+
 pub fn extract_embeds_json(msg: &Message) -> Vec<Value> {
     msg.embeds
         .iter()
@@ -88,6 +160,7 @@ pub fn build_message_metadata(ctx: &Context, msg: &Message) -> Value {
     let mut channel_name: Option<String> = None;
     let mut channel_topic: Option<String> = None;
     let mut channel_nsfw = false;
+    let mut channel_private = false;
     let mut member_display_name: Option<String> = None;
     let mut member_roles: Vec<String> = Vec::new();
 
@@ -98,6 +171,9 @@ pub fn build_message_metadata(ctx: &Context, msg: &Message) -> Value {
             channel_name = Some(ch.name.clone());
             channel_topic = ch.topic.clone();
             channel_nsfw = ch.nsfw;
+            channel_private = is_everyone_hidden_channel(&guild, ch);
+        } else if let Some(thread) = guild.threads.iter().find(|t| t.id == msg.channel_id) {
+            channel_private = is_everyone_hidden_channel(&guild, thread);
         }
         if let Some(member) = guild.members.get(&msg.author.id) {
             member_display_name = Some(member.display_name().to_string());
@@ -155,6 +231,7 @@ pub fn build_message_metadata(ctx: &Context, msg: &Message) -> Value {
             "name": channel_name,
             "topic": channel_topic,
             "nsfw": channel_nsfw,
+            "private": channel_private,
         },
         "member": {
             "displayName": member_display_name,

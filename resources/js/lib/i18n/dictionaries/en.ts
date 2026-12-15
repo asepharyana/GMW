@@ -104,7 +104,8 @@ export const en: Record<MessageKey, string> = {
         'The analysis is waiting for another attempt. There is no final decision yet; the process details hold the recorded failures.',
     'analysisState.dead':
         'The analysis did not succeed and entered automatic recovery. There is no final decision yet.',
-    'analysisState.skipped': 'The message was not processed further. No AI decision reason was recorded.',
+    'analysisState.skipped':
+        'Analysis was skipped because this channel is private or exempt from moderation. The message is still stored, but it was not judged by AI.',
     'analysisState.analyzed': 'The process is marked complete, but this record has no decision or reason yet.',
     'analysisState.none': 'No analysis has been recorded for this message.',
 

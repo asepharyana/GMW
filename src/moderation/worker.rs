@@ -46,6 +46,7 @@ struct ClaimedMessage {
     attempts: i32,
     has_media: bool,
     is_nsfw: bool,
+    is_private: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -243,7 +244,8 @@ pub async fn run_once(
                 m.created_at,
                 c.attempts::int AS attempts,
                 (a.n IS NOT NULL) AS has_media,
-                COALESCE((m.metadata::jsonb -> 'channel' ->> 'nsfw')::boolean, false) AS is_nsfw
+                COALESCE((m.metadata::jsonb -> 'channel' ->> 'nsfw')::boolean, false) AS is_nsfw,
+                COALESCE((m.metadata::jsonb -> 'channel' ->> 'private')::boolean, false) AS is_private
          FROM claim_messages({state.worker_id}::text, {batch_limit}::int, {lease_ms}::int) AS c
          JOIN messages m ON m.id = c.id
          LEFT JOIN LATERAL (
@@ -273,9 +275,11 @@ pub async fn run_once(
             attempts: r.try_get("attempts").unwrap_or(1),
             has_media: r.try_get("has_media").unwrap_or(false),
             is_nsfw: r.try_get("is_nsfw").unwrap_or(false),
+            is_private: r.try_get("is_private").unwrap_or(false),
         };
 
         let should_skip = msg.is_nsfw
+            || msg.is_private
             || cfg.ai_skip_analysis_channel_ids.contains(&msg.channel_id)
             || msg
                 .thread_id
@@ -963,6 +967,7 @@ mod tests {
             attempts: 1,
             has_media: false,
             is_nsfw: false,
+            is_private: false,
         };
         let worker_id = "fixture-worker";
         // This test builds its own application, so it must create the schema the

@@ -188,3 +188,69 @@ fn data_cipher_aes256_gcm_round_trip() {
         vec!["a".to_string(), "b".to_string()]
     );
 }
+
+#[test]
+fn private_channels_deny_everyone_view_channel() {
+    use app::discord::metadata::{channel_hidden_from_everyone, everyone_can_view};
+    use serenity::all::{PermissionOverwrite, PermissionOverwriteType, Permissions, RoleId, UserId};
+
+    let everyone = RoleId::new(100);
+    let base = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
+    let allow_all = vec![PermissionOverwrite {
+        allow: Permissions::VIEW_CHANNEL,
+        deny: Permissions::empty(),
+        kind: PermissionOverwriteType::Role(everyone),
+    }];
+    let deny_view = vec![PermissionOverwrite {
+        allow: Permissions::empty(),
+        deny: Permissions::VIEW_CHANNEL,
+        kind: PermissionOverwriteType::Role(everyone),
+    }];
+    let member_deny = vec![PermissionOverwrite {
+        allow: Permissions::empty(),
+        deny: Permissions::VIEW_CHANNEL,
+        kind: PermissionOverwriteType::Member(UserId::new(200)),
+    }];
+
+    assert!(!channel_hidden_from_everyone(
+        serenity::all::ChannelType::Text,
+        base,
+        &[allow_all.as_slice()],
+        everyone
+    ));
+    assert!(channel_hidden_from_everyone(
+        serenity::all::ChannelType::Text,
+        base,
+        &[deny_view.as_slice()],
+        everyone
+    ));
+    // A category-level deny applies to a child channel with no overwrite of its own.
+    assert!(channel_hidden_from_everyone(
+        serenity::all::ChannelType::Text,
+        base,
+        &[deny_view.as_slice(), &[]],
+        everyone
+    ));
+    // A channel-level allow re-enables view for @everyone under a hidden category.
+    assert!(!channel_hidden_from_everyone(
+        serenity::all::ChannelType::Text,
+        base,
+        &[deny_view.as_slice(), allow_all.as_slice()],
+        everyone
+    ));
+    // A member overwrite is not an @everyone default permission.
+    assert!(!channel_hidden_from_everyone(
+        serenity::all::ChannelType::Text,
+        base,
+        &[member_deny.as_slice()],
+        everyone
+    ));
+    // Private threads are always hidden from @everyone.
+    assert!(channel_hidden_from_everyone(
+        serenity::all::ChannelType::PrivateThread,
+        base,
+        &[allow_all.as_slice()],
+        everyone
+    ));
+    assert!(!everyone_can_view(base, &[deny_view.as_slice()], everyone));
+}

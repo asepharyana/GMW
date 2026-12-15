@@ -156,6 +156,7 @@ pub async fn run_once(
                 )
               )
               AND COALESCE((m.metadata::jsonb -> 'channel' ->> 'nsfw')::boolean, false) = false
+              AND COALESCE((m.metadata::jsonb -> 'channel' ->> 'private')::boolean, false) = false
             ORDER BY v.created_at ASC
             LIMIT 10
             FOR UPDATE OF v SKIP LOCKED
