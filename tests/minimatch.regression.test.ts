@@ -6,14 +6,16 @@ import { test, expect } from 'vitest';
  *
  * nodemon watches files with `require('minimatch')` (see
  * node_modules/nodemon/lib/monitor/match.js) and pins `minimatch: ^10.2.1`.
- * The package.json `overrides` pin forces every tree to 11.0.8, so this test
- * locks in: (1) the resolved version is the patched 11.0.8, and (2) the
+ * The package.json `overrides` pin forces every tree to the patched release,
+ * so this test locks in: (1) the resolved version matches that pin, and (2) the
  * CommonJS entry nodemon relies on still matches its watch/ignore patterns.
  */
-test('minimatch resolves to the patched 11.0.8', () => {
+test('minimatch resolves to the version pinned in package.json', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { version } = require('minimatch/package.json');
-    expect(version).toBe('11.0.8');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { overrides } = require('../package.json');
+    expect(version).toBe(overrides.minimatch);
 });
 
 test('minimatch CommonJS entry works for nodemon watch patterns', () => {

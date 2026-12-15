@@ -28,6 +28,7 @@ export const id = {
     'common.retry': 'Coba lagi',
     'common.dismiss': 'Tutup',
     'common.loading': 'Memuat…',
+    'common.encryptedText': 'Teks tersimpan terenkripsi dan tidak dapat ditampilkan di sini.',
 
     'nav.dashboard.label': 'Ringkasan',
     'nav.dashboard.description': 'Komunitas dalam satu pandang',
@@ -304,6 +305,8 @@ export const id = {
     'analysis.sourceRecorded': 'Tercatat dari analisis',
     'analysis.sourceAnalysis': 'Dari uraian analisis',
     'analysis.sourceMissing': 'Penjelasan belum tersedia',
+    'analysis.sourceEncrypted': 'Tersimpan terenkripsi',
+    'analysis.reasonEncrypted': 'Alasan keputusan tersimpan terenkripsi dan tidak dapat ditampilkan di sini.',
     'analysis.previousNote':
         'Keputusan ini berasal dari analisis sebelumnya. {state} Alasan dan keyakinan di bawah belum berlaku sebagai hasil pemeriksaan terbaru.',
     'analysis.categories': 'Kategori',
@@ -324,8 +327,10 @@ export const id = {
     'analysis.notFound': 'Detail pesan tidak tersedia atau sudah tidak tersimpan.',
     'analysis.description': 'Uraian analisis',
     'analysis.descriptionMissing': 'Uraian analisis tidak tersimpan untuk catatan ini.',
+    'analysis.descriptionEncrypted': 'Uraian analisis tersimpan terenkripsi dan tidak dapat ditampilkan di sini.',
     'analysis.evidence': 'Bukti yang dicatat AI',
     'analysis.evidenceNone': 'Tidak ada kutipan bukti yang tersimpan. Ini bukan bukti bahwa pesan aman atau melanggar.',
+    'analysis.evidenceEncrypted': 'Kutipan bukti tersimpan terenkripsi dan tidak dapat ditampilkan di sini.',
     'analysis.actions': 'Hasil tindakan bot',
     'analysis.actionsNote': 'Rekomendasi AI dan tindakan yang benar-benar dijalankan dicatat terpisah.',
     'analysis.actionReason': 'Alasan tindakan:',

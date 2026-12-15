@@ -19,7 +19,17 @@ export default defineConfig({
         // and a minified vendor bundle, which is churn nobody can review and
         // risks breaking the model at load. Lint already excludes them; the
         // formatter must agree or `vp check` stays red on files no one authored.
-        ignorePatterns: ['**/*.md', 'resources/views/**', 'public/**', 'storage/**', 'target/**'],
+        ignorePatterns: [
+            '**/*.md',
+            'resources/views/**',
+            'public/**',
+            'storage/**',
+            'target/**',
+            // Workflow and Dependabot YAML is synced verbatim from the ops
+            // template; reformatting it here turns every sync into a diff of
+            // whitespace the template does not carry.
+            '.github/**',
+        ],
     },
     plugins: lazyPlugins(() => [
         laravel({

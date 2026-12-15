@@ -28,6 +28,7 @@ import {
 } from '@/components/ui';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
+import { contentText, isUnreadable, readableText } from '@/lib/readable';
 import { type CursorPage, useCursorFeed } from '@/lib/use-cursor-feed';
 import { useDebouncedCallback } from '@/lib/use-debounced-callback';
 import { actionLabel, actionStatusBadge, verdictBadge } from '@/lib/verdicts';
@@ -481,7 +482,17 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                                 </span>
                                             </div>
                                             <p className="record-body">
-                                                {verdict.content || (
+                                                {verdict.content ? (
+                                                    readableText(verdict.content) || (
+                                                        <span className="record-meta">
+                                                            {contentText(
+                                                                verdict.content,
+                                                                t('messages.noText'),
+                                                                t('common.encryptedText'),
+                                                            )}
+                                                        </span>
+                                                    )
+                                                ) : (
                                                     <span className="record-meta">{t('messages.noText')}</span>
                                                 )}
                                             </p>
@@ -573,7 +584,10 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                                 <span className="action-reason-label">
                                                     {t('moderation.actionReason')}
                                                 </span>
-                                                {action.reason?.trim() || t('moderation.actionReasonMissing')}
+                                                {readableText(action.reason) ||
+                                                    (isUnreadable(action.reason)
+                                                        ? t('common.encryptedText')
+                                                        : t('moderation.actionReasonMissing'))}
                                             </p>
                                             {action.error && (
                                                 <p className="action-error">

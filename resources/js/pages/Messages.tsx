@@ -8,6 +8,7 @@ import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { EmptyState, ErrorBanner, PageHeading, PanelHeading, RecordAvatar, RefreshBanner } from '@/components/ui';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
+import { contentText, readableText } from '@/lib/readable';
 import { type CursorPage, useCursorFeed } from '@/lib/use-cursor-feed';
 import { useDebouncedCallback } from '@/lib/use-debounced-callback';
 import { verdictBadge } from '@/lib/verdicts';
@@ -327,7 +328,18 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                             </span>
                                         </div>
                                         <p className="record-body">
-                                            {(message.edited_content ?? message.content) || (
+                                            {message.edited_content || message.content ? (
+                                                readableText(message.edited_content) ||
+                                                readableText(message.content) || (
+                                                    <span className="record-meta">
+                                                        {contentText(
+                                                            message.edited_content || message.content,
+                                                            t('messages.noText'),
+                                                            t('common.encryptedText'),
+                                                        )}
+                                                    </span>
+                                                )
+                                            ) : (
                                                 <span className="record-meta">{t('messages.noText')}</span>
                                             )}
                                         </p>

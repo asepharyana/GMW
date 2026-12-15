@@ -26,6 +26,7 @@ export const en: Record<MessageKey, string> = {
     'common.retry': 'Try again',
     'common.dismiss': 'Dismiss',
     'common.loading': 'Loading…',
+    'common.encryptedText': 'The stored text is encrypted and cannot be displayed here.',
 
     'nav.dashboard.label': 'Overview',
     'nav.dashboard.description': 'The community at a glance',
@@ -301,6 +302,8 @@ export const en: Record<MessageKey, string> = {
     'analysis.sourceRecorded': 'Recorded from the analysis',
     'analysis.sourceAnalysis': 'From the analysis write-up',
     'analysis.sourceMissing': 'No explanation available yet',
+    'analysis.sourceEncrypted': 'Stored encrypted',
+    'analysis.reasonEncrypted': 'The decision reason is stored encrypted and cannot be displayed here.',
     'analysis.previousNote':
         'This decision comes from an earlier analysis. {state} The reason and confidence below do not yet apply to the latest check.',
     'analysis.categories': 'Categories',
@@ -321,9 +324,11 @@ export const en: Record<MessageKey, string> = {
     'analysis.notFound': 'The message details are unavailable or no longer stored.',
     'analysis.description': 'Analysis write-up',
     'analysis.descriptionMissing': 'No analysis write-up is stored for this record.',
+    'analysis.descriptionEncrypted': 'The analysis write-up is stored encrypted and cannot be displayed here.',
     'analysis.evidence': 'Evidence recorded by the AI',
     'analysis.evidenceNone':
         'No evidence quotes are stored. This is not proof that the message is safe or that it violates anything.',
+    'analysis.evidenceEncrypted': 'The evidence quotes are stored encrypted and cannot be displayed here.',
     'analysis.actions': 'Bot action results',
     'analysis.actionsNote': 'The AI recommendation and the actions actually carried out are recorded separately.',
     'analysis.actionReason': 'Action reason:',

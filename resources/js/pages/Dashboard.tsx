@@ -10,6 +10,7 @@ import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading, StatCard } from '@/components/ui';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
+import { contentText, readableText } from '@/lib/readable';
 import { useDebouncedCallback } from '@/lib/use-debounced-callback';
 import { dashboardStatusBadge } from '@/lib/verdicts';
 
@@ -795,7 +796,17 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                         <span className={`badge badge-${badge.tone}`}>{badge.label}</span>
                                     </div>
                                     <p className="overview-analysis-body">
-                                        {decision.content || t('dashboard.noContent')}
+                                        {decision.content
+                                            ? readableText(decision.content) || (
+                                                  <span className="record-meta">
+                                                      {contentText(
+                                                          decision.content,
+                                                          t('dashboard.noContent'),
+                                                          t('common.encryptedText'),
+                                                      )}
+                                                  </span>
+                                              )
+                                            : t('dashboard.noContent')}
                                     </p>
                                     <AnalysisSummary
                                         messageId={decision.message_id}

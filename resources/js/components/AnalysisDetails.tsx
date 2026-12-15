@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useFormatters } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/provider';
+import { isUnreadable, readableList, readableText } from '@/lib/readable';
 import { actionLabel } from '@/lib/verdicts';
 
 interface AnalysisSummaryProps {
@@ -170,8 +171,12 @@ export function AnalysisSummary({
 
     const currentStatus = details ? details.verdict_status : status;
     const currentAiStatus = details ? details.ai_status : aiStatus;
-    const recordedReason = (details ? details.verdict_reason : reason)?.trim();
-    const recordedAnalysis = (details ? details.verdict_analysis : analysis)?.trim();
+    const rawReason = details ? details.verdict_reason : reason;
+    const rawAnalysis = details ? details.verdict_analysis : analysis;
+    const recordedReason = readableText(rawReason);
+    const recordedAnalysis = readableText(rawAnalysis);
+    const reasonEncrypted = !recordedReason && !recordedAnalysis && isUnreadable(rawReason);
+    const descriptionEncrypted = !recordedAnalysis && isUnreadable(rawAnalysis);
     const currentConfidence = details ? details.verdict_confidence : confidence;
     const currentCategories = details?.verdict_categories ?? categories;
     const currentAction = details ? details.verdict_action : action;
@@ -183,7 +188,8 @@ export function AnalysisSummary({
         currentStatus !== 'error' &&
         typeof currentConfidence === 'number' &&
         Number.isFinite(currentConfidence);
-    const evidence = details?.verdict_evidence ?? [];
+    const evidence = readableList(details?.verdict_evidence);
+    const evidenceEncrypted = evidence.length === 0 && (details?.verdict_evidence ?? []).some(isUnreadable);
     const attempts = details?.analysis_attempts ?? [];
     const actions = details?.actions ?? [];
     const stateExplanation = t(analysisStateKey(currentStatus, currentAiStatus));
@@ -215,13 +221,19 @@ export function AnalysisSummary({
                             ? t('analysis.sourceRecorded')
                             : recordedAnalysis
                               ? t('analysis.sourceAnalysis')
-                              : t('analysis.sourceMissing')}
+                              : reasonEncrypted
+                                ? t('analysis.sourceEncrypted')
+                                : t('analysis.sourceMissing')}
                     </span>
                 </div>
                 {previousDecision && (
                     <p className="analysis-previous-note">{t('analysis.previousNote', { state: stateExplanation })}</p>
                 )}
-                <p>{recordedReason || recordedAnalysis || stateExplanation}</p>
+                <p>
+                    {recordedReason ||
+                        recordedAnalysis ||
+                        (reasonEncrypted ? t('analysis.reasonEncrypted') : stateExplanation)}
+                </p>
             </div>
             <div className="analysis-facts">
                 <div>
@@ -283,7 +295,12 @@ export function AnalysisSummary({
                         <>
                             <div className="analysis-detail-section">
                                 <h4>{t('analysis.description')}</h4>
-                                <p>{recordedAnalysis || t('analysis.descriptionMissing')}</p>
+                                <p>
+                                    {recordedAnalysis ||
+                                        (descriptionEncrypted
+                                            ? t('analysis.descriptionEncrypted')
+                                            : t('analysis.descriptionMissing'))}
+                                </p>
                             </div>
                             <div className="analysis-detail-section">
                                 <h4>{t('analysis.evidence')}</h4>
@@ -296,7 +313,11 @@ export function AnalysisSummary({
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p>{t('analysis.evidenceNone')}</p>
+                                    <p>
+                                        {evidenceEncrypted
+                                            ? t('analysis.evidenceEncrypted')
+                                            : t('analysis.evidenceNone')}
+                                    </p>
                                 )}
                             </div>
                             <div className="analysis-detail-section">
@@ -316,7 +337,10 @@ export function AnalysisSummary({
                                                 </div>
                                                 <p>
                                                     <b>{t('analysis.actionReason')}</b>{' '}
-                                                    {item.reason?.trim() || t('analysis.actionReasonMissing')}
+                                                    {readableText(item.reason) ||
+                                                        (isUnreadable(item.reason)
+                                                            ? t('common.encryptedText')
+                                                            : t('analysis.actionReasonMissing'))}
                                                 </p>
                                                 {item.error && (
                                                     <p className="analysis-error-text">

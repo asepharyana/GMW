@@ -71,6 +71,7 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
     let analysis = cipher
         .encrypt("Tautan hadiah meminta kredensial; cocok dengan pola phishing.")
         .expect("encrypt");
+    let reason = cipher.encrypt("Promosi phishing.").expect("encrypt");
     let evidence = serde_json::to_string(
         &cipher
             .encrypt_string_vec(&["claim a free prize".into()])
@@ -90,7 +91,7 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
         }
         db::query!(
             "INSERT INTO verdicts (message_id, status, reason, analysis, evidence, confidence, categories, flags, action, model, duration_ms, policy_version, created_at)
-             VALUES ({message_id}, 'deleted', 'Promosi phishing.', {analysis}, {evidence}::jsonb, 0.91, ARRAY['phishing'], ARRAY['suspicious_link'], 'delete_message', 'fixture-model', 1280, 'fixture-policy', 2000)"
+             VALUES ({message_id}, 'deleted', {reason}, {analysis}, {evidence}::jsonb, 0.91, ARRAY['phishing'], ARRAY['suspicious_link'], 'delete_message', 'fixture-model', 1280, 'fixture-policy', 2000)"
         ).insert().await.unwrap();
         db::query!(
             "INSERT INTO analysis_attempts (message_id, attempt, outcome, error_message, duration_ms, created_at)
@@ -111,6 +112,7 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
         detail["verdict_analysis"],
         "Tautan hadiah meminta kredensial; cocok dengan pola phishing."
     );
+    assert_eq!(detail["verdict_reason"], "Promosi phishing.");
     assert_eq!(detail["verdict_evidence"], json!(["claim a free prize"]));
     assert_eq!(detail["verdict_categories"], json!(["phishing"]));
     assert_eq!(detail["verdict_flags"], json!(["suspicious_link"]));
@@ -149,6 +151,7 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
             )
         });
     assert_eq!(summary["verdict_analysis"], detail["verdict_analysis"]);
+    assert_eq!(summary["verdict_reason"], detail["verdict_reason"]);
     assert_eq!(summary["verdict_action"], "delete_message");
     // Filter by the fixture's own status for the same reason as the message list:
     // an unfiltered `created_at DESC` window can be filled by unrelated rows.
@@ -167,6 +170,7 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
             )
         });
     assert_eq!(verdict["analysis"], detail["verdict_analysis"]);
+    assert_eq!(verdict["reason"], detail["verdict_reason"]);
     assert_eq!(verdict["ai_status"], "retry_wait");
     app.get(format!("/api/v1/messages/{hidden_id}"))
         .await
