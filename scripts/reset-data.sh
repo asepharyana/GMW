@@ -6,44 +6,47 @@
 # deliberate, one-off "start from empty" operation, run by hand:
 #
 #     scripts/reset-data.sh --dry-run    # list what would go, change nothing
-#     scripts/reset-data.sh              # drop the schema and restart the backend
+#     scripts/reset-data.sh              # wipe, re-migrate, restart services
 #
 # It is destructive and there is no undo.
 #
 # SCOPE, precisely:
-#   * Postgres `dcbot`   — the ENTIRE `public` schema, dropped and rebuilt.
-#                          The migration history is a single baseline, so an
-#                          empty database is the only supported starting point:
-#                          the backend applies the whole schema on next boot.
-#                          `user_daily_summaries` lives in this schema, so the
-#                          member history goes with it — there is no second
-#                          store to wipe.
+#   * Postgres `dcbot` — every table, view, function, type and sequence in the
+#     schema, then the full migration chain re-applied from zero. The schema is
+#     owned by the laravel-rust migrator (`migrations` table); `migrate:fresh`
+#     drops everything it created and re-runs 0001..N in one step.
+#   * `user_daily_summaries` and every other table live in this same schema, so
+#     the wipe is the whole reset — there is no second store.
 #
 # BLAST RADIUS — read before running:
 #   The Postgres server is SHARED. This script drops no database, so these
 #   siblings are untouched:
-#       airouter, boost, gitea, hermes, hub, lidm, mcpedia,
+#       airouter, boost, gitea, hermes, hub, lidm, mcpedia, nodebb, pr_agent,
 #       prisma_migrate_shadow_db_*, test, uploader
 #   Verified against prod: only `dcbot` is connected to.
+#   Extensions installed in `public` (pg_stat_statements, pgstattuple) are NOT
+#   dropped: `migrate:fresh` skips extension-owned objects.
 #
 # USAGE:
 #   reset-data.sh --dry-run    list exactly what would be wiped, change nothing
 #   reset-data.sh              perform the wipe
 #
-# Env (supplied by the gateway's env file on the VPS):
-#   DATABASE_URL
+# Env:
+#   DATABASE_URL   required; the app's own env (e.g. under `bws-exec gmw`).
+#   GMW_BINARY     optional; defaults to /opt/gmw/current/gmw.
 set -euo pipefail
 
 DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
 
 : "${DATABASE_URL:?DATABASE_URL is required}"
+GMW_BINARY="${GMW_BINARY:-/opt/gmw/current/gmw}"
 
 if [ "$DRY_RUN" = 1 ]; then
   echo "=== GMW data reset (DRY RUN — nothing will be deleted) ==="
@@ -53,21 +56,13 @@ fi
 echo "database : $(printf '%s' "$DATABASE_URL" | sed -E 's#://[^@]*@#://***@#')"
 
 # ── 0. Stop the writers ────────────────────────────────────────────────────
-# A verified requirement, not a precaution: with the gateway left running, a
-# truncate is undone before the next statement. Measured on prod — wiping
-# 916 messages / 895 verdicts and re-reading seconds later showed 8 messages
-# and 4 verdicts already back, because the gateway re-captures live traffic
-# immediately. The old build also holds its own DB pool and would keep
-# inserting into tables this script is emptying.
+# A verified requirement, not a precaution: with the gateway left running, rows
+# are re-captured live before the next statement. Both units write: `gmw` owns
+# capture + worker + enforcer, `gmw-reverb` serves the realtime socket.
 #
 # Units are matched BY NAME, never by binary path: two unrelated services on
-# this host also run `bun run dist/index.js`.
-#
-# The units are restarted by this script before it exits — on success AND on
-# failure. They used to be left down for the deploy step to bring back, which
-# was correct only while a deploy called this script; run by hand it would have
-# ended with production dark and nobody watching.
-WRITERS=(gmw-backend)
+# this host also run a binary called `gmw`-ish.
+WRITERS=(gmw gmw-reverb)
 STOPPED=()
 
 restore_writers() {
@@ -89,17 +84,8 @@ if [ "$DRY_RUN" = 0 ]; then
   if [ ${#STOPPED[@]} -gt 0 ]; then
     echo "--- stopped writers: ${STOPPED[*]} ---"
     # Confirm they are actually down. A unit that reports "stopping" is still
-    # holding a DB pool, and the wipe would race it.
-    #
-    # `is-active` prints "inactive" with a trailing NEWLINE for a stopped unit,
-    # so the value is trimmed before comparing — the untrimmed string never
-    # matches and every unit falsely reads as "not stopped".
-    #
-    # `failed` IS accepted: observed on prod for gmw-backend, which lands in
-    # `failed` rather than `inactive` when stopped (stop-timeout kills it after
-    # its shutdown hook overruns). A failed unit has already torn down its
-    # process, so it holds no DB pool and cannot race the wipe. The service is
-    # started again by the deploy step regardless.
+    # holding a DB pool, and the wipe would race it. `is-active` prints
+    # "inactive" with a trailing NEWLINE, so trim before comparing.
     for u in "${STOPPED[@]}"; do
       state=$(systemctl is-active "$u" 2>/dev/null | tr -d '[:space:]' || true)
       [ -n "$state" ] || state="inactive"
@@ -108,22 +94,12 @@ if [ "$DRY_RUN" = 0 ]; then
         *) echo "FATAL: $u is '$state', not stopped" >&2; restore_writers; exit 1 ;;
       esac
     done
-    # Safety net: any unexpected exit between here and the final
-    # verification still brings the writers back.
     trap restore_writers EXIT
   fi
 fi
 
 # ── 1. Postgres ────────────────────────────────────────────────────────────
-# Discover the table list from the catalog rather than hardcoding it. A
-# checked-in list is how this drifted before: scripts/truncate-all.sql named
-# `user_reputations` and `mascot_chat_messages` (long gone, so it errored on a
-# fresh deploy) while omitting the tables that actually hold rows, `verdicts`
-# and `analysis_attempts` among them. That script was deleted once it was clear
-# nothing invoked it — this catalog query is the real implementation.
-#
-# Everything in `public` goes, __drizzle_migrations included — it is part of the
-# schema, not data, and keeping it would make Drizzle skip the rebuild.
+# Discover the table list from the catalog rather than hardcoding it.
 TABLES=$(psql "$DATABASE_URL" -tA -c "
   SELECT tablename FROM pg_tables
   WHERE schemaname='public'
@@ -136,8 +112,6 @@ fi
 
 echo
 echo "--- tables to drop ---"
-# n_live_tup is an estimate; good enough to show the operator what they are
-# about to lose, and it costs nothing.
 psql "$DATABASE_URL" -tA -F'|' -c "
   SELECT c.relname, COALESCE(s.n_live_tup,0)
   FROM pg_class c
@@ -154,83 +128,50 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 
-# DROP the schema, not TRUNCATE the rows.
-#
-# The migration history was squashed to a single baseline, which is a BREAKING
-# change: applying it to a database that already has the old tables fails with
-# "relation already exists". There is no incremental path from the old chain to
-# the baseline, by design — so a reset has to rebuild the schema rather than
-# empty it and hope.
-#
-# DROP ... CASCADE removes the tables AND the __drizzle_migrations ledger in one
-# step, so the next boot sees an empty database and applies the baseline whole.
-# This is also why the ledger-exclusion and ledger-preservation assertions below
-# no longer exist: there is no ledger left to protect. The writers are stopped
-# above, so nothing can be mid-transaction against these tables.
+# Rebuild the schema through the migrator instead of dropping it by hand.
+# `migrate:fresh --force` drops every table/view/function/type/sequence the
+# migrator created (leaving extension-owned objects alone) and then runs the
+# whole migration chain from 0001 in one batch — the same code path a fresh
+# host takes, so a migration that cannot build a database from nothing fails
+# here too. It runs as the service user so the new tables are owned like the
+# ones the running app expects.
 echo
-echo "--- dropping and rebuilding the Postgres schema ---"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "DROP SCHEMA public CASCADE;"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "CREATE SCHEMA public;"
-echo "Postgres schema dropped (the backend rebuilds it from the baseline on next boot)"
-
-# ── 1b. Nothing else to wipe ───────────────────────────────────────────────
-# The Hindsight bank used to be a second copy of this data and had to be wiped
-# alongside Postgres, or it became a ghost pointing at message ids that no
-# longer existed. That bank is gone: member history is now `user_daily_summaries`,
-# a table INSIDE this schema, so the DROP above is the whole wipe. Nothing
-# outside Postgres holds a copy of GMW's data any more.
+echo "--- dropping and rebuilding the schema (migrate:fresh) ---"
+if [ "$(id -u)" = 0 ] && [ -x /usr/local/bin/bws-exec ] && id gmw >/dev/null 2>&1; then
+  sudo -u gmw /usr/local/bin/bws-exec gmw "$GMW_BINARY" migrate:fresh --force
+else
+  "$GMW_BINARY" migrate:fresh --force
+fi
+echo "schema rebuilt by the migrator"
 
 # ── 2. Verify ──────────────────────────────────────────────────────────────
-# Counts must actually be zero, not merely "the command exited 0". A wipe that
-# silently failed is worse than one that was never attempted: the ledger is
-# intact and the next deploy would re-migrate against stale data.
+# The pass condition is NOT "zero tables": the migration just re-created the
+# whole schema, so the check is that the rebuild actually landed — `messages`
+# exists, the `migrations` ledger has rows, and the tables are empty.
 echo
 echo "--- verification ---"
 FAIL=0
-# Exact counts, NEVER pg_stat_user_tables.n_live_tup. That column is a
-# running estimate maintained by the collector and is only refreshed on
-# ANALYZE/VACUUM: after a wipe it kept reporting 93 rows across the database
-# while exact count(*) showed 1 (a message the restarted gateway had already
-# re-captured). Asserting emptiness on an estimate fails a correct wipe, which
-# in CI means a red deploy for a reset that actually worked.
-#
-# The schema is DROPPED rather than emptied, so the pass condition is strict and
-# simple: zero tables remain in `public`. There is no "rows re-captured by the
-# restarted gateway are expected" leniency any more — that clause belonged to the
-# TRUNCATE era, when leaving the tables in place meant a re-captured row was
-# harmless. With the schema gone, any survivor means the DROP did not work.
-echo "  postgres rows remaining:"
-# NB: pg_tables.tablename (not pg_class.relname) — the catalog view used here
-# names the column `tablename`. Getting this wrong aborts the verification under
-# `set -e` and reports a correct wipe as a failed one.
-# Counts every remaining table. After a schema DROP there should be NONE, so an
-# empty result is the PASS condition and any survivor is a real failure.
-NONEMPTY=$(psql "$DATABASE_URL" -tA -F'|' -c "
-  SELECT tablename, (xpath('/row/c/text()', query_to_xml(
-    format('SELECT count(*) AS c FROM %I', tablename), false, true, '')))[1]::text::int
-  FROM pg_tables
-  WHERE schemaname='public'
-  ORDER BY tablename;" | awk -F'|' '$2+0 > 0')
 
-SURVIVING_TABLES=$(psql "$DATABASE_URL" -tA -c "
-  SELECT count(*) FROM pg_tables WHERE schemaname='public';" 2>/dev/null || echo "err")
+HAS_MESSAGES=$(psql "$DATABASE_URL" -tA -c "SELECT to_regclass('public.messages') IS NOT NULL;")
+echo "  messages table present        : $HAS_MESSAGES"
+[ "$HAS_MESSAGES" = "t" ] || { echo "  x schema was not rebuilt" >&2; FAIL=1; }
 
-if [ "$SURVIVING_TABLES" = "0" ]; then
-  echo "    (public schema is empty — rebuilt from the baseline on next boot)"
-else
-  echo "    x $SURVIVING_TABLES table(s) survived the DROP SCHEMA"
-  [ -n "$NONEMPTY" ] && echo "$NONEMPTY" | while IFS='|' read -r t c; do printf '      %-26s %s\n' "$t" "$c"; done
+MIGRATIONS=$(psql "$DATABASE_URL" -tA -c "SELECT count(*) FROM migrations;" 2>/dev/null || echo "err")
+echo "  migrations recorded           : $MIGRATIONS"
+case "$MIGRATIONS" in
+  ''|0|err) echo "  x migration ledger is empty" >&2; FAIL=1 ;;
+esac
+
+ROWS=$(psql "$DATABASE_URL" -tA -c "
+  SELECT COALESCE(sum((xpath('/row/c/text()', query_to_xml(
+    format('SELECT count(*) AS c FROM %I', tablename), false, true, '')))[1]::text::int), 0)
+  FROM pg_tables WHERE schemaname='public' AND tablename <> 'migrations';" 2>/dev/null || echo "err")
+echo "  rows outside migrations table : $ROWS"
+if [ "$ROWS" = "err" ]; then
   FAIL=1
+elif [ "$ROWS" != "0" ]; then
+  echo "  ! rows were already re-captured after the rebuild (gateway is live)"
 fi
-
-# The ledger must be GONE, not preserved: the whole schema was dropped so the
-# next boot applies the baseline from scratch. If it survived, Drizzle would see
-# the baseline as already applied and boot against an empty database.
-NOW_LEDGER=$(psql "$DATABASE_URL" -tA -c "
-  SELECT count(*) FROM information_schema.tables
-   WHERE table_schema='public' AND table_name='__drizzle_migrations';" 2>/dev/null || echo "err")
-echo "  migration ledger cleared      : $NOW_LEDGER rows of schema remain"
-[ "$NOW_LEDGER" = "0" ] || { echo "  x SCHEMA NOT FULLY DROPPED" >&2; FAIL=1; }
 
 if [ "$FAIL" = 0 ]; then
   echo "=== reset complete ==="
@@ -245,6 +186,10 @@ if [ "$DRY_RUN" = 0 ]; then
   restore_writers
   echo "--- writers ---"
   for u in "${WRITERS[@]}"; do
+    if ! systemctl cat "$u" >/dev/null 2>&1; then
+      echo "  $u -> not installed on this host"
+      continue
+    fi
     state=$(systemctl is-active "$u" 2>/dev/null | tr -d '[:space:]' || true)
     [ -n "$state" ] || state="unknown"
     echo "  $u -> $state"

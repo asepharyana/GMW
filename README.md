@@ -63,7 +63,7 @@ Capture difilter oleh konfigurasi, dalam tiga tingkat berbeda:
 | Env | Efek |
 |---|---|
 | `EXCLUDED_CHANNEL_IDS` / `EXCLUDED_THREAD_IDS` | tidak pernah disimpan, tidak pernah tampil |
-| `AI_SKIP_ANALYSIS_CHANNEL_IDS` / `_THREAD_IDS` / `_USER_IDS` | disimpan dan terlihat, tetapi terminal `skipped` — tidak pernah dinilai, tidak pernah di-claim ulang |
+| `AI_SKIP_ANALYSIS_CHANNEL_IDS` / `_THREAD_IDS` / `_USER_IDS` | disimpan (audit), terminal `skipped` sejak INSERT — tidak pernah dinilai, tidak pernah di-claim ulang, tidak tampil di surface mana pun |
 | `BOT_EXCLUDED_CHANNEL_IDS` | pesan bot diabaikan di channel itu; deteksi bot tetap aktif di tempat lain |
 
 Thread menyimpan id **parent**-nya di `channel_id`, jadi mendaftarkan sebuah
@@ -336,7 +336,7 @@ Menghapus data adalah operasi manual terpisah — destruktif, tanpa undo:
 
 ```bash
 scripts/reset-data.sh --dry-run   # daftar tabel dan jumlah barisnya
-scripts/reset-data.sh             # drop skema, restart backend
+scripts/reset-data.sh             # migrate:fresh --force, lalu restart unit
 ```
 
 Database kosong tetap merupakan keadaan yang harus dirender setiap view — host
@@ -398,7 +398,8 @@ Jangan dibatalkan tanpa argumen yang menjawab mengapa ini diperkenalkan:
 7. **System prompt dibangun terakhir** — setelah deskripsi vision dan lookup
    riwayat selesai — karena setiap flag itu adalah bagian dari cache key prompt.
 8. **Deploy tidak pernah menyentuh data runtime.** Menghapus data adalah
-   `scripts/reset-data.sh`, dijalankan manual, dan ia me-restart backend sendiri.
+   `scripts/reset-data.sh` (memanggil `migrate:fresh --force`), dijalankan
+   manual, dan ia me-restart unit sendiri.
 
 ## Rilis
 
