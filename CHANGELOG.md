@@ -1,3 +1,10 @@
+## [1.21.1](https://github.com/MythEclipse/GMW/compare/v1.21.0...v1.21.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ui:** hide skipped messages from the dashboard and restore realtime updates ([fe274ec](https://github.com/MythEclipse/GMW/commit/fe274ec9a9f89d821a4afb6ba545f2b95cc1d4a6))
+
 # [1.21.0](https://github.com/MythEclipse/GMW/compare/v1.20.8...v1.21.0) (2026-12-15)
 
 
