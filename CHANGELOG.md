@@ -1,3 +1,11 @@
+## [1.23.1](https://github.com/MythEclipse/GMW/compare/v1.23.0...v1.23.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **moderation:** decide skipped at capture time so it never flashes on the dashboard ([b19a3cf](https://github.com/MythEclipse/GMW/commit/b19a3cf762fa6f3a9e863f7333b527116e01f495))
+* **ops:** rewrite reset-data.sh for the laravel-rust units and migrate:fresh ([3008faa](https://github.com/MythEclipse/GMW/commit/3008faacc1f8d116b21df7184791c9d1cf724974))
+
 # [1.23.0](https://github.com/MythEclipse/GMW/compare/v1.22.1...v1.23.0) (2026-12-15)
 
 
