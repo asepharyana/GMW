@@ -258,6 +258,9 @@ export function Shell({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         document.documentElement.dataset.theme = theme;
+        document
+            .querySelector('meta[name="theme-color"]')
+            ?.setAttribute('content', theme === 'light' ? '#eef2f6' : '#05080d');
         try {
             localStorage.setItem(THEME_KEY, theme);
         } catch {
