@@ -1,3 +1,10 @@
+## [1.23.2](https://github.com/MythEclipse/GMW/compare/v1.23.1...v1.23.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ops:** do not restart writers twice at the end of reset-data.sh ([001528d](https://github.com/MythEclipse/GMW/commit/001528d8f4b1854d2e1fca838d3c339beb05b6bd))
+
 ## [1.23.1](https://github.com/MythEclipse/GMW/compare/v1.23.0...v1.23.1) (2026-12-15)
 
 
