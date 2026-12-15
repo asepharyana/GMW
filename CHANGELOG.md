@@ -1,3 +1,10 @@
+## [1.20.8](https://github.com/MythEclipse/GMW/compare/v1.20.7...v1.20.8) (2026-12-15)
+
+
+### Bug Fixes
+
+* **moderation:** skip AI analysis in private channels hidden from [@everyone](https://github.com/everyone) ([492f028](https://github.com/MythEclipse/GMW/commit/492f02816ad88ba76aa71e89b5a94138211a7b47))
+
 ## [1.20.7](https://github.com/MythEclipse/GMW/compare/v1.20.6...v1.20.7) (2026-12-15)
 
 
