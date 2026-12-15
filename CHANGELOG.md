@@ -1,3 +1,10 @@
+# [1.23.0](https://github.com/MythEclipse/GMW/compare/v1.22.1...v1.23.0) (2026-12-15)
+
+
+### Features
+
+* **moderation:** inspect links and describe GIF/video media before judging ([8d17680](https://github.com/MythEclipse/GMW/commit/8d1768077e74b9ca44480fd0a0ffbe1c67dd1c64))
+
 ## [1.22.1](https://github.com/MythEclipse/GMW/compare/v1.22.0...v1.22.1) (2026-12-15)
 
 
