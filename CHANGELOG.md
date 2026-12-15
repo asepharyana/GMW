@@ -1,3 +1,10 @@
+## [1.22.1](https://github.com/MythEclipse/GMW/compare/v1.22.0...v1.22.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ui:** make the light theme a real light theme ([8f39ecc](https://github.com/MythEclipse/GMW/commit/8f39ecc037c432446f161e49f98f00bde7d00e77)), closes [#0a6a52](https://github.com/MythEclipse/GMW/issues/0a6a52) [#56677b](https://github.com/MythEclipse/GMW/issues/56677b) [#5c6b7c](https://github.com/MythEclipse/GMW/issues/5c6b7c) [#7b8c9e](https://github.com/MythEclipse/GMW/issues/7b8c9e)
+
 # [1.22.0](https://github.com/MythEclipse/GMW/compare/v1.21.1...v1.22.0) (2026-12-15)
 
 
