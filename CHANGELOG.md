@@ -1,3 +1,10 @@
+# [1.22.0](https://github.com/MythEclipse/GMW/compare/v1.21.1...v1.22.0) (2026-12-15)
+
+
+### Features
+
+* **ui:** rewrite the dashboard style as the Nocturne console ([adf9198](https://github.com/MythEclipse/GMW/commit/adf9198056f880859752495d6d36ae4d0fc1579d))
+
 ## [1.21.1](https://github.com/MythEclipse/GMW/compare/v1.21.0...v1.21.1) (2026-12-15)
 
 
