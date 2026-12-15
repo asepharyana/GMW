@@ -28,10 +28,12 @@ pub struct DaysQuery {
 async fn query_stats() -> laravel::Result<Value> {
     let row = db::query!(
         "SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status = 'deleted')::int AS deleted,
-                COUNT(*) FILTER (WHERE status = 'clean')::int AS clean,
-                COUNT(*) FILTER (WHERE status = 'error')::int AS error
-         FROM verdicts"
+                COUNT(*) FILTER (WHERE v.status = 'deleted')::int AS deleted,
+                COUNT(*) FILTER (WHERE v.status = 'clean')::int AS clean,
+                COUNT(*) FILTER (WHERE v.status = 'error')::int AS error
+         FROM verdicts v
+         JOIN messages m ON m.id = v.message_id
+         WHERE m.ai_status <> 'skipped'"
     )
     .select_one()
     .await?;
@@ -143,7 +145,8 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> laravel::Resu
                 COALESCE(m.edited_content, m.content) AS content
          FROM verdicts v
          JOIN messages m ON m.id = v.message_id
-         WHERE ({status_filter} = '' OR v.status = {status_filter})
+         WHERE m.ai_status <> 'skipped'
+           AND ({status_filter} = '' OR v.status = {status_filter})
            AND (NOT {has_cursor} OR (v.created_at, v.message_id) < ({cursor_ts}, {cursor_id}))
          ORDER BY v.created_at DESC, v.message_id DESC
          LIMIT {fetch_limit}"

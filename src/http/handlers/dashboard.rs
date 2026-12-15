@@ -24,7 +24,7 @@ async fn query_stats() -> laravel::Result<Value> {
         "SELECT COUNT(*)::int AS total_messages,
                 COUNT(DISTINCT user_id)::int AS active_users,
                 COUNT(DISTINCT channel_id)::int AS active_channels
-         FROM messages WHERE deleted_at IS NULL"
+         FROM messages WHERE deleted_at IS NULL AND ai_status <> 'skipped'"
     )
     .select_one()
     .await?;
@@ -79,6 +79,7 @@ async fn query_activity(days: i64) -> laravel::Result<Vec<Value>> {
          FROM days d
          LEFT JOIN messages m
                 ON m.deleted_at IS NULL
+               AND m.ai_status <> 'skipped'
                AND m.created_at >= (extract(epoch FROM (d.day AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
                AND m.created_at <  (extract(epoch FROM ((d.day + interval '1 day') AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
          GROUP BY d.day
@@ -103,7 +104,7 @@ async fn query_leaderboards(limit: i64) -> laravel::Result<Value> {
     let user_rows = db::query!(
         "SELECT user_id, MAX(username) AS username, COUNT(*)::int AS message_count
          FROM messages
-         WHERE deleted_at IS NULL
+         WHERE deleted_at IS NULL AND ai_status <> 'skipped'
          GROUP BY user_id
          ORDER BY message_count DESC
          LIMIT {lim}"
@@ -118,7 +119,7 @@ async fn query_leaderboards(limit: i64) -> laravel::Result<Value> {
          FROM (
              SELECT channel_id, COUNT(*)::int AS message_count
              FROM messages
-             WHERE deleted_at IS NULL
+             WHERE deleted_at IS NULL AND ai_status <> 'skipped'
              GROUP BY channel_id
              ORDER BY message_count DESC
              LIMIT {lim}
@@ -126,7 +127,7 @@ async fn query_leaderboards(limit: i64) -> laravel::Result<Value> {
          LEFT JOIN LATERAL (
              SELECT NULLIF(m.metadata::jsonb -> 'channel' ->> 'name', '') AS name
              FROM messages m
-             WHERE m.channel_id = c.channel_id AND m.deleted_at IS NULL
+             WHERE m.channel_id = c.channel_id AND m.deleted_at IS NULL AND m.ai_status <> 'skipped'
              ORDER BY m.created_at DESC
              LIMIT 1
          ) n ON TRUE
@@ -200,6 +201,7 @@ pub async fn insights(cipher: Inject<DataCipher>, request: Request) -> laravel::
          FROM verdicts v
          JOIN messages m ON m.id = v.message_id
          WHERE v.status = 'deleted'
+           AND m.ai_status <> 'skipped'
          ORDER BY v.created_at DESC
          LIMIT {limit}"
     )

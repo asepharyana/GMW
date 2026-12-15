@@ -89,7 +89,7 @@ async fn execute_tool(cipher: &DataCipher, name: &str, args_json: &str) -> Value
             let row = db::query!(
                 "SELECT COUNT(*)::int AS total_messages,
                         COUNT(DISTINCT user_id)::int AS active_users
-                 FROM messages WHERE deleted_at IS NULL"
+                 FROM messages WHERE deleted_at IS NULL AND ai_status <> 'skipped'"
             )
             .select_one()
             .await
@@ -112,6 +112,7 @@ async fn execute_tool(cipher: &DataCipher, name: &str, args_json: &str) -> Value
                  FROM verdicts v
                  JOIN messages m ON m.id = v.message_id
                  WHERE v.status = 'deleted'
+                   AND m.ai_status <> 'skipped'
                  ORDER BY v.created_at DESC
                  LIMIT {limit}"
             )
@@ -139,7 +140,7 @@ async fn execute_tool(cipher: &DataCipher, name: &str, args_json: &str) -> Value
             let rows = db::query!(
                 "SELECT user_id, MAX(username) AS username, COUNT(*)::int AS message_count
                  FROM messages
-                 WHERE username ILIKE {pattern}
+                 WHERE username ILIKE {pattern} AND deleted_at IS NULL AND ai_status <> 'skipped'
                  GROUP BY user_id
                  ORDER BY message_count DESC
                  LIMIT {limit}"
@@ -173,7 +174,8 @@ async fn execute_tool(cipher: &DataCipher, name: &str, args_json: &str) -> Value
             let rows = db::query!(
                 "SELECT id, username, COALESCE(edited_content, content) AS content, created_at
                  FROM messages
-                 WHERE ({is_encrypted} OR COALESCE(edited_content, content) ILIKE {pattern})
+                 WHERE deleted_at IS NULL AND ai_status <> 'skipped'
+                   AND ({is_encrypted} OR COALESCE(edited_content, content) ILIKE {pattern})
                  ORDER BY created_at DESC
                  LIMIT {fetch_limit}"
             )

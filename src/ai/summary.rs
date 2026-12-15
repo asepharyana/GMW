@@ -37,6 +37,8 @@ pub async fn run_once(cfg: &GmwConfig, ai: &AiClient, cipher: &DataCipher) -> la
          FROM messages m
          LEFT JOIN verdicts v ON v.message_id = m.id
          WHERE m.created_at >= {since_ms}
+           AND m.deleted_at IS NULL
+           AND m.ai_status <> 'skipped'
            AND NOT EXISTS (
                SELECT 1 FROM user_daily_summaries s
                WHERE s.user_id = m.user_id AND s.guild_id = m.guild_id AND s.day = {today}

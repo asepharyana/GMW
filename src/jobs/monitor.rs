@@ -28,7 +28,7 @@ pub async fn publish_queue_status() -> laravel::Result<()> {
     let rows = db::query!(
         "SELECT ai_status, COUNT(*)::bigint AS count
          FROM messages
-         WHERE deleted_at IS NULL
+         WHERE deleted_at IS NULL AND ai_status <> 'skipped'
          GROUP BY ai_status"
     )
     .select()

@@ -119,7 +119,7 @@ async fn query_guilds() -> laravel::Result<Vec<Value>> {
     let rows = db::query!(
         "SELECT guild_id, COUNT(*)::int AS message_count
          FROM messages
-         WHERE deleted_at IS NULL
+         WHERE deleted_at IS NULL AND ai_status <> 'skipped'
          GROUP BY guild_id
          ORDER BY message_count DESC"
     )
@@ -146,14 +146,14 @@ async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> laravel::Res
              FROM (
                  SELECT channel_id, COUNT(*)::int AS message_count
                  FROM messages
-                 WHERE guild_id = {gid} AND deleted_at IS NULL
+                 WHERE guild_id = {gid} AND deleted_at IS NULL AND ai_status <> 'skipped'
                  GROUP BY channel_id
                  ORDER BY message_count DESC
              ) c
              LEFT JOIN LATERAL (
                  SELECT NULLIF(m.metadata::jsonb -> 'channel' ->> 'name', '') AS name
                  FROM messages m
-                 WHERE m.channel_id = c.channel_id AND m.guild_id = {gid} AND m.deleted_at IS NULL
+                 WHERE m.channel_id = c.channel_id AND m.guild_id = {gid} AND m.deleted_at IS NULL AND m.ai_status <> 'skipped'
                  ORDER BY m.created_at DESC
                  LIMIT 1
              ) n ON TRUE
@@ -169,14 +169,14 @@ async fn query_channels(cfg: &GmwConfig, guild_id: Option<&str>) -> laravel::Res
              FROM (
                  SELECT channel_id, COUNT(*)::int AS message_count
                  FROM messages
-                 WHERE deleted_at IS NULL
+                 WHERE deleted_at IS NULL AND ai_status <> 'skipped'
                  GROUP BY channel_id
                  ORDER BY message_count DESC
              ) c
              LEFT JOIN LATERAL (
                  SELECT NULLIF(m.metadata::jsonb -> 'channel' ->> 'name', '') AS name
                  FROM messages m
-                 WHERE m.channel_id = c.channel_id AND m.deleted_at IS NULL
+                 WHERE m.channel_id = c.channel_id AND m.deleted_at IS NULL AND m.ai_status <> 'skipped'
                  ORDER BY m.created_at DESC
                  LIMIT 1
              ) n ON TRUE
@@ -242,7 +242,8 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
                 to_json(v.categories)::text AS verdict_categories_json
          FROM messages m
          LEFT JOIN verdicts v ON v.message_id = m.id
-         WHERE ({guild_id} = '' OR m.guild_id = {guild_id})
+         WHERE m.ai_status <> 'skipped'
+           AND ({guild_id} = '' OR m.guild_id = {guild_id})
            AND ({channel_id} = '' OR m.channel_id = {channel_id})
            AND ({search_pattern} = '' OR COALESCE(m.edited_content, m.content) ILIKE {search_pattern})
            AND (NOT {has_cursor} OR (m.created_at, m.id) < ({cursor_ts}, {cursor_id}))
@@ -412,7 +413,8 @@ pub async fn show(
                 v.policy_version AS verdict_policy_version
          FROM messages m
          LEFT JOIN verdicts v ON v.message_id = m.id
-         WHERE m.id = {id}"
+         WHERE m.id = {id}
+           AND m.ai_status <> 'skipped'"
     )
     .select_one()
     .await?
