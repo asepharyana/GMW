@@ -139,7 +139,7 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> laravel::Resu
     let rows = db::query!(
         "SELECT v.message_id, v.status, v.reason, v.analysis, v.confidence, v.action,
                 to_json(v.categories)::text AS categories_json,
-                v.created_at, m.username, m.channel_id, m.ai_status,
+                v.created_at, m.username, m.channel_id, m.ai_status, m.metadata,
                 COALESCE(m.edited_content, m.content) AS content
          FROM verdicts v
          JOIN messages m ON m.id = v.message_id
@@ -160,6 +160,8 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> laravel::Resu
                 .flatten()
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
+            let extras = r.try_get::<Option<String>>("metadata").ok().flatten();
+            let extras = crate::discord::metadata::extras_from_metadata(extras.as_deref());
             json!({
                 "message_id": r.try_get::<String>("message_id").unwrap_or_default(),
                 "status": r.try_get::<String>("status").unwrap_or_default(),
@@ -173,6 +175,7 @@ async fn query_verdicts(cipher: &DataCipher, q: &VerdictsQuery) -> laravel::Resu
                 "channel_id": r.try_get::<String>("channel_id").unwrap_or_default(),
                 "ai_status": r.try_get::<String>("ai_status").unwrap_or_default(),
                 "content": cipher.decrypt(&r.try_get::<String>("content").unwrap_or_default()),
+                "extras": extras,
             })
         })
         .collect();

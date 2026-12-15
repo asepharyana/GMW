@@ -1,7 +1,7 @@
 use laravel::context::Context as LaravelContext;
 use serenity::all::{
     ChannelId, Context, Event, EventHandler, GuildId, Member, Message, MessageId, MessageUpdateEvent, RawEventHandler,
-    Ready, ResumedEvent, ShardStageUpdateEvent,
+    Reaction, Ready, ResumedEvent, ShardStageUpdateEvent,
 };
 use serenity::async_trait;
 use serenity::gateway::ConnectionStage;
@@ -10,6 +10,7 @@ use crate::config::gmw::GmwConfig;
 use crate::discord::DiscordState;
 use crate::discord::capture::{
     handle_message_create, handle_message_delete, handle_message_delete_bulk, handle_message_update,
+    handle_reaction_event,
 };
 use crate::discord::health::GatewayHealthTracker;
 use crate::discord::welcome::handle_member_join;
@@ -102,6 +103,24 @@ impl EventHandler for GmwDiscordHandler {
             .clone()
             .scope(async {
                 handle_message_delete_bulk(channel_id, &multiple_deleted_messages_ids, guild_id).await;
+            })
+            .await;
+    }
+
+    async fn reaction_add(&self, _ctx: Context, add_reaction: Reaction) {
+        self.laravel_ctx
+            .clone()
+            .scope(async {
+                handle_reaction_event(&self.config, &add_reaction, "add").await;
+            })
+            .await;
+    }
+
+    async fn reaction_remove(&self, _ctx: Context, removed_reaction: Reaction) {
+        self.laravel_ctx
+            .clone()
+            .scope(async {
+                handle_reaction_event(&self.config, &removed_reaction, "remove").await;
             })
             .await;
     }

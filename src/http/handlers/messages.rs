@@ -13,6 +13,91 @@ use crate::support::public_error::public_error_summary;
 /// The window size is reported back to the caller when it is exhausted.
 const SEARCH_SCAN_LIMIT: i64 = 500;
 
+/// The UI-facing rich extras of a message, decoded from the stored metadata
+/// column. A row with no metadata (or unparsable metadata) yields an empty
+/// document rather than an error: the archive still renders the plain body.
+fn extras_from_metadata_column(raw: &Option<String>) -> Value {
+    crate::discord::metadata::extras_from_metadata(raw.as_deref())
+}
+
+/// Replaces the (expiring) Discord attachment URL in `extras` with the stable
+/// uploaded copy when one exists, and fills in dimensions/description from the
+/// attachments table for rows captured before metadata carried them.
+async fn apply_stored_attachments(items: &mut [Value]) {
+    if items.is_empty() {
+        return;
+    }
+    let mut ids = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        if let Some(id) = item.get("id").and_then(Value::as_str) {
+            ids.push(id.to_string());
+        }
+    }
+    let Ok(ids_json) = serde_json::to_string(&ids) else {
+        return;
+    };
+    let rows = match db::query!(
+        "SELECT message_id, filename, type, size, COALESCE(uploaded_url, discord_url) AS url
+         FROM attachments
+         WHERE message_id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))
+         ORDER BY created_at ASC, id ASC"
+    )
+    .select()
+    .await
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(%err, "Attachment lookup for message list failed");
+            return;
+        }
+    };
+
+    let mut by_message: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+    for row in rows {
+        let Ok(message_id) = row.try_get::<String>("message_id") else {
+            continue;
+        };
+        by_message.entry(message_id).or_default().push(json!({
+            "filename": row.try_get::<String>("filename").unwrap_or_default(),
+            "contentType": row.try_get::<String>("type").unwrap_or_default(),
+            "size": row.try_get::<i32>("size").unwrap_or(0),
+            "url": row.try_get::<String>("url").unwrap_or_default(),
+        }));
+    }
+    for item in items.iter_mut() {
+        let Some(id) = item.get("id").and_then(Value::as_str).map(ToOwned::to_owned) else {
+            continue;
+        };
+        let Some(stored) = by_message.remove(&id) else {
+            continue;
+        };
+        let Some(extras_obj) = item.get_mut("extras").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let existing = extras_obj
+            .get("attachments")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        // Stored rows are authoritative for URL and size; metadata keeps fields
+        // the table does not store (dimensions, description).
+        let merged: Vec<Value> = stored
+            .into_iter()
+            .enumerate()
+            .map(|(index, stored_row)| {
+                let mut merged = existing.get(index).cloned().unwrap_or_else(|| json!({}));
+                if let (Some(target), Some(source)) = (merged.as_object_mut(), stored_row.as_object()) {
+                    for (key, value) in source {
+                        target.insert(key.clone(), value.clone());
+                    }
+                }
+                merged
+            })
+            .collect();
+        extras_obj.insert("attachments".to_string(), Value::Array(merged));
+    }
+}
+
 #[laravel::query]
 pub struct ChannelsQuery {
     #[serde(rename = "guildId")]
@@ -146,7 +231,7 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
     let rows = db::query!(
         "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
                 m.avatar_url, m.content, m.edited_content, m.created_at, m.edited_at,
-                m.deleted_at, m.type, m.ai_status, m.attempts,
+                m.deleted_at, m.type, m.ai_status, m.attempts, m.metadata,
                 CASE WHEN m.ai_status IN ('pending', 'retry_wait') THEN NULLIF(m.ready_for_work_at, 0) ELSE NULL END AS next_attempt_at,
                 m.last_error, m.ai_analyzed_at,
                 v.status AS verdict_status,
@@ -195,6 +280,8 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
                 }
             }
 
+            let extras = extras_from_metadata_column(&r.try_get::<Option<String>>("metadata").ok().flatten());
+
             Some(json!({
                 "id": r.try_get::<String>("id").unwrap_or_default(),
                 "guild_id": r.try_get::<String>("guild_id").unwrap_or_default(),
@@ -220,6 +307,7 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
                 "verdict_action": r.try_get::<Option<String>>("verdict_action").ok().flatten(),
                 "verdict_confidence": r.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
                 "verdict_categories": cats,
+                "extras": extras,
             }))
         })
         .collect();
@@ -229,6 +317,7 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
     if has_more {
         items.truncate(limit as usize);
     }
+    apply_stored_attachments(&mut items).await;
 
     // With encryption on, the search runs after decryption over a fixed window of
     // rows. Report truncation only when the window was exhausted *and* it was
@@ -311,7 +400,7 @@ pub async fn show(
     let row = db::query!(
         "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
                 m.content, m.edited_content, m.created_at, m.edited_at, m.deleted_at,
-                m.ai_status, m.attempts, m.last_error, m.ai_analyzed_at,
+                m.ai_status, m.attempts, m.last_error, m.ai_analyzed_at, m.metadata,
                 CASE WHEN m.ai_status IN ('pending', 'retry_wait') THEN NULLIF(m.ready_for_work_at, 0) ELSE NULL END AS next_attempt_at,
                 v.status AS verdict_status, v.reason AS verdict_reason,
                 v.analysis AS verdict_analysis, v.confidence AS verdict_confidence,
@@ -382,6 +471,15 @@ pub async fn show(
             .unwrap_or_default()
     };
 
+    let mut extras = extras_from_metadata_column(&row.try_get::<Option<String>>("metadata").ok().flatten());
+    // A single-item wrapper so the shared attachment merge (built for list
+    // items with `id` + `extras`) can rewrite this message's attachments too.
+    let mut wrapped = vec![json!({ "id": id, "extras": extras.clone() })];
+    apply_stored_attachments(&mut wrapped).await;
+    if let Some(merged) = wrapped.first_mut().and_then(|item| item.get_mut("extras")) {
+        extras = merged.take();
+    }
+
     Ok(Json(json!({
         "id": row.try_get::<String>("id").unwrap_or_default(),
         "guild_id": row.try_get::<String>("guild_id").unwrap_or_default(),
@@ -413,5 +511,6 @@ pub async fn show(
         "verdict_policy_version": row.try_get::<Option<String>>("verdict_policy_version").ok().flatten(),
         "analysis_attempts": attempts,
         "actions": actions,
+        "extras": extras,
     })))
 }

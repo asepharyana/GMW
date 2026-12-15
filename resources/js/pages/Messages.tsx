@@ -5,6 +5,7 @@ import gsap from 'gsap';
 import { ArrowDown, FileText, Hash, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
+import { type MessageExtrasData, MessageExtras } from '@/components/MessageExtras';
 import { EmptyState, ErrorBanner, PageHeading, PanelHeading, RecordAvatar, RefreshBanner } from '@/components/ui';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
@@ -29,6 +30,7 @@ interface MessageItem {
     verdict_confidence?: number | null;
     verdict_action?: string | null;
     verdict_categories: string[];
+    extras?: MessageExtrasData | null;
 }
 
 interface MessagePage extends CursorPage<MessageItem> {
@@ -343,6 +345,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                                 <span className="record-meta">{t('messages.noText')}</span>
                                             )}
                                         </p>
+                                        <MessageExtras extras={message.extras} />
                                         <div className="record-footer">
                                             <span className="record-id">
                                                 {t('messages.messageId', { id: message.id })}

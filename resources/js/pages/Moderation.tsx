@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
+import { type MessageExtrasData, MessageExtras } from '@/components/MessageExtras';
 import {
     EmptyState,
     ErrorBanner,
@@ -47,6 +48,7 @@ interface VerdictItem {
     created_at: number;
     username: string;
     content: string;
+    extras?: MessageExtrasData | null;
 }
 
 interface ActionItem {
@@ -496,6 +498,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                                     <span className="record-meta">{t('messages.noText')}</span>
                                                 )}
                                             </p>
+                                            <MessageExtras extras={verdict.extras} />
                                             <div className="record-footer">
                                                 <span className="record-id">
                                                     {t('messages.messageId', { id: verdict.message_id })}

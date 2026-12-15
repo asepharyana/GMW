@@ -2,13 +2,12 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use laravel::db;
-use serenity::all::{ChannelId, GuildId, Message, MessageId, MessageUpdateEvent};
+use serenity::all::{ChannelId, GuildId, Message, MessageId, MessageUpdateEvent, Reaction, ReactionType};
 use serenity::client::Context;
 
 use crate::config::gmw::GmwConfig;
 use crate::discord::metadata::{
-    build_message_metadata, embed_evidence_signature, extract_embeds_json, get_display_content,
-    resolve_message_location,
+    build_message_metadata, evidence_signature, get_display_content, resolve_message_location,
 };
 use crate::events::{MessageCreated, MessageDeleted, MessageUpdated};
 use crate::jobs::attachment_upload::process_attachment_upload;
@@ -279,20 +278,18 @@ pub async fn handle_message_update(
         .flatten()
         .unwrap_or_default();
     let existing_meta: serde_json::Value = serde_json::from_str(&existing_meta_str).unwrap_or_default();
-    let existing_embeds = existing_meta
-        .get("embeds")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let new_embeds = extract_embeds_json(msg);
+    let new_metadata = build_message_metadata(ctx, msg);
 
-    if new_content == old_content && embed_evidence_signature(&new_embeds) == embed_evidence_signature(&existing_embeds)
-    {
+    // Compare every rich part (embeds, links, components, stickers, poll,
+    // attachments, reply, forward) and not just the body: Discord fills in
+    // previews and link unfurls asynchronously, so an edit that only attaches
+    // an embed or a button must still refresh the stored record.
+    if new_content == old_content && evidence_signature(&new_metadata) == evidence_signature(&existing_meta) {
         return;
     }
 
     let edited_at = now_ms();
-    let refreshed_metadata = build_message_metadata(ctx, msg).to_string();
+    let refreshed_metadata = new_metadata.to_string();
 
     // An edit that cannot be encrypted must not overwrite the stored ciphertext
     // with cleartext, so abandon the update and let the next event retry.
@@ -440,5 +437,148 @@ pub async fn handle_message_delete_bulk(channel_id: ChannelId, message_ids: &[Me
         {
             tracing::warn!(%id, %err, "Failed to broadcast message_deleted");
         }
+    }
+}
+
+/// Emoji identity for the `message_reactions` row: the unicode glyph, or the
+/// custom emoji's id/name/animated flag.
+fn reaction_fields(kind: &ReactionType) -> (String, Option<String>, bool) {
+    match kind {
+        ReactionType::Unicode(name) => (name.clone(), None, false),
+        ReactionType::Custom { animated, id, name } => (
+            name.clone().unwrap_or_else(|| id.to_string()),
+            Some(id.to_string()),
+            *animated,
+        ),
+        _ => ("?".to_string(), None, false),
+    }
+}
+
+/// Records one reaction add/remove event.
+///
+/// The table already existed in the schema but nothing ever wrote to it, so a
+/// message's reactions (often the signal that a community recognised a scam or
+/// raid) were invisible in the archive. Rows are only written for messages we
+/// captured — a reaction on a message outside our scope is ignored, matching
+/// the capture filter.
+pub async fn handle_reaction_event(cfg: &GmwConfig, reaction: &Reaction, reaction_type: &'static str) {
+    let guild_id = match reaction.guild_id {
+        Some(g) => g.to_string(),
+        None => return,
+    };
+    let channel_id = reaction.channel_id.to_string();
+    if cfg.excluded_channel_ids.contains(&channel_id) {
+        return;
+    }
+    if !cfg.effective_monitor_guild_ids.is_empty() && !cfg.effective_monitor_guild_ids.contains(&guild_id) {
+        return;
+    }
+
+    let msg_id = reaction.message_id.to_string();
+    let (emoji, emoji_id, animated) = reaction_fields(&reaction.emoji);
+    let Some(user_id) = reaction.user_id else {
+        return;
+    };
+    let user_id = user_id.to_string();
+
+    // Only record for a message that is in the archive; an FK-free table would
+    // otherwise fill with reactions to messages we never captured.
+    let exists = match db::query!("SELECT 1 AS present FROM messages WHERE id = {msg_id}")
+        .select_one()
+        .await
+    {
+        Ok(row) => row.is_some(),
+        Err(err) => {
+            tracing::debug!(%msg_id, %err, "Reaction capture could not check message existence");
+            return;
+        }
+    };
+    if !exists {
+        return;
+    }
+
+    let username: String = reaction
+        .member
+        .as_ref()
+        .and_then(|m| m.nick.clone())
+        .or_else(|| reaction.member.as_ref().map(|m| m.user.name.clone()))
+        .unwrap_or_default();
+
+    let emoji_key = emoji_id.as_deref().unwrap_or("unicode");
+    let row_id = format!("{msg_id}:{user_id}:{emoji_key}:{reaction_type}:{}", now_ms());
+    let created_at = now_ms();
+    if let Err(err) = db::query!(
+        "INSERT INTO message_reactions (
+            id, message_id, channel_id, guild_id, user_id, username, emoji, emoji_id, animated, reaction_type, created_at
+         ) VALUES (
+            {row_id}, {msg_id}, {channel_id}, {guild_id}, {user_id}, {username}, {emoji}, {emoji_id}, {animated}, {reaction_type}, {created_at}
+         ) ON CONFLICT (id) DO NOTHING"
+    )
+    .insert()
+    .await
+    {
+        tracing::debug!(%msg_id, %err, "Failed to record message reaction");
+        return;
+    }
+
+    // Keep the stored reaction summary on the message in step with the event.
+    // Best-effort: the authoritative list is Discord's, this is a local snapshot.
+    refresh_reaction_summary(&msg_id).await;
+}
+
+/// Rewrites the message's `metadata.reactions` array from the current reaction
+/// rows so the archive shows accurate counts after adds and removes.
+pub async fn refresh_reaction_summary(msg_id: &str) {
+    let rows = match db::query!(
+        "SELECT emoji, emoji_id, animated,
+                COUNT(*) FILTER (WHERE reaction_type = 'add')::int -
+                COUNT(*) FILTER (WHERE reaction_type = 'remove')::int AS net
+         FROM message_reactions
+         WHERE message_id = {msg_id}
+         GROUP BY emoji, emoji_id, animated
+         HAVING COUNT(*) FILTER (WHERE reaction_type = 'add') - COUNT(*) FILTER (WHERE reaction_type = 'remove') > 0"
+    )
+    .select()
+    .await
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::debug!(%msg_id, %err, "Failed to compute reaction summary");
+            return;
+        }
+    };
+
+    let reactions: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "emoji": row.try_get::<String>("emoji").unwrap_or_default(),
+                "emojiId": row.try_get::<Option<String>>("emoji_id").ok().flatten(),
+                "animated": row.try_get::<bool>("animated").unwrap_or(false),
+                "count": row.try_get::<i32>("net").unwrap_or(0),
+                "me": false,
+            })
+        })
+        .collect();
+
+    let reactions_json = match serde_json::to_string(&reactions) {
+        Ok(json) => json,
+        Err(err) => {
+            tracing::debug!(%msg_id, %err, "Failed to encode reaction summary");
+            return;
+        }
+    };
+
+    if let Err(err) = db::query!(
+        "UPDATE messages
+         SET metadata = (
+             COALESCE(NULLIF(metadata::text, ''), '{{}}')::jsonb || jsonb_build_object('reactions', {reactions_json}::jsonb)
+         )::text
+         WHERE id = {msg_id}"
+    )
+    .update()
+    .await
+    {
+        tracing::debug!(%msg_id, %err, "Failed to update reaction summary on message");
     }
 }

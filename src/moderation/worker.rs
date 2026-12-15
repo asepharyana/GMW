@@ -475,16 +475,28 @@ pub async fn run_once(
             media_notes = describe_media_urls(cfg, ai, urls).await;
         }
 
-        let display_nick = msg
+        let parsed_metadata: Option<Value> = msg
             .metadata
             .as_deref()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+        let display_nick = parsed_metadata
+            .as_ref()
             .and_then(|v| {
                 v.pointer("/member/displayName")
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned)
             })
             .unwrap_or_else(|| msg.username.clone());
+
+        // Rich evidence (embeds, links, buttons, polls, forwarded snapshots,
+        // the replied-to message) lives in metadata, not in `content`. Without
+        // it an embed-only scam or a malicious button looked like an empty
+        // message to the model.
+        let details = parsed_metadata
+            .as_ref()
+            .map(crate::discord::metadata::details_for_prompt)
+            .unwrap_or_else(|| json!({}));
 
         prompt_items.push(json!({
             "message_id": msg.id,
@@ -495,6 +507,7 @@ pub async fn run_once(
             "content": msg.content,
             "created_at": msg.created_at,
             "media_descriptions": media_notes,
+            "details": details,
         }));
     }
 
