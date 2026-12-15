@@ -71,6 +71,7 @@ restore_writers() {
   for u in "${STOPPED[@]}"; do
     systemctl start "$u" 2>/dev/null && echo "  started $u"
   done
+  STOPPED=()
 }
 
 if [ "$DRY_RUN" = 0 ]; then
