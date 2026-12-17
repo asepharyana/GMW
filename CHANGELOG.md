@@ -1,3 +1,10 @@
+# [1.24.0](https://github.com/MythEclipse/GMW/compare/v1.23.3...v1.24.0) (2026-12-17)
+
+
+### Features
+
+* **moderation:** overhaul analysis flow to per-channel chaining with 10k token context ([0cf940e](https://github.com/MythEclipse/GMW/commit/0cf940ecccf10115a4e9fa358708bda07c6bdb2d))
+
 ## [1.23.3](https://github.com/MythEclipse/GMW/compare/v1.23.2...v1.23.3) (2026-12-15)
 
 
