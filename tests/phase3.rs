@@ -177,6 +177,53 @@ fn parser_accepts_single_object_chaining_verdict_formats() {
 }
 
 #[test]
+fn parser_extracts_and_encrypts_reasoning_chain() {
+    use app::moderation::parser::{decrypt_reasoning_chain, encrypt_reasoning_chain};
+    use app::support::crypto::DataCipher;
+
+    let raw = r#"{
+        "message_id": "m2",
+        "status": "clean",
+        "confidence": 0.95,
+        "analysis": "Menjawab pertanyaan teknis dari pesan sebelumnya.",
+        "reasoningChain": [
+            {
+                "messageId": "m1",
+                "author": "andi",
+                "relation": "Topik awal",
+                "summary": "User lain menanyakan cara optimasi query PostgreSQL."
+            },
+            "Langkah ringkas tanpa objek",
+            {
+                "message_id": "m2",
+                "username": "budi",
+                "role": "Pesan saat ini → Keputusan",
+                "detail": "Pengirim memberi contoh indeks komposit yang aman sehingga diputuskan clean."
+            }
+        ]
+    }"#;
+    let parsed = parse_batch_response(raw, &["m2".into()]);
+    assert!(!parsed.batch_failed);
+    let chain = &parsed.verdicts[0].reasoning_chain;
+    assert_eq!(chain.len(), 3);
+    assert_eq!(chain[0].message_id.as_deref(), Some("m1"));
+    assert_eq!(chain[0].author.as_deref(), Some("andi"));
+    assert_eq!(chain[0].relation, "Topik awal");
+    assert_eq!(chain[1].summary, "Langkah ringkas tanpa objek");
+    assert_eq!(chain[2].message_id.as_deref(), Some("m2"));
+    assert_eq!(chain[2].author.as_deref(), Some("budi"));
+
+    let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let cipher = DataCipher::from_env_str(Some(key)).unwrap();
+    let encrypted = encrypt_reasoning_chain(&cipher, chain).expect("encrypt chain");
+    assert!(encrypted[0].relation.starts_with("enc:v1:"));
+    assert!(encrypted[0].summary.starts_with("enc:v1:"));
+    let json = serde_json::to_string(&encrypted).unwrap();
+    let decrypted = decrypt_reasoning_chain(&cipher, Some(&json));
+    assert_eq!(decrypted, *chain);
+}
+
+#[test]
 fn eligibility_enforces_nickname_only_and_suppressed_embeds_gates() {
     let cfg = GmwConfig::from_env_lookup(|k| {
         HashMap::from([("AUTO_DELETE_EXEMPT_ROLE_IDS", "999")])

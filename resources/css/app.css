@@ -2695,6 +2695,80 @@ a.ranking-row:hover .rank-arrow {
 .analysis-detail-section .analysis-error-text {
     color: var(--danger);
 }
+.analysis-chain {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0 0 0 14px;
+    border-left: 2px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.analysis-chain-item {
+    position: relative;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface-subtle);
+}
+.analysis-chain-item::before {
+    content: '';
+    position: absolute;
+    left: -20px;
+    top: 16px;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--muted);
+    border: 2px solid var(--surface);
+}
+.analysis-chain-current {
+    border-color: color-mix(in srgb, var(--brand) 45%, var(--line));
+}
+.analysis-chain-current::before {
+    background: var(--brand);
+}
+.analysis-chain-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    margin-bottom: 6px;
+    font-size: 11px;
+}
+.analysis-chain-head strong {
+    font-weight: 650;
+    color: var(--ink);
+}
+.analysis-chain-author {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--brand);
+}
+.analysis-chain-head small {
+    margin-left: auto;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+}
+.analysis-chain-quote {
+    margin: 0 0 6px;
+    padding: 6px 10px;
+    border-left: 2px solid var(--line);
+    font-size: 11px;
+    line-height: 1.7;
+    color: var(--muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.analysis-chain-item > p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.8;
+    color: var(--ink-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
 .analysis-metadata {
     padding: 14px 0;
     font-size: 11px;

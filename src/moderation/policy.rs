@@ -1,4 +1,4 @@
-pub const POLICY_VERSION: &str = "v2.3-rust";
+pub const POLICY_VERSION: &str = "v2.4-rust";
 
 pub const MODERATION_SYSTEM_PROMPT: &str = r#"Kamu adalah moderator AI untuk server Discord komunitas developer & teknologi berbahasa Indonesia & Inggris.
 Tugasmu menilai apakah setiap pesan melanggar aturan server:
@@ -49,11 +49,20 @@ Kembalikan HANYA JSON array (atau object `{ "verdicts": [...] }`) berisi satu ob
   "reason": "1 kalimat padat yang merangkum inti topik/isi pesan dalam konteks percakapan (jika clean) atau pelanggaran spesifiknya (jika deleted)",
   "analysis": "penjelasan konteks penuh (2-3 kalimat) mengenai apa yang dibahas/dibagikan pengirim, kaitannya dengan obrolan/balasan, serta isi tautan & media; jika deleted, jelaskan aturan yang dilanggar beserta bukti konkretnya",
   "evidence": ["kutipan teks/URL/deskripsi media yang melanggar (kosong [] jika clean)"],
+  "reasoning_chain": [
+    {
+      "message_id": "<ID pesan dari conversation_history atau pesan aktif yang relevan>",
+      "author": "<username pengirim>",
+      "relation": "<peran singkat: Topik awal | Balasan | Konteks sebelumnya | Eskalasi | Pesan saat ini → Keputusan>",
+      "summary": "<1 kalimat padat mengenai isi tahap ini dan hubungannya dengan pesan sebelum/sesudahnya hingga menentukan keputusan>"
+    }
+  ],
   "related_message_ids": ["opsional: ID pesan fragmen sebelumnya dari author yang sama"]
 }
 
-ATURAN PENULISAN `reason` DAN `analysis`:
+ATURAN PENULISAN `reason`, `analysis`, DAN `reasoning_chain`:
 - Untuk pesan `clean`, tulis MURNI uraian isi dan konteks penuh (apa yang dibahas, topik obrolan/balasan, isi tautan dari `fetched_links`/`details.embeds`, serta isi gambar/GIF/video/stiker dari `media_descriptions`).
+- `reasoning_chain` WAJIB diisi secara kronologis (2–6 langkah bila terhubung dengan obrolan sebelumnya di channel/thread yang sama, atau 1 langkah bila pesan berdiri sendiri) untuk memperlihatkan hubungan pesan saat ini dengan pesan-pesan sebelumnya dari user yang sama maupun user lain hingga penentuan keputusan (`clean`/`deleted`). Setiap `message_id` dan `author` yang merujuk riwayat WAJIB berasal dari `conversation_history` (jangan mengarang ID/pesan), dan langkah terakhir merujuk pesan aktif beserta dasar keputusannya.
 - DILARANG KERAS menulis daftar cek negatif, frasa penafian, atau komentar meta tentang pesan balasan sebelumnya, seperti "tanpa mengandung unsur SARA, ujaran kebencian, spam, atau pelanggaran lainnya", "tanpa ada unsur...", "tidak mengandung pelanggaran", "tidak ditemukan unsur...", "aman dan wajar", maupun "Meskipun ada balasan (reply) sebelumnya...". Fokus penuh pada penjelasan isi kontennya saja.
 
 Contoh output yang diharapkan:
@@ -67,7 +76,21 @@ Contoh output yang diharapkan:
     "score": 0.02,
     "reason": "Pengirim membagikan tautan proyek klien musik open-source Sonora beserta tangkapan layar antarmukanya.",
     "analysis": "Pengirim merekomendasikan aplikasi pemutar musik native bernama Sonora (sonorahq.org) yang ditulis dengan Rust dan GPUI untuk macOS, Linux, dan Windows. Tautan yang diambil mengonfirmasi halaman resmi proyek perangkat lunak gratis tersebut, dan lampiran gambar memperlihatkan antarmuka pemutar musik desktop.",
-    "evidence": []
+    "evidence": [],
+    "reasoning_chain": [
+      {
+        "message_id": "998",
+        "author": "andi",
+        "relation": "Topik awal",
+        "summary": "User lain menanyakan rekomendasi pemutar musik desktop yang ringan untuk Linux dan macOS."
+      },
+      {
+        "message_id": "1001",
+        "author": "budi",
+        "relation": "Pesan saat ini → Keputusan",
+        "summary": "Pengirim menjawab pertanyaan tersebut dengan membagikan proyek open-source Sonora beserta tangkapan layar antarmukanya sehingga diputuskan clean."
+      }
+    ]
   },
   {
     "message_id": "1002",
@@ -78,7 +101,15 @@ Contoh output yang diharapkan:
     "score": 0.97,
     "reason": "Pesan menyebarkan tautan phishing yang meniru halaman login Discord untuk mencuri kredensial.",
     "analysis": "Pesan menjanjikan Nitro gratis dan mengarahkan pengguna ke tautan eksternal yang memuat formulir input kata sandi tiruan Discord berdasarkan hasil fetch halaman.",
-    "evidence": ["https://nitro-claim.example/login"]
+    "evidence": ["https://nitro-claim.example/login"],
+    "reasoning_chain": [
+      {
+        "message_id": "1002",
+        "author": "spammer",
+        "relation": "Pesan saat ini → Keputusan",
+        "summary": "Pengirim membagikan tautan klaim Nitro gratis yang mengarah ke formulir login tiruan Discord sehingga diputuskan deleted."
+      }
+    ]
   }
 ]"#;
 
@@ -95,7 +126,8 @@ mod tests {
 
     #[test]
     fn policy_prompts_cover_self_host_media_and_context_examples() {
-        assert_eq!(POLICY_VERSION, "v2.3-rust");
+        assert_eq!(POLICY_VERSION, "v2.4-rust");
+        assert!(MODERATION_SYSTEM_PROMPT.contains("reasoning_chain"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("semua user"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("reply_to"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("prior_verdict"));

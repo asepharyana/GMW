@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::config::gmw::GmwConfig;
+use crate::moderation::parser::decrypt_reasoning_chain;
 use crate::support::crypto::DataCipher;
 use crate::support::cursor::{decode_cursor, encode_cursor};
 use crate::support::public_error::public_error_summary;
@@ -406,6 +407,7 @@ pub async fn show(
                 v.status AS verdict_status, v.reason AS verdict_reason,
                 v.analysis AS verdict_analysis, v.confidence AS verdict_confidence,
                 v.evidence::text AS verdict_evidence_json,
+                v.reasoning_chain::text AS verdict_reasoning_chain_json,
                 to_json(v.categories)::text AS verdict_categories_json,
                 to_json(v.flags)::text AS verdict_flags_json,
                 v.action AS verdict_action, v.created_at AS verdict_created_at,
@@ -482,6 +484,90 @@ pub async fn show(
         extras = merged.take();
     }
 
+    let raw_chain_json = row
+        .try_get::<Option<String>>("verdict_reasoning_chain_json")
+        .ok()
+        .flatten();
+    let chain_steps = decrypt_reasoning_chain(&cipher, raw_chain_json.as_deref());
+    let ref_ids: Vec<String> = {
+        let mut seen = std::collections::HashSet::new();
+        chain_steps
+            .iter()
+            .filter_map(|s| s.message_id.as_deref())
+            .map(str::trim)
+            .filter(|mid| !mid.is_empty() && seen.insert((*mid).to_string()))
+            .map(ToOwned::to_owned)
+            .collect()
+    };
+
+    struct ChainRefMeta {
+        username: String,
+        content_excerpt: String,
+        created_at: i64,
+        verdict_status: Option<String>,
+    }
+    let mut ref_meta: std::collections::HashMap<String, ChainRefMeta> = std::collections::HashMap::new();
+    if !ref_ids.is_empty() {
+        let ref_ids_json = serde_json::to_string(&ref_ids).unwrap_or_else(|_| "[]".to_string());
+        if let Ok(ref_rows) = db::query!(
+            "SELECT m.id, m.username, COALESCE(m.edited_content, m.content) AS content, m.created_at,
+                    v.status AS verdict_status
+             FROM messages m
+             LEFT JOIN verdicts v ON v.message_id = m.id
+             WHERE m.channel_id = {channel_id}
+               AND m.thread_id IS NOT DISTINCT FROM {thread_id}
+               AND m.deleted_at IS NULL
+               AND m.ai_status <> 'skipped'
+               AND m.id IN (SELECT jsonb_array_elements_text({ref_ids_json}::jsonb))"
+        )
+        .select()
+        .await
+        {
+            for r in ref_rows {
+                let Ok(mid) = r.try_get::<String>("id") else {
+                    continue;
+                };
+                let decrypted = cipher.decrypt(&r.try_get::<String>("content").unwrap_or_default());
+                let trimmed = decrypted.trim();
+                let content_excerpt = if trimmed.chars().count() <= 220 {
+                    trimmed.to_string()
+                } else {
+                    let mut s: String = trimmed.chars().take(220).collect();
+                    s.push('…');
+                    s
+                };
+                ref_meta.insert(
+                    mid,
+                    ChainRefMeta {
+                        username: r.try_get::<String>("username").unwrap_or_default(),
+                        content_excerpt,
+                        created_at: r.try_get::<i64>("created_at").unwrap_or(0),
+                        verdict_status: r.try_get::<Option<String>>("verdict_status").ok().flatten(),
+                    },
+                );
+            }
+        }
+    }
+
+    let reasoning_chain: Vec<Value> = chain_steps
+        .into_iter()
+        .map(|step| {
+            let matched = step.message_id.as_deref().and_then(|mid| ref_meta.get(mid));
+            let author = step.author.or_else(|| matched.map(|m| m.username.clone()));
+            let is_current = step.message_id.as_deref() == Some(id.as_str());
+            json!({
+                "message_id": step.message_id,
+                "author": author,
+                "relation": step.relation,
+                "summary": step.summary,
+                "is_current": is_current,
+                "created_at": matched.map(|m| m.created_at),
+                "content_excerpt": matched.map(|m| m.content_excerpt.clone()).filter(|s| !s.is_empty()),
+                "verdict_status": matched.and_then(|m| m.verdict_status.clone()),
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
         "id": row.try_get::<String>("id").unwrap_or_default(),
         "guild_id": row.try_get::<String>("guild_id").unwrap_or_default(),
@@ -504,6 +590,7 @@ pub async fn show(
         "verdict_analysis": cipher.decrypt_opt(row.try_get("verdict_analysis").ok().flatten()),
         "verdict_confidence": row.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
         "verdict_evidence": cipher.decrypt_string_vec(strings("verdict_evidence_json")),
+        "verdict_reasoning_chain": reasoning_chain,
         "verdict_categories": strings("verdict_categories_json"),
         "verdict_flags": strings("verdict_flags_json"),
         "verdict_action": row.try_get::<Option<String>>("verdict_action").ok().flatten(),

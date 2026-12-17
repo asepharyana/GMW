@@ -338,7 +338,7 @@ export const en: Record<MessageKey, string> = {
     'analysis.confidence': 'Model confidence',
     'analysis.confidenceNote': '· A model estimate, not proof of a violation or a guarantee of correctness.',
     'analysis.closeDetails': 'Close details',
-    'analysis.openDetails': 'See the evidence & process history',
+    'analysis.openDetails': 'See reasoning chain, evidence & history',
     'analysis.loading': 'Loading the analysis record…',
     'analysis.loadFailed': 'The analysis details could not be loaded. Try again.',
     'analysis.loadFailedDefault': 'The analysis details could not be loaded.',
@@ -346,6 +346,13 @@ export const en: Record<MessageKey, string> = {
     'analysis.description': 'Analysis write-up',
     'analysis.descriptionMissing': 'No analysis write-up is stored for this record.',
     'analysis.descriptionEncrypted': 'The analysis write-up is stored encrypted and cannot be displayed here.',
+    'analysis.chain': 'Reasoning chain & conversation link',
+    'analysis.chainNote':
+        'Shows how this message connects to earlier conversation in the same channel leading to the decision.',
+    'analysis.chainEmpty': 'No chained reasoning was recorded for this decision.',
+    'analysis.chainEncrypted': 'The reasoning chain is stored encrypted and cannot be displayed here.',
+    'analysis.chainCurrent': 'Current message',
+    'analysis.chainStep': 'Step {index}',
     'analysis.evidence': 'Evidence recorded by the AI',
     'analysis.evidenceNone':
         'No evidence quotes are stored. This is not proof that the message is safe or that it violates anything.',

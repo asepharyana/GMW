@@ -5,7 +5,7 @@ import { useFormatters } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/provider';
 import { isUnreadable, readableList, readableText } from '@/lib/readable';
-import { actionLabel } from '@/lib/verdicts';
+import { actionLabel, verdictBadge } from '@/lib/verdicts';
 
 interface AnalysisSummaryProps {
     messageId: string;
@@ -36,6 +36,17 @@ interface EnforcementAction {
     executed_at: number | null;
 }
 
+interface ReasoningChainStep {
+    message_id: string | null;
+    author: string | null;
+    relation: string;
+    summary: string;
+    is_current: boolean;
+    created_at: number | null;
+    content_excerpt: string | null;
+    verdict_status: string | null;
+}
+
 interface MessageAnalysis {
     id: string;
     verdict_status: string | null;
@@ -43,6 +54,7 @@ interface MessageAnalysis {
     verdict_analysis: string | null;
     verdict_confidence: number | null;
     verdict_evidence: string[];
+    verdict_reasoning_chain?: ReasoningChainStep[];
     verdict_categories: string[];
     verdict_flags: string[];
     verdict_action: string | null;
@@ -190,6 +202,9 @@ export function AnalysisSummary({
         Number.isFinite(currentConfidence);
     const evidence = readableList(details?.verdict_evidence);
     const evidenceEncrypted = evidence.length === 0 && (details?.verdict_evidence ?? []).some(isUnreadable);
+    const rawChain = details?.verdict_reasoning_chain ?? [];
+    const chainEncrypted =
+        rawChain.length > 0 && rawChain.every((step) => !readableText(step.summary) && isUnreadable(step.summary));
     const attempts = details?.analysis_attempts ?? [];
     const actions = details?.actions ?? [];
     const stateExplanation = t(analysisStateKey(currentStatus, currentAiStatus));
@@ -301,6 +316,69 @@ export function AnalysisSummary({
                                             ? t('analysis.descriptionEncrypted')
                                             : t('analysis.descriptionMissing'))}
                                 </p>
+                            </div>
+                            <div className="analysis-detail-section">
+                                <h4>{t('analysis.chain')}</h4>
+                                <p className="analysis-detail-note">{t('analysis.chainNote')}</p>
+                                {rawChain.length > 0 && !chainEncrypted ? (
+                                    <ol className="analysis-chain">
+                                        {rawChain.map((step, index) => {
+                                            const stepRelation =
+                                                readableText(step.relation) ||
+                                                t('analysis.chainStep', { index: formatNumber(index + 1) });
+                                            const stepSummary = readableText(step.summary);
+                                            const excerpt = readableText(step.content_excerpt);
+                                            const stepBadge = step.verdict_status
+                                                ? verdictBadge(t, step.verdict_status)
+                                                : null;
+                                            return (
+                                                <li
+                                                    key={`${step.message_id ?? 'step'}-${index}`}
+                                                    className={
+                                                        step.is_current
+                                                            ? 'analysis-chain-item analysis-chain-current'
+                                                            : 'analysis-chain-item'
+                                                    }
+                                                >
+                                                    <div className="analysis-chain-head">
+                                                        <strong>{stepRelation}</strong>
+                                                        {step.author && (
+                                                            <span className="analysis-chain-author">
+                                                                @{step.author}
+                                                            </span>
+                                                        )}
+                                                        {step.is_current && (
+                                                            <span className="badge badge-neutral">
+                                                                {t('analysis.chainCurrent')}
+                                                            </span>
+                                                        )}
+                                                        {stepBadge && (
+                                                            <span className={`badge badge-${stepBadge.tone}`}>
+                                                                {stepBadge.label}
+                                                            </span>
+                                                        )}
+                                                        {step.created_at ? (
+                                                            <small>{formatDateTime(step.created_at)}</small>
+                                                        ) : null}
+                                                    </div>
+                                                    {excerpt && (
+                                                        <blockquote className="analysis-chain-quote">
+                                                            {excerpt}
+                                                        </blockquote>
+                                                    )}
+                                                    <p>
+                                                        {stepSummary ||
+                                                            (isUnreadable(step.summary)
+                                                                ? t('common.encryptedText')
+                                                                : '')}
+                                                    </p>
+                                                </li>
+                                            );
+                                        })}
+                                    </ol>
+                                ) : (
+                                    <p>{chainEncrypted ? t('analysis.chainEncrypted') : t('analysis.chainEmpty')}</p>
+                                )}
                             </div>
                             <div className="analysis-detail-section">
                                 <h4>{t('analysis.evidence')}</h4>

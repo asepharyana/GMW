@@ -3,6 +3,7 @@
 //! This application deliberately replaces the environment and has no bot/tick hooks.
 use app::config::gmw::GmwConfig;
 use app::http::handlers::{messages, moderation};
+use app::moderation::parser::{ReasoningStep, encrypt_reasoning_chain};
 use app::support::crypto::DataCipher;
 use laravel::config::Env;
 use laravel::db;
@@ -78,6 +79,33 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
             .expect("encrypt"),
     )
     .unwrap();
+    let chain = serde_json::to_string(
+        &encrypt_reasoning_chain(
+            &cipher,
+            &[
+                ReasoningStep {
+                    message_id: Some(other_id.clone()),
+                    author: Some("fixture-name".into()),
+                    relation: "Konteks sebelumnya".into(),
+                    summary: "Pesan sebelumnya membahas hadiah gratis.".into(),
+                },
+                ReasoningStep {
+                    message_id: Some(hidden_id.clone()),
+                    author: Some("hidden-user".into()),
+                    relation: "Hidden".into(),
+                    summary: "Referensi lintas channel tidak boleh membocorkan isi.".into(),
+                },
+                ReasoningStep {
+                    message_id: Some(message_id.clone()),
+                    author: Some("fixture-name".into()),
+                    relation: "Pesan saat ini → Keputusan".into(),
+                    summary: "Tautan hadiah meminta kredensial sehingga diputuskan deleted.".into(),
+                },
+            ],
+        )
+        .expect("encrypt chain"),
+    )
+    .unwrap();
     let action_id = format!("action-{suffix}");
     let other_action_id = format!("other-action-{suffix}");
     let secret_error = "API returned 503 at https://private.example?api_key=never-expose-me";
@@ -90,8 +118,8 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
             ).insert().await.unwrap();
         }
         db::query!(
-            "INSERT INTO verdicts (message_id, status, reason, analysis, evidence, confidence, categories, flags, action, model, duration_ms, policy_version, created_at)
-             VALUES ({message_id}, 'deleted', {reason}, {analysis}, {evidence}::jsonb, 0.91, ARRAY['phishing'], ARRAY['suspicious_link'], 'delete_message', 'fixture-model', 1280, 'fixture-policy', 2000)"
+            "INSERT INTO verdicts (message_id, status, reason, analysis, evidence, reasoning_chain, confidence, categories, flags, action, model, duration_ms, policy_version, created_at)
+             VALUES ({message_id}, 'deleted', {reason}, {analysis}, {evidence}::jsonb, {chain}::jsonb, 0.91, ARRAY['phishing'], ARRAY['suspicious_link'], 'delete_message', 'fixture-model', 1280, 'fixture-policy', 2000)"
         ).insert().await.unwrap();
         db::query!(
             "INSERT INTO analysis_attempts (message_id, attempt, outcome, error_message, duration_ms, created_at)
@@ -114,6 +142,15 @@ async fn analysis_detail_decrypts_evidence_correlates_audit_and_sanitizes_failur
     );
     assert_eq!(detail["verdict_reason"], "Promosi phishing.");
     assert_eq!(detail["verdict_evidence"], json!(["claim a free prize"]));
+    assert_eq!(detail["verdict_reasoning_chain"].as_array().unwrap().len(), 3);
+    assert_eq!(detail["verdict_reasoning_chain"][0]["relation"], "Konteks sebelumnya");
+    assert_eq!(
+        detail["verdict_reasoning_chain"][0]["content_excerpt"],
+        "claim a free prize"
+    );
+    assert_eq!(detail["verdict_reasoning_chain"][0]["is_current"], false);
+    assert!(detail["verdict_reasoning_chain"][1]["content_excerpt"].is_null());
+    assert_eq!(detail["verdict_reasoning_chain"][2]["is_current"], true);
     assert_eq!(detail["verdict_categories"], json!(["phishing"]));
     assert_eq!(detail["verdict_flags"], json!(["suspicious_link"]));
     assert_eq!(detail["verdict_action"], "delete_message");

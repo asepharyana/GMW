@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::moderation::policy::POLICY_VERSION;
+use crate::support::crypto::{CryptoError, DataCipher};
 use crate::support::lenient_json::extract_lenient_json;
 
 pub const SEPARATED_ANALYSIS_FLAG: &str = "analysis_separated";
@@ -46,6 +47,18 @@ impl VerdictStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReasoningStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub relation: String,
+    #[serde(default)]
+    pub summary: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedVerdict {
     pub message_id: String,
@@ -58,6 +71,7 @@ pub struct ParsedVerdict {
     pub score: f64,
     pub analysis: String,
     pub evidence: Vec<String>,
+    pub reasoning_chain: Vec<ReasoningStep>,
     pub related_message_ids: Vec<String>,
     pub policy_version: String,
     pub per_message_error: Option<String>,
@@ -207,6 +221,8 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
         let action = action_for_categories(effective, status.as_str());
 
         let evidence = extract_string_array(item.get("evidence"));
+        let reasoning_chain =
+            extract_reasoning_chain(item.get("reasoning_chain").or_else(|| item.get("reasoningChain")));
         let mut related_seen = HashSet::new();
         let related_message_ids: Vec<String> = extract_string_array(
             item.get("related_message_ids")
@@ -227,6 +243,7 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
             score,
             analysis,
             evidence,
+            reasoning_chain,
             related_message_ids,
             policy_version: POLICY_VERSION.to_string(),
             per_message_error,
@@ -334,6 +351,7 @@ pub fn merge_analysis_results(messages: ParseBatchResult, nicknames: ParseBatchR
             score: primary.score,
             analysis: format!("Pesan: {}\nNickname: {}", message.analysis, nickname.analysis),
             evidence: primary.evidence.clone(),
+            reasoning_chain: primary.reasoning_chain.clone(),
             related_message_ids: message.related_message_ids.clone(),
             policy_version: primary.policy_version.clone(),
             per_message_error: None,
@@ -357,5 +375,80 @@ fn extract_string_array(val: Option<&Value>) -> Vec<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn opt_trimmed_str(obj: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|k| obj.get(*k).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+pub fn extract_reasoning_chain(val: Option<&Value>) -> Vec<ReasoningStep> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            if let Some(text) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                return Some(ReasoningStep {
+                    message_id: None,
+                    author: None,
+                    relation: String::new(),
+                    summary: text.to_string(),
+                });
+            }
+            if !item.is_object() {
+                return None;
+            }
+            let summary = opt_trimmed_str(item, &["summary", "reason", "explanation", "detail"])?;
+            let relation = opt_trimmed_str(item, &["relation", "role", "stage"]).unwrap_or_default();
+            let message_id = opt_trimmed_str(item, &["message_id", "messageId"]);
+            let author = opt_trimmed_str(item, &["author", "username"]);
+            Some(ReasoningStep {
+                message_id,
+                author,
+                relation,
+                summary,
+            })
+        })
+        .take(12)
+        .collect()
+}
+
+pub fn encrypt_reasoning_chain(
+    cipher: &DataCipher,
+    steps: &[ReasoningStep],
+) -> Result<Vec<ReasoningStep>, CryptoError> {
+    steps
+        .iter()
+        .map(|step| {
+            Ok(ReasoningStep {
+                message_id: step.message_id.clone(),
+                author: step.author.clone(),
+                relation: cipher.encrypt(&step.relation)?,
+                summary: cipher.encrypt(&step.summary)?,
+            })
+        })
+        .collect()
+}
+
+pub fn decrypt_reasoning_chain(cipher: &DataCipher, raw_json: Option<&str>) -> Vec<ReasoningStep> {
+    let Some(raw) = raw_json.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(steps) = serde_json::from_str::<Vec<ReasoningStep>>(raw) else {
+        return Vec::new();
+    };
+    steps
+        .into_iter()
+        .map(|step| ReasoningStep {
+            message_id: step.message_id,
+            author: step.author,
+            relation: cipher.decrypt(&step.relation),
+            summary: cipher.decrypt(&step.summary),
+        })
         .collect()
 }

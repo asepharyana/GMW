@@ -76,6 +76,7 @@ pub async fn ensure_schema() {
             include_str!("../database/sql/0009_moderation_actions_created_index.sql"),
             include_str!("../database/sql/0010_message_edits_cascade.sql"),
             include_str!("../database/sql/0011_reclaim_counts_attempts.sql"),
+            include_str!("../database/sql/0012_verdict_reasoning_chain.sql"),
         ] {
             connection.query(db::AssertSqlSafe(migration)).unprepared().await?;
         }

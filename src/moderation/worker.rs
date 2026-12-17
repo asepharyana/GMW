@@ -15,7 +15,9 @@ use crate::moderation::context::{
     extract_history_cues, extract_reply_info, pack_chain_prompt,
 };
 use crate::moderation::links::{LinkInspection, MAX_LINKS_PER_MESSAGE, SafeHttpClient, inspect_links};
-use crate::moderation::parser::{ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictStatus, parse_batch_response};
+use crate::moderation::parser::{
+    ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictStatus, encrypt_reasoning_chain, parse_batch_response,
+};
 use crate::moderation::policy::MODERATION_SYSTEM_PROMPT;
 use crate::moderation::vision::{MediaCandidate, MediaKind, describe_media_candidates};
 use crate::support::crypto::DataCipher;
@@ -1242,15 +1244,17 @@ async fn persist_verdicts(
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
             // A verdict that cannot be encrypted is not stored: writing it in the
             // clear would leak the very analysis the cipher protects.
-            let (Ok(enc_analysis), Ok(enc_reason), Ok(enc_evidence)) = (
+            let (Ok(enc_analysis), Ok(enc_reason), Ok(enc_evidence), Ok(enc_chain)) = (
                 cipher.encrypt(&v.analysis),
                 cipher.encrypt_opt(v.reason.as_deref()),
                 cipher.encrypt_string_vec(&v.evidence),
+                encrypt_reasoning_chain(cipher, &v.reasoning_chain),
             ) else {
                 tracing::error!(message_id = %v.message_id, "Verdict could not be encrypted; skipping");
                 continue;
             };
             let enc_evidence_json = serde_json::to_string(&enc_evidence).unwrap_or_else(|_| "[]".to_string());
+            let enc_chain_json = serde_json::to_string(&enc_chain).unwrap_or_else(|_| "[]".to_string());
             let attempt_num = attempts_by_id.get(v.message_id.as_str()).copied().unwrap_or(1);
             let failed = v.status == VerdictStatus::Error;
             let (next_status, ready_at) = retry_schedule(cfg, attempt_num, ts);
@@ -1264,13 +1268,13 @@ async fn persist_verdicts(
             db::query!(
                 "INSERT INTO verdicts (
                     message_id, status, reason, score, confidence, flags, categories,
-                    analysis, evidence, model, action, duration_ms, policy_version,
+                    analysis, evidence, reasoning_chain, model, action, duration_ms, policy_version,
                     created_at, updated_at, auto_delete_attempts
                  ) VALUES (
                     {v.message_id}, {status_str}, {enc_reason}, {score}, {confidence},
                     ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
                     ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
-                    {enc_analysis}, {enc_evidence_json}::jsonb, {model_name}, {action_str},
+                    {enc_analysis}, {enc_evidence_json}::jsonb, {enc_chain_json}::jsonb, {model_name}, {action_str},
                     {duration_ms}, {v.policy_version}, {ts}, {ts}, 0
                  )
                  ON CONFLICT (message_id) DO UPDATE SET
@@ -1282,6 +1286,7 @@ async fn persist_verdicts(
                     categories = EXCLUDED.categories,
                     analysis = EXCLUDED.analysis,
                     evidence = EXCLUDED.evidence,
+                    reasoning_chain = EXCLUDED.reasoning_chain,
                     model = EXCLUDED.model,
                     action = EXCLUDED.action,
                     duration_ms = EXCLUDED.duration_ms,
@@ -1342,15 +1347,17 @@ async fn persist_verdicts(
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
             // A verdict that cannot be encrypted is not stored: writing it in the
             // clear would leak the very analysis the cipher protects.
-            let (Ok(enc_analysis), Ok(enc_reason), Ok(enc_evidence)) = (
+            let (Ok(enc_analysis), Ok(enc_reason), Ok(enc_evidence), Ok(enc_chain)) = (
                 cipher.encrypt(&v.analysis),
                 cipher.encrypt_opt(v.reason.as_deref()),
                 cipher.encrypt_string_vec(&v.evidence),
+                encrypt_reasoning_chain(cipher, &v.reasoning_chain),
             ) else {
                 tracing::error!(message_id = %v.message_id, "Verdict could not be encrypted; skipping");
                 continue;
             };
             let enc_evidence_json = serde_json::to_string(&enc_evidence).unwrap_or_else(|_| "[]".to_string());
+            let enc_chain_json = serde_json::to_string(&enc_chain).unwrap_or_else(|_| "[]".to_string());
             let score = v.score;
             let confidence = v.confidence;
 
@@ -1365,13 +1372,13 @@ async fn persist_verdicts(
                 db::query!(
                     "INSERT INTO verdicts (
                         message_id, status, reason, score, confidence, flags, categories,
-                        analysis, evidence, model, action, duration_ms, policy_version,
+                        analysis, evidence, reasoning_chain, model, action, duration_ms, policy_version,
                         created_at, updated_at, auto_delete_attempts
                      ) VALUES (
                         {rid}, 'deleted', {enc_reason}, {score}, {confidence},
                         ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
                         ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
-                        {enc_analysis}, {enc_evidence_json}::jsonb, {model_name}, 'delete_message',
+                        {enc_analysis}, {enc_evidence_json}::jsonb, {enc_chain_json}::jsonb, {model_name}, 'delete_message',
                         {duration_ms}, {v.policy_version}, {ts}, {ts}, 0
                      )
                      ON CONFLICT (message_id) DO UPDATE SET
@@ -1383,6 +1390,7 @@ async fn persist_verdicts(
                         categories = EXCLUDED.categories,
                         analysis = EXCLUDED.analysis,
                         evidence = EXCLUDED.evidence,
+                        reasoning_chain = EXCLUDED.reasoning_chain,
                         model = EXCLUDED.model,
                         action = 'delete_message',
                         policy_version = EXCLUDED.policy_version,

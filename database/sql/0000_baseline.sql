@@ -340,6 +340,7 @@ CREATE TABLE public.verdicts (
     score double precision,
     analysis text DEFAULT ''::text NOT NULL,
     evidence jsonb DEFAULT '[]'::jsonb NOT NULL,
+    reasoning_chain jsonb DEFAULT '[]'::jsonb NOT NULL,
     policy_version text,
     model text,
     duration_ms integer,
