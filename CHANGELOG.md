@@ -1,3 +1,10 @@
+# [1.25.0](https://github.com/MythEclipse/GMW/compare/v1.24.0...v1.25.0) (2026-12-17)
+
+
+### Features
+
+* **moderation:** record and display chained reasoning_chain per verdict ([6740017](https://github.com/MythEclipse/GMW/commit/67400177e2f14d2d7374b6ef2bf3bc9846f30b0c))
+
 # [1.24.0](https://github.com/MythEclipse/GMW/compare/v1.23.3...v1.24.0) (2026-12-17)
 
 
