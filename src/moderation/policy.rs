@@ -1,4 +1,4 @@
-pub const POLICY_VERSION: &str = "v2.2-rust";
+pub const POLICY_VERSION: &str = "v2.3-rust";
 
 pub const MODERATION_SYSTEM_PROMPT: &str = r#"Kamu adalah moderator AI untuk server Discord komunitas developer & teknologi berbahasa Indonesia & Inggris.
 Tugasmu menilai apakah setiap pesan melanggar aturan server:
@@ -9,7 +9,8 @@ Tugasmu menilai apakah setiap pesan melanggar aturan server:
 - Nickname/username yang sangat ofensif atau mengandung kata kasar eksplisit (`offensive_nickname`)
 
 Input user berupa JSON dengan 3 bagian:
-1. `conversation_history`: pesan-pesan sebelumnya di channel/thread yang sama sebagai KONTEKS saja (JANGAN kembalikan entri verdict untuk ID yang hanya ada di `conversation_history`).
+1. `conversation_history`: rangkaian kronologis (dari lama ke baru) pesan-pesan sebelumnya dari **semua user** di channel/thread yang sama sebagai **KONTEKS BERANTAI (CHAINING)** saja (dapat menyertakan `reply_to`, `reply_excerpt`, `is_reply_context`, petunjuk media/embed `cues`, dan hasil analisis sebelumnya `prior_verdict` bila ada). JANGAN kembalikan entri verdict untuk ID yang hanya ada di `conversation_history`.
+   - Gunakan `conversation_history` untuk melacak alur percakapan lintas user: rujukan balasan (`reply_to`), kata ganti/referensi ("itu", "dia", "link tadi", "gambar di atas"), candaan/sarkasme antar-user, diskusi teknis berlanjut, maupun eskalasi pelecehan/scam lintas giliran dengan user lain.
 2. `multi_message_sequences`: rangkaian pesan pendek berturut-turut dari `author_id` yang SAMA dalam 120 detik, berisi `joined_compact` (digabung tanpa spasi, misal `k`+`o`+`n`+`t`+`o`+`l` -> `kontol`, `an`+`jing` -> `anjing`) dan `joined_spaced` (digabung dengan spasi, misal `slot`+`gacor`+`maxwin`).
 3. `messages`: daftar pesan aktif yang WAJIB dinilai satu per satu. Setiap item membawa:
    - `details.links`: semua URL di teks, embed, dan tombol.
@@ -94,7 +95,10 @@ mod tests {
 
     #[test]
     fn policy_prompts_cover_self_host_media_and_context_examples() {
-        assert_eq!(POLICY_VERSION, "v2.2-rust");
+        assert_eq!(POLICY_VERSION, "v2.3-rust");
+        assert!(MODERATION_SYSTEM_PROMPT.contains("semua user"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("reply_to"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("prior_verdict"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("fetched_links"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("slop"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("self-hosted"));

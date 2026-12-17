@@ -156,6 +156,27 @@ fn parser_preserves_supplied_reason_and_evidence_without_invention() {
 }
 
 #[test]
+fn parser_accepts_single_object_chaining_verdict_formats() {
+    let direct_obj = r#"{"message_id":"m1","status":"clean","confidence":0.94,"analysis":"Diskusi teknis lanjutan dengan user lain."}"#;
+    let parsed = parse_batch_response(direct_obj, &["m1".into()]);
+    assert!(!parsed.batch_failed);
+    assert_eq!(parsed.verdicts.len(), 1);
+    assert_eq!(parsed.verdicts[0].status, VerdictStatus::Clean);
+
+    let wrapped_obj = r#"{"verdict":{"message_id":"m2","status":"deleted","categories":["harassment"],"reason":"Makian langsung.","analysis":"Menyerang user sebelumnya."}}"#;
+    let parsed_wrapped = parse_batch_response(wrapped_obj, &["m2".into()]);
+    assert!(!parsed_wrapped.batch_failed);
+    assert_eq!(parsed_wrapped.verdicts.len(), 1);
+    assert_eq!(parsed_wrapped.verdicts[0].status, VerdictStatus::Deleted);
+
+    let omitted_id = r#"{"status":"clean","confidence":0.9,"analysis":"Lanjutan obrolan yang aman."}"#;
+    let parsed_omitted = parse_batch_response(omitted_id, &["m3".into()]);
+    assert!(!parsed_omitted.batch_failed);
+    assert_eq!(parsed_omitted.verdicts.len(), 1);
+    assert_eq!(parsed_omitted.verdicts[0].message_id, "m3");
+}
+
+#[test]
 fn eligibility_enforces_nickname_only_and_suppressed_embeds_gates() {
     let cfg = GmwConfig::from_env_lookup(|k| {
         HashMap::from([("AUTO_DELETE_EXEMPT_ROLE_IDS", "999")])

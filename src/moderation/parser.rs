@@ -102,6 +102,22 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
         arr.clone()
     } else if let Some(arr) = json_val.get("verdicts").and_then(Value::as_array) {
         arr.clone()
+    } else if let Some(obj) = json_val.get("verdict").filter(|v| v.is_object()) {
+        vec![obj.clone()]
+    } else if json_val.is_object()
+        && (json_val.get("message_id").is_some()
+            || json_val.get("messageId").is_some()
+            || (expected_ids.len() == 1 && json_val.get("status").is_some()))
+    {
+        let mut obj = json_val.clone();
+        if expected_ids.len() == 1
+            && obj.get("message_id").is_none()
+            && obj.get("messageId").is_none()
+            && let Some(map) = obj.as_object_mut()
+        {
+            map.insert("message_id".to_string(), Value::String(expected_ids[0].clone()));
+        }
+        vec![obj]
     } else {
         return ParseBatchResult {
             verdicts: Vec::new(),

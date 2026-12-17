@@ -10,6 +10,10 @@ use uuid::Uuid;
 use crate::ai::client::AiClient;
 use crate::config::gmw::GmwConfig;
 use crate::discord::metadata::{collect_embed_and_component_links, extract_links};
+use crate::moderation::context::{
+    ChainMessage, HISTORY_FETCH_LIMIT, MAX_REPLY_DEPTH, PriorVerdictSummary, extract_display_name,
+    extract_history_cues, extract_reply_info, pack_chain_prompt,
+};
 use crate::moderation::links::{LinkInspection, MAX_LINKS_PER_MESSAGE, SafeHttpClient, inspect_links};
 use crate::moderation::parser::{ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictStatus, parse_batch_response};
 use crate::moderation::policy::MODERATION_SYSTEM_PROMPT;
@@ -319,6 +323,7 @@ struct ClaimedMessage {
     content: String,
     username: String,
     metadata: Option<String>,
+    reference_message_id: Option<String>,
     created_at: i64,
     attempts: i32,
     has_media: bool,
@@ -518,6 +523,7 @@ pub async fn run_once(
                 COALESCE(m.edited_content, m.content) AS content,
                 m.username,
                 m.metadata,
+                m.reference_message_id,
                 m.created_at,
                 c.attempts::int AS attempts,
                 (a.n IS NOT NULL) AS has_media,
@@ -548,6 +554,7 @@ pub async fn run_once(
             content: cipher.decrypt(&r.try_get::<String>("content")?),
             username: r.try_get("username")?,
             metadata: r.try_get("metadata").ok().flatten(),
+            reference_message_id: r.try_get("reference_message_id").ok().flatten(),
             created_at: r.try_get("created_at").unwrap_or(0),
             attempts: r.try_get("attempts").unwrap_or(1),
             has_media: r.try_get("has_media").unwrap_or(false),
@@ -592,128 +599,15 @@ pub async fn run_once(
 
     active.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
 
-    // 2b. Load recent non-deleted channel history for multi-message / split-message context
+    // 2b. Fetch attachments for all claimed media messages in one query
     let active_id_set: HashSet<String> = active.iter().map(|m| m.id.clone()).collect();
-    let mut channel_min_ts: BTreeMap<(String, Option<String>), i64> = BTreeMap::new();
-    for m in &active {
-        let key = (m.channel_id.clone(), m.thread_id.clone());
-        channel_min_ts
-            .entry(key)
-            .and_modify(|ts| *ts = (*ts).min(m.created_at))
-            .or_insert(m.created_at);
-    }
-
-    let history_limit = cfg.ai_moderation_context_window.max(10) as i64;
-    let mut history_msgs: Vec<SequenceMessage> = Vec::new();
-    let mut history_seen: HashSet<String> = HashSet::new();
-
-    for ((ch_id, th_id), min_ts) in channel_min_ts {
-        let cutoff = min_ts - 300_000;
-        // A failure here degrades the analysis: the model sees the message under
-        // review but not the conversation around it, and would judge a reply
-        // without the context that provoked it. That is a deliberate trade — one
-        // unreadable history query must not block moderation of the message in
-        // hand — but it has to be visible, or every verdict silently loses its
-        // context and nobody can tell why the judgements got worse.
-        let hist_rows = match db::query!(
-            "SELECT id, channel_id, thread_id, user_id, username,
-                    COALESCE(edited_content, content) AS content, created_at
-             FROM messages
-             WHERE channel_id = {ch_id}
-               AND thread_id IS NOT DISTINCT FROM {th_id}
-               AND deleted_at IS NULL
-               AND created_at >= {cutoff}
-             ORDER BY created_at DESC, id DESC
-             LIMIT {history_limit}"
-        )
-        .select()
-        .await
-        {
-            Ok(rows) => rows,
-            Err(err) => {
-                tracing::warn!(%ch_id, %err, "Conversation history unavailable; analysing without it");
-                continue;
-            }
-        };
-
-        for hr in hist_rows {
-            let hid: String = match hr.try_get("id") {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-            if active_id_set.contains(&hid) || !history_seen.insert(hid.clone()) {
-                continue;
-            }
-            history_msgs.push(SequenceMessage {
-                id: hid,
-                channel_id: hr.try_get("channel_id").unwrap_or_default(),
-                thread_id: hr.try_get("thread_id").ok().flatten(),
-                author_id: hr.try_get("user_id").unwrap_or_default(),
-                username: hr.try_get("username").unwrap_or_default(),
-                content: cipher.decrypt(&hr.try_get::<String>("content").unwrap_or_default()),
-                created_at: hr.try_get("created_at").unwrap_or(0),
-                is_active: false,
-            });
-        }
-    }
-
-    history_msgs.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
-
-    let mut all_seq_msgs: Vec<SequenceMessage> = history_msgs.clone();
-    for m in &active {
-        all_seq_msgs.push(SequenceMessage {
-            id: m.id.clone(),
-            channel_id: m.channel_id.clone(),
-            thread_id: m.thread_id.clone(),
-            author_id: m.author_id.clone(),
-            username: m.username.clone(),
-            content: m.content.clone(),
-            created_at: m.created_at,
-            is_active: true,
-        });
-    }
-
-    let multi_message_sequences = build_multi_message_sequences(&all_seq_msgs, 120_000);
-    let mut allowed_related_by_active: HashMap<String, HashSet<String>> = HashMap::new();
-    for seq in &multi_message_sequences {
-        let hist_set: HashSet<String> = seq.history_message_ids.iter().cloned().collect();
-        if hist_set.is_empty() {
-            continue;
-        }
-        for aid in &seq.active_message_ids {
-            allowed_related_by_active
-                .entry(aid.clone())
-                .or_default()
-                .extend(hist_set.iter().cloned());
-        }
-    }
-
-    let history_json: Vec<Value> = history_msgs
-        .iter()
-        .map(|h| {
-            json!({
-                "message_id": h.id,
-                "channel_id": h.channel_id,
-                "author_id": h.author_id,
-                "username": h.username,
-                "content": h.content,
-                "created_at": h.created_at,
-            })
-        })
-        .collect();
-
-    // 3. Build prompt items (with vision pre-pass)
-    //
-    // Attachment URLs are fetched for the whole batch in one query rather than
-    // one query per message; the vision pre-pass itself still runs per message
-    // and dedupes through `media_vision_cache`.
     let media_ids: Vec<String> = active.iter().filter(|m| m.has_media).map(|m| m.id.clone()).collect();
     let mut attachments_by_message: HashMap<String, Vec<StoredAttachment>> = HashMap::new();
     if !media_ids.is_empty() {
         let ids_json = serde_json::to_string(&media_ids).unwrap_or_else(|_| "[]".to_string());
-        // Same trade as the history query: an unreadable attachment lookup means
-        // the model cannot see media that was posted, so a visual violation is
-        // judged on text alone. Degrade, but say so.
+        // An unreadable attachment lookup means the model cannot see media that
+        // was posted, so a visual violation is judged on text alone. Degrade,
+        // but say so.
         let att_rows = match db::query!(
             "SELECT message_id, filename, COALESCE(uploaded_url, discord_url) AS url, discord_url, type
              FROM attachments
@@ -747,139 +641,573 @@ pub async fn run_once(
         }
     }
 
-    let mut prompt_items = Vec::with_capacity(active.len());
-    let mut expected_ids = Vec::with_capacity(active.len());
-    let link_timeout = Duration::from_millis(cfg.ai_link_fetch_timeout_ms.max(1_000));
-
-    for msg in &active {
-        expected_ids.push(msg.id.clone());
-
-        let parsed_metadata: Option<Value> = msg
-            .metadata
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok());
-
-        let msg_attachments = attachments_by_message.get(&msg.id).map(Vec::as_slice).unwrap_or(&[]);
-        let mut att_urls: HashSet<String> = HashSet::new();
-        for att in msg_attachments {
-            att_urls.insert(att.url.clone());
-            if !att.discord_url.is_empty() {
-                att_urls.insert(att.discord_url.clone());
-            }
-        }
-
-        let links_to_fetch = collect_message_links(&msg.content, parsed_metadata.as_ref(), &att_urls);
-        let fetched_links = inspect_links(
-            &state.safe_http,
-            &state.link_cache,
-            &links_to_fetch,
-            link_timeout,
-            cfg.ai_llm_media_max_concurrent,
-        )
-        .await;
-        let fetched_links_json: Vec<Value> = fetched_links.iter().map(LinkInspection::to_prompt_json).collect();
-
-        let media_candidates = collect_message_media(msg_attachments, parsed_metadata.as_ref(), &fetched_links);
-        let media_notes = describe_media_candidates(cfg, ai, &state.safe_http, &media_candidates).await;
-
-        let display_nick = parsed_metadata
-            .as_ref()
-            .and_then(|v| {
-                v.pointer("/member/displayName")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned)
-            })
-            .unwrap_or_else(|| msg.username.clone());
-
-        // Rich evidence (embeds, links, buttons, polls, forwarded snapshots,
-        // the replied-to message) lives in metadata, not in `content`. Without
-        // it an embed-only scam or a malicious button looked like an empty
-        // message to the model.
-        let details = parsed_metadata
-            .as_ref()
-            .map(crate::discord::metadata::details_for_prompt)
-            .unwrap_or_else(|| json!({}));
-
-        prompt_items.push(json!({
-            "message_id": msg.id,
-            "channel_id": msg.channel_id,
-            "author_id": msg.author_id,
-            "username": msg.username,
-            "display_name": display_nick,
-            "content": msg.content,
-            "created_at": msg.created_at,
-            "media_descriptions": media_notes,
-            "fetched_links": fetched_links_json,
-            "details": details,
-        }));
+    // 3. Group active messages by (channel_id, thread_id) and chain sequentially
+    let mut by_channel: BTreeMap<(String, Option<String>), Vec<ClaimedMessage>> = BTreeMap::new();
+    for msg in active {
+        by_channel
+            .entry((msg.channel_id.clone(), msg.thread_id.clone()))
+            .or_default()
+            .push(msg);
+    }
+    for list in by_channel.values_mut() {
+        list.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
     }
 
-    let user_prompt = serde_json::to_string(&json!({
-        "conversation_history": history_json,
-        "multi_message_sequences": multi_message_sequences,
-        "messages": prompt_items,
-    }))
-    .unwrap_or_else(|_| "{}".to_string());
+    let mut remaining_ids: HashSet<String> = active_id_set.clone();
+    let mut last_lease_refresh = Instant::now();
+    let lease_refresh_interval = Duration::from_millis((lease_ms as u64 / 3).max(5_000));
+    let mut consecutive_llm_errors = 0usize;
+    let link_timeout = Duration::from_millis(cfg.ai_link_fetch_timeout_ms.max(1_000));
     let timeout = Duration::from_millis(cfg.ai_analysis_llm_timeout_ms);
-    let started = Instant::now();
 
-    match ai
-        .complete_text(
-            MODERATION_SYSTEM_PROMPT,
-            &user_prompt,
-            cfg.ai_llm_max_completion_tokens,
-            timeout,
+    let channel_groups: Vec<_> = by_channel.into_iter().collect();
+    for (group_idx, ((ch_id, th_id), channel_msgs)) in channel_groups.iter().enumerate() {
+        let min_active_ts = channel_msgs.iter().map(|m| m.created_at).min().unwrap_or(0);
+        let max_active_ts = channel_msgs.iter().map(|m| m.created_at).max().unwrap_or(0);
+
+        let mut chain_history = load_channel_history(
+            ch_id,
+            th_id.as_deref(),
+            max_active_ts,
+            HISTORY_FETCH_LIMIT,
+            &active_id_set,
+            cipher,
         )
-        .await
-    {
-        Ok(resp) => {
-            let duration_ms = started.elapsed().as_millis() as i32;
-            let parsed = parse_batch_response(&resp.text, &expected_ids);
-            if parsed.batch_failed {
-                let err_msg = parsed.batch_error.unwrap_or_else(|| "Batch parse failed".to_string());
-                reschedule_failed(
-                    cfg,
-                    &state.worker_id,
-                    &active,
-                    &err_msg,
-                    "parse_error",
-                    duration_ms,
-                    resp.prompt_tokens,
-                )
-                .await?;
-                return Ok(());
+        .await;
+
+        if channel_msgs.len() > 1 {
+            let oldest_loaded_ts = chain_history.iter().map(|m| m.created_at).min().unwrap_or(i64::MAX);
+            if oldest_loaded_ts > min_active_ts {
+                let mut seen_hist: HashSet<String> = chain_history.iter().map(|m| m.id.clone()).collect();
+                for extra in
+                    load_channel_history(ch_id, th_id.as_deref(), min_active_ts, 200, &active_id_set, cipher).await
+                {
+                    if seen_hist.insert(extra.id.clone()) {
+                        chain_history.push(extra);
+                    }
+                }
+            }
+        }
+
+        let mut known_ids: HashSet<String> = active_id_set.clone();
+        for h in &chain_history {
+            known_ids.insert(h.id.clone());
+        }
+        let mut initial_refs: Vec<String> = Vec::new();
+        for m in channel_msgs {
+            let parsed_meta = m
+                .metadata
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok());
+            let (r_id, _) = extract_reply_info(m.reference_message_id.as_deref(), parsed_meta.as_ref());
+            if let Some(id) = r_id {
+                initial_refs.push(id);
+            }
+        }
+        for h in &chain_history {
+            if let Some(ref id) = h.reply_to_message_id {
+                initial_refs.push(id.clone());
+            }
+        }
+        let ancestors = load_reply_ancestors(ch_id, th_id.as_deref(), initial_refs, &mut known_ids, cipher).await;
+        chain_history.extend(ancestors);
+        chain_history.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+
+        for (idx, msg) in channel_msgs.iter().enumerate() {
+            if last_lease_refresh.elapsed() >= lease_refresh_interval {
+                refresh_claimed_leases(&state.worker_id, &remaining_ids, lease_ms).await;
+                last_lease_refresh = Instant::now();
             }
 
-            persist_verdicts(
-                cfg,
-                &state.worker_id,
-                ai.text_model(),
-                cipher,
-                &active,
-                &parsed.verdicts,
-                &parsed.missing,
-                &allowed_related_by_active,
-                duration_ms,
-                resp.prompt_tokens,
+            let parsed_metadata: Option<Value> = msg
+                .metadata
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+            let msg_attachments = attachments_by_message.get(&msg.id).map(Vec::as_slice).unwrap_or(&[]);
+            let mut att_urls: HashSet<String> = HashSet::new();
+            for att in msg_attachments {
+                att_urls.insert(att.url.clone());
+                if !att.discord_url.is_empty() {
+                    att_urls.insert(att.discord_url.clone());
+                }
+            }
+
+            let links_to_fetch = collect_message_links(&msg.content, parsed_metadata.as_ref(), &att_urls);
+            let fetched_links = inspect_links(
+                &state.safe_http,
+                &state.link_cache,
+                &links_to_fetch,
+                link_timeout,
+                cfg.ai_llm_media_max_concurrent,
             )
-            .await?;
-        }
-        Err(err) => {
-            let duration_ms = started.elapsed().as_millis() as i32;
-            reschedule_failed(
-                cfg,
-                &state.worker_id,
-                &active,
-                &err.to_string(),
-                "llm_error",
-                duration_ms,
-                None,
-            )
-            .await?;
+            .await;
+            let fetched_links_json: Vec<Value> = fetched_links.iter().map(LinkInspection::to_prompt_json).collect();
+
+            let media_candidates = collect_message_media(msg_attachments, parsed_metadata.as_ref(), &fetched_links);
+            let media_notes = describe_media_candidates(cfg, ai, &state.safe_http, &media_candidates).await;
+
+            let display_nick = parsed_metadata
+                .as_ref()
+                .and_then(|v| {
+                    v.pointer("/member/displayName")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
+                .unwrap_or_else(|| msg.username.clone());
+
+            let details = parsed_metadata
+                .as_ref()
+                .map(crate::discord::metadata::details_for_prompt)
+                .unwrap_or_else(|| json!({}));
+
+            let target_prompt_item = json!({
+                "message_id": msg.id,
+                "channel_id": msg.channel_id,
+                "author_id": msg.author_id,
+                "username": msg.username,
+                "display_name": display_nick,
+                "content": msg.content,
+                "created_at": msg.created_at,
+                "media_descriptions": media_notes,
+                "fetched_links": fetched_links_json,
+                "details": details,
+            });
+
+            let prior_for_msg: Vec<ChainMessage> = chain_history
+                .iter()
+                .filter(|h| (h.created_at < msg.created_at) || (h.created_at == msg.created_at && h.id < msg.id))
+                .cloned()
+                .collect();
+
+            let mut seq_msgs: Vec<SequenceMessage> = prior_for_msg
+                .iter()
+                .map(|h| SequenceMessage {
+                    id: h.id.clone(),
+                    channel_id: h.channel_id.clone(),
+                    thread_id: h.thread_id.clone(),
+                    author_id: h.author_id.clone(),
+                    username: h.username.clone(),
+                    content: h.content.clone(),
+                    created_at: h.created_at,
+                    is_active: false,
+                })
+                .collect();
+            seq_msgs.push(SequenceMessage {
+                id: msg.id.clone(),
+                channel_id: msg.channel_id.clone(),
+                thread_id: msg.thread_id.clone(),
+                author_id: msg.author_id.clone(),
+                username: msg.username.clone(),
+                content: msg.content.clone(),
+                created_at: msg.created_at,
+                is_active: true,
+            });
+
+            let multi_message_sequences = build_multi_message_sequences(&seq_msgs, 120_000);
+            let mut allowed_related_by_active: HashMap<String, HashSet<String>> = HashMap::new();
+            for seq in &multi_message_sequences {
+                let hist_set: HashSet<String> = seq.history_message_ids.iter().cloned().collect();
+                if hist_set.is_empty() {
+                    continue;
+                }
+                for aid in &seq.active_message_ids {
+                    allowed_related_by_active
+                        .entry(aid.clone())
+                        .or_default()
+                        .extend(hist_set.iter().cloned());
+                }
+            }
+
+            let (reply_to_id, reply_fallback_excerpt) =
+                extract_reply_info(msg.reference_message_id.as_deref(), parsed_metadata.as_ref());
+            let packed = pack_chain_prompt(
+                MODERATION_SYSTEM_PROMPT,
+                reply_to_id.as_deref(),
+                &target_prompt_item,
+                &prior_for_msg,
+                &multi_message_sequences,
+                cfg.ai_moderation_max_context_tokens,
+            );
+
+            let started = Instant::now();
+            let mut step_prior_verdict: Option<PriorVerdictSummary> = None;
+
+            match ai
+                .complete_text(
+                    MODERATION_SYSTEM_PROMPT,
+                    &packed.user_prompt,
+                    cfg.ai_llm_max_completion_tokens,
+                    timeout,
+                )
+                .await
+            {
+                Ok(resp) => {
+                    consecutive_llm_errors = 0;
+                    let duration_ms = started.elapsed().as_millis() as i32;
+                    let parsed = parse_batch_response(&resp.text, std::slice::from_ref(&msg.id));
+                    if parsed.batch_failed {
+                        let err_msg = parsed.batch_error.unwrap_or_else(|| "Batch parse failed".to_string());
+                        reschedule_failed(
+                            cfg,
+                            &state.worker_id,
+                            std::slice::from_ref(msg),
+                            &err_msg,
+                            "parse_error",
+                            duration_ms,
+                            resp.prompt_tokens,
+                        )
+                        .await?;
+                    } else {
+                        persist_verdicts(
+                            cfg,
+                            &state.worker_id,
+                            ai.text_model(),
+                            cipher,
+                            std::slice::from_ref(msg),
+                            &parsed.verdicts,
+                            &parsed.missing,
+                            &allowed_related_by_active,
+                            duration_ms,
+                            resp.prompt_tokens,
+                        )
+                        .await?;
+
+                        if let Some(v) = parsed.verdicts.first()
+                            && matches!(v.status, VerdictStatus::Clean | VerdictStatus::Deleted)
+                        {
+                            let summary = v
+                                .reason
+                                .as_deref()
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or(&v.analysis)
+                                .to_string();
+                            let pvs = PriorVerdictSummary {
+                                status: v.status.as_str().to_string(),
+                                categories: v.categories.clone(),
+                                summary,
+                            };
+                            if v.status == VerdictStatus::Deleted
+                                && !v.related_message_ids.is_empty()
+                                && let Some(allowed) = allowed_related_by_active.get(&v.message_id)
+                            {
+                                let promoted: HashSet<&str> = v
+                                    .related_message_ids
+                                    .iter()
+                                    .filter(|rid| allowed.contains(*rid))
+                                    .map(String::as_str)
+                                    .collect();
+                                if !promoted.is_empty() {
+                                    for h in &mut chain_history {
+                                        if promoted.contains(h.id.as_str()) {
+                                            h.prior_verdict = Some(pvs.clone());
+                                        }
+                                    }
+                                }
+                            }
+                            step_prior_verdict = Some(pvs);
+                        }
+                    }
+                    remaining_ids.remove(&msg.id);
+                }
+                Err(err) => {
+                    consecutive_llm_errors += 1;
+                    let duration_ms = started.elapsed().as_millis() as i32;
+                    let err_str = err.to_string();
+                    reschedule_failed(
+                        cfg,
+                        &state.worker_id,
+                        std::slice::from_ref(msg),
+                        &err_str,
+                        "llm_error",
+                        duration_ms,
+                        None,
+                    )
+                    .await?;
+                    remaining_ids.remove(&msg.id);
+
+                    if consecutive_llm_errors >= 2 {
+                        let mut rest: Vec<ClaimedMessage> = channel_msgs[idx + 1..].to_vec();
+                        for (_, next_msgs) in &channel_groups[group_idx + 1..] {
+                            rest.extend(next_msgs.iter().cloned());
+                        }
+                        if !rest.is_empty() {
+                            reschedule_failed(cfg, &state.worker_id, &rest, &err_str, "llm_error", 0, None).await?;
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+
+            // Chain forward: subsequent messages in this channel/thread see this
+            // message, its cues, and its freshly produced verdict.
+            chain_history.push(ChainMessage {
+                id: msg.id.clone(),
+                channel_id: msg.channel_id.clone(),
+                thread_id: msg.thread_id.clone(),
+                author_id: msg.author_id.clone(),
+                username: msg.username.clone(),
+                display_name: extract_display_name(parsed_metadata.as_ref(), &msg.username),
+                content: msg.content.clone(),
+                created_at: msg.created_at,
+                reply_to_message_id: reply_to_id,
+                reply_fallback_excerpt,
+                cues: extract_history_cues(parsed_metadata.as_ref(), &fetched_links, &media_notes),
+                prior_verdict: step_prior_verdict,
+            });
         }
     }
 
     Ok(())
+}
+
+fn row_to_chain_message(r: &laravel::db::Row, cipher: &DataCipher) -> Option<ChainMessage> {
+    let id: String = r.try_get("id").ok()?;
+    let channel_id: String = r.try_get("channel_id").ok()?;
+    let thread_id: Option<String> = r.try_get("thread_id").ok().flatten();
+    let author_id: String = r.try_get("user_id").unwrap_or_default();
+    let username: String = r.try_get("username").unwrap_or_default();
+    let content = cipher.decrypt(&r.try_get::<String>("content").unwrap_or_default());
+    let created_at: i64 = r.try_get("created_at").unwrap_or(0);
+    let reference_message_id: Option<String> = r.try_get("reference_message_id").ok().flatten();
+    let metadata_raw: Option<String> = r.try_get("metadata").ok().flatten();
+    let parsed_meta = metadata_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+    let display_name = extract_display_name(parsed_meta.as_ref(), &username);
+    let (reply_to_message_id, reply_fallback_excerpt) =
+        extract_reply_info(reference_message_id.as_deref(), parsed_meta.as_ref());
+    let cues = extract_history_cues(parsed_meta.as_ref(), &[], &[]);
+
+    let verdict_status: Option<String> = r.try_get("verdict_status").ok().flatten();
+    let prior_verdict = match verdict_status.as_deref() {
+        Some(status @ ("clean" | "deleted")) => {
+            let enc_reason: Option<String> = r.try_get("verdict_reason").ok().flatten();
+            let enc_analysis: Option<String> = r.try_get("verdict_analysis").ok().flatten();
+            let reason = enc_reason
+                .as_deref()
+                .map(|s| cipher.decrypt(s))
+                .filter(|s| !s.trim().is_empty());
+            let summary = reason
+                .or_else(|| {
+                    enc_analysis
+                        .as_deref()
+                        .map(|s| cipher.decrypt(s))
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .unwrap_or_default();
+            let categories: Vec<String> = r
+                .try_get::<Option<String>>("verdict_categories_json")
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                .unwrap_or_default();
+            Some(PriorVerdictSummary {
+                status: status.to_string(),
+                categories,
+                summary,
+            })
+        }
+        _ => None,
+    };
+
+    Some(ChainMessage {
+        id,
+        channel_id,
+        thread_id,
+        author_id,
+        username,
+        display_name,
+        content,
+        created_at,
+        reply_to_message_id,
+        reply_fallback_excerpt,
+        cues,
+        prior_verdict,
+    })
+}
+
+async fn load_channel_history(
+    ch_id: &str,
+    th_id: Option<&str>,
+    max_ts: i64,
+    limit: i64,
+    exclude_ids: &HashSet<String>,
+    cipher: &DataCipher,
+) -> Vec<ChainMessage> {
+    let rows_res = match th_id {
+        Some(tid) => {
+            db::query!(
+                "SELECT m.id, m.channel_id, m.thread_id, m.user_id, m.username,
+                        COALESCE(m.edited_content, m.content) AS content,
+                        m.created_at, m.reference_message_id, m.metadata,
+                        v.status AS verdict_status,
+                        v.reason AS verdict_reason,
+                        v.analysis AS verdict_analysis,
+                        to_json(v.categories)::text AS verdict_categories_json
+                 FROM messages m
+                 LEFT JOIN verdicts v ON v.message_id = m.id
+                 WHERE m.channel_id = {ch_id}
+                   AND m.thread_id = {tid}
+                   AND m.deleted_at IS NULL
+                   AND m.created_at <= {max_ts}
+                 ORDER BY m.created_at DESC, m.id DESC
+                 LIMIT {limit}"
+            )
+            .select()
+            .await
+        }
+        None => {
+            db::query!(
+                "SELECT m.id, m.channel_id, m.thread_id, m.user_id, m.username,
+                        COALESCE(m.edited_content, m.content) AS content,
+                        m.created_at, m.reference_message_id, m.metadata,
+                        v.status AS verdict_status,
+                        v.reason AS verdict_reason,
+                        v.analysis AS verdict_analysis,
+                        to_json(v.categories)::text AS verdict_categories_json
+                 FROM messages m
+                 LEFT JOIN verdicts v ON v.message_id = m.id
+                 WHERE m.channel_id = {ch_id}
+                   AND m.thread_id IS NULL
+                   AND m.deleted_at IS NULL
+                   AND m.created_at <= {max_ts}
+                 ORDER BY m.created_at DESC, m.id DESC
+                 LIMIT {limit}"
+            )
+            .select()
+            .await
+        }
+    };
+
+    let rows = match rows_res {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(%ch_id, %err, "Conversation history unavailable; analysing without it");
+            return Vec::new();
+        }
+    };
+
+    let mut out = Vec::new();
+    for r in rows {
+        let Some(msg) = row_to_chain_message(&r, cipher) else {
+            continue;
+        };
+        if exclude_ids.contains(&msg.id) {
+            continue;
+        }
+        out.push(msg);
+    }
+    out
+}
+
+async fn load_reply_ancestors(
+    ch_id: &str,
+    th_id: Option<&str>,
+    initial_refs: Vec<String>,
+    known_ids: &mut HashSet<String>,
+    cipher: &DataCipher,
+) -> Vec<ChainMessage> {
+    let mut ancestors = Vec::new();
+    let mut frontier: Vec<String> = initial_refs
+        .into_iter()
+        .filter(|id| !id.trim().is_empty() && !known_ids.contains(id))
+        .collect();
+
+    for _ in 0..MAX_REPLY_DEPTH {
+        if frontier.is_empty() {
+            break;
+        }
+        let ids_json = serde_json::to_string(&frontier).unwrap_or_else(|_| "[]".to_string());
+        let rows_res = match th_id {
+            Some(tid) => {
+                db::query!(
+                    "SELECT m.id, m.channel_id, m.thread_id, m.user_id, m.username,
+                            COALESCE(m.edited_content, m.content) AS content,
+                            m.created_at, m.reference_message_id, m.metadata,
+                            v.status AS verdict_status,
+                            v.reason AS verdict_reason,
+                            v.analysis AS verdict_analysis,
+                            to_json(v.categories)::text AS verdict_categories_json
+                     FROM messages m
+                     LEFT JOIN verdicts v ON v.message_id = m.id
+                     WHERE m.channel_id = {ch_id}
+                       AND m.thread_id = {tid}
+                       AND m.deleted_at IS NULL
+                       AND m.id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))"
+                )
+                .select()
+                .await
+            }
+            None => {
+                db::query!(
+                    "SELECT m.id, m.channel_id, m.thread_id, m.user_id, m.username,
+                            COALESCE(m.edited_content, m.content) AS content,
+                            m.created_at, m.reference_message_id, m.metadata,
+                            v.status AS verdict_status,
+                            v.reason AS verdict_reason,
+                            v.analysis AS verdict_analysis,
+                            to_json(v.categories)::text AS verdict_categories_json
+                     FROM messages m
+                     LEFT JOIN verdicts v ON v.message_id = m.id
+                     WHERE m.channel_id = {ch_id}
+                       AND m.thread_id IS NULL
+                       AND m.deleted_at IS NULL
+                       AND m.id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))"
+                )
+                .select()
+                .await
+            }
+        };
+
+        let rows = match rows_res {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(%ch_id, %err, "Reply ancestor lookup unavailable");
+                break;
+            }
+        };
+
+        let mut next_frontier = Vec::new();
+        for r in rows {
+            let Some(msg) = row_to_chain_message(&r, cipher) else {
+                continue;
+            };
+            if !known_ids.insert(msg.id.clone()) {
+                continue;
+            }
+            if let Some(ref parent_id) = msg.reply_to_message_id
+                && !known_ids.contains(parent_id)
+            {
+                next_frontier.push(parent_id.clone());
+            }
+            ancestors.push(msg);
+        }
+        frontier = next_frontier;
+    }
+
+    ancestors
+}
+
+async fn refresh_claimed_leases(worker_id: &str, remaining_ids: &HashSet<String>, lease_ms: i64) {
+    if remaining_ids.is_empty() {
+        return;
+    }
+    let ids: Vec<&str> = remaining_ids.iter().map(String::as_str).collect();
+    let ids_json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string());
+    if let Err(err) = db::query!(
+        "UPDATE messages
+         SET lease_until = (extract(epoch from now()) * 1000)::bigint + {lease_ms}
+         WHERE worker_id = {worker_id}
+           AND ai_status = 'claimed'
+           AND id IN (SELECT jsonb_array_elements_text({ids_json}::jsonb))"
+    )
+    .update()
+    .await
+    {
+        tracing::warn!(%err, "Failed to refresh claimed message leases");
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1376,6 +1704,7 @@ mod tests {
             content: "halo semua".into(),
             username: "fixture-name".into(),
             metadata: None,
+            reference_message_id: None,
             created_at: 1000,
             attempts: 1,
             has_media: false,

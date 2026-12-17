@@ -67,6 +67,7 @@ pub struct GmwConfig {
     pub ai_analysis_max_attempts: u32,
     pub ai_analysis_retry_backoff_ms: u64,
     pub ai_moderation_context_window: usize,
+    pub ai_moderation_max_context_tokens: usize,
 
     // Auto Delete & Nickname Reset
     pub auto_delete_flagged_delay_ms: u64,
@@ -226,6 +227,8 @@ impl GmwConfig {
         let ai_llm_model = str_or("AI_LLM_MODEL", "text");
         let ai_llm_vision_model = opt_non_empty("AI_LLM_VISION_MODEL").unwrap_or_else(|| ai_llm_model.clone());
         let ai_moderation_context_window = parse_usize("AI_MODERATION_CONTEXT_WINDOW", 10)?.min(50);
+        let ai_moderation_max_context_tokens =
+            parse_usize("AI_MODERATION_MAX_CONTEXT_TOKENS", 10_000)?.clamp(1_000, 10_000);
         let auto_delete_min_confidence = parse_f64("AUTO_DELETE_MIN_CONFIDENCE", 0.5)?.clamp(0.0, 1.0);
         let webserver_port = parse_u64("WEBSERVER_PORT", 4001)? as u16;
 
@@ -278,6 +281,7 @@ impl GmwConfig {
             ai_analysis_max_attempts: parse_u32("AI_ANALYSIS_MAX_ATTEMPTS", 5)?,
             ai_analysis_retry_backoff_ms: parse_u64("AI_ANALYSIS_RETRY_BACKOFF_MS", 15_000)?,
             ai_moderation_context_window,
+            ai_moderation_max_context_tokens,
             auto_delete_flagged_delay_ms: parse_u64("AUTO_DELETE_FLAGGED_DELAY_MS", 0)?,
             auto_delete_min_confidence,
             auto_delete_allowed_categories: split_set("AUTO_DELETE_ALLOWED_CATEGORIES", ""),
@@ -352,5 +356,20 @@ mod tests {
             cfg.user_summary_enabled,
             "an unrecognised value must use the default (true) rather than acting as false"
         );
+    }
+
+    #[test]
+    fn moderation_max_context_tokens_defaults_and_clamps_to_10k() {
+        let default_cfg = GmwConfig::from_env_lookup(|_| None).expect("default config");
+        assert_eq!(default_cfg.ai_moderation_max_context_tokens, 10_000);
+
+        let custom = cfg_with("AI_MODERATION_MAX_CONTEXT_TOKENS", "4096");
+        assert_eq!(custom.ai_moderation_max_context_tokens, 4096);
+
+        let over = cfg_with("AI_MODERATION_MAX_CONTEXT_TOKENS", "25000");
+        assert_eq!(over.ai_moderation_max_context_tokens, 10_000);
+
+        let under = cfg_with("AI_MODERATION_MAX_CONTEXT_TOKENS", "200");
+        assert_eq!(under.ai_moderation_max_context_tokens, 1_000);
     }
 }
