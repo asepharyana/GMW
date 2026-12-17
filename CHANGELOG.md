@@ -1,3 +1,10 @@
+## [1.23.3](https://github.com/MythEclipse/GMW/compare/v1.23.2...v1.23.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **policy:** update POLICY_VERSION to v2.2 and refine moderation prompts ([51c6f36](https://github.com/MythEclipse/GMW/commit/51c6f362bf809676544fd13f8825b19367d1afee))
+
 ## [1.23.2](https://github.com/MythEclipse/GMW/compare/v1.23.1...v1.23.2) (2026-12-15)
 
 
