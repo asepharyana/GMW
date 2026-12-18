@@ -1,3 +1,10 @@
+## [1.25.2](https://github.com/MythEclipse/GMW/compare/v1.25.1...v1.25.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **moderation:** decode gifv mp4 via video extractor and curb media hallucinations ([db88244](https://github.com/MythEclipse/GMW/commit/db882441841ca558640cecf36ce5f75a9d7bec69))
+
 ## [1.25.1](https://github.com/MythEclipse/GMW/compare/v1.25.0...v1.25.1) (2026-12-18)
 
 
