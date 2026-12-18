@@ -5,6 +5,8 @@ pesan (beserta bukti di sekitarnya), menilai tiap pesan terhadap kebijakan
 tertulis dengan LLM, menghapus yang melanggar, dan menampilkan semuanya di
 dashboard.
 
+**Live:** <https://gmw.asepharyana.my.id>
+
 Satu proses Rust, satu database PostgreSQL, dan satu server realtime Reverb.
 HTTP dashboard, capture Discord, dan worker moderasi berjalan di satu binary
 (`src/main.rs` → `src/lib.rs`).
