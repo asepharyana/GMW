@@ -11,7 +11,6 @@ pub const MAX_REPLY_DEPTH: usize = 5;
 
 const MAX_HISTORY_CONTENT_CHARS: usize = 500;
 const MAX_PRIOR_VERDICT_SUMMARY_CHARS: usize = 180;
-const FULL_DETAIL_RECENT_COUNT: usize = 40;
 const PROMPT_FRAMING_OVERHEAD_TOKENS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,12 +292,7 @@ pub fn collect_reply_ancestor_ids(
     ancestors
 }
 
-fn render_history_item(
-    msg: &ChainMessage,
-    include_full_clean_verdict: bool,
-    selected_ids: Option<&HashSet<&str>>,
-    is_reply_context: bool,
-) -> Value {
+fn render_history_item(msg: &ChainMessage, selected_ids: Option<&HashSet<&str>>, is_reply_context: bool) -> Value {
     let mut obj = Map::new();
     obj.insert("message_id".to_string(), json!(msg.id));
     obj.insert("author_id".to_string(), json!(msg.author_id));
@@ -334,22 +328,21 @@ fn render_history_item(
         obj.insert("cues".to_string(), cues.clone());
     }
 
-    if let Some(ref pv) = msg.prior_verdict {
-        let should_include = pv.status == "deleted" || include_full_clean_verdict;
-        if should_include {
-            let mut pv_obj = Map::new();
-            pv_obj.insert("status".to_string(), json!(pv.status));
-            if !pv.categories.is_empty() {
-                pv_obj.insert("categories".to_string(), json!(pv.categories));
-            }
-            if !pv.summary.is_empty() {
-                pv_obj.insert(
-                    "summary".to_string(),
-                    json!(truncate_chars(&pv.summary, MAX_PRIOR_VERDICT_SUMMARY_CHARS)),
-                );
-            }
-            obj.insert("prior_verdict".to_string(), Value::Object(pv_obj));
+    if let Some(ref pv) = msg.prior_verdict
+        && pv.status == "deleted"
+    {
+        let mut pv_obj = Map::new();
+        pv_obj.insert("status".to_string(), json!(pv.status));
+        if !pv.categories.is_empty() {
+            pv_obj.insert("categories".to_string(), json!(pv.categories));
         }
+        if !pv.summary.is_empty() {
+            pv_obj.insert(
+                "summary".to_string(),
+                json!(truncate_chars(&pv.summary, MAX_PRIOR_VERDICT_SUMMARY_CHARS)),
+            );
+        }
+        obj.insert("prior_verdict".to_string(), Value::Object(pv_obj));
     }
 
     Value::Object(obj)
@@ -371,12 +364,6 @@ pub fn pack_chain_prompt(
 
     let mut desc_msgs: Vec<&ChainMessage> = deduped.values().copied().collect();
     desc_msgs.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
-
-    let recent_full_ids: HashSet<&str> = desc_msgs
-        .iter()
-        .take(FULL_DETAIL_RECENT_COUNT)
-        .map(|m| m.id.as_str())
-        .collect();
 
     // Identify pinned IDs in priority order:
     // 1. Split-message sequence fragments (closest first)
@@ -417,7 +404,7 @@ pub fn pack_chain_prompt(
     // Phase 1: Pinned messages
     for pid in &pinned_ids {
         if let Some(&msg) = deduped.get(pid.as_str()) {
-            let item = render_history_item(msg, true, None, false);
+            let item = render_history_item(msg, None, false);
             let item_tokens = estimate_tokens(&item.to_string()) + 1;
             if used_tokens + item_tokens <= history_budget {
                 used_tokens += item_tokens;
@@ -433,8 +420,7 @@ pub fn pack_chain_prompt(
         if selected_id_set.contains(msg.id.as_str()) {
             continue;
         }
-        let include_clean = recent_full_ids.contains(msg.id.as_str());
-        let item = render_history_item(msg, include_clean, None, false);
+        let item = render_history_item(msg, None, false);
         let item_tokens = estimate_tokens(&item.to_string()) + 1;
         if used_tokens + item_tokens <= history_budget {
             used_tokens += item_tokens;
@@ -459,11 +445,10 @@ pub fn pack_chain_prompt(
         let history_json: Vec<Value> = items
             .iter()
             .map(|(msg, is_pinned)| {
-                let include_clean = *is_pinned || recent_full_ids.contains(msg.id.as_str());
                 let is_reply_ctx = *is_pinned
                     && reply_ancestor_set.contains(&msg.id)
                     && earliest_non_pinned_ts.is_some_and(|min_ts| msg.created_at < min_ts);
-                render_history_item(msg, include_clean, Some(&final_ids), is_reply_ctx)
+                render_history_item(msg, Some(&final_ids), is_reply_ctx)
             })
             .collect();
 
@@ -674,5 +659,75 @@ mod tests {
         let hist = parsed["conversation_history"].as_array().unwrap();
         assert!(hist.iter().any(|v| v["message_id"] == "m-frag-1"));
         assert!(hist.iter().any(|v| v["message_id"] == "m-frag-2"));
+    }
+
+    #[test]
+    fn pack_chain_prompt_includes_deleted_prior_verdict_and_omits_clean_prior_verdict() {
+        let mut clean_pinned = make_msg("m-clean-pinned", "u1", "Pesan lama clean yang di-pin", 100, None);
+        clean_pinned.prior_verdict = Some(PriorVerdictSummary {
+            status: "clean".into(),
+            categories: vec![],
+            summary: "Obrolan santai.".into(),
+        });
+
+        let mut clean_recent = make_msg("m-clean-recent", "u2", "Pesan baru clean", 200, None);
+        clean_recent.prior_verdict = Some(PriorVerdictSummary {
+            status: "clean".into(),
+            categories: vec![],
+            summary: "Candaan biasa.".into(),
+        });
+
+        let mut deleted_recent = make_msg("m-deleted-recent", "u3", "Pesan vulgar", 300, None);
+        deleted_recent.prior_verdict = Some(PriorVerdictSummary {
+            status: "deleted".into(),
+            categories: vec!["nsfw".into()],
+            summary: "Konten seksual vulgar.".into(),
+        });
+
+        let target = json!({
+            "message_id": "m-target",
+            "content": "Balas pesan lama",
+            "created_at": 400,
+        });
+
+        let packed = pack_chain_prompt(
+            "sys",
+            Some("m-clean-pinned"),
+            &target,
+            &[clean_pinned, clean_recent, deleted_recent],
+            &[],
+            10_000,
+        );
+        let parsed: Value = serde_json::from_str(&packed.user_prompt).unwrap();
+        let hist = parsed["conversation_history"].as_array().unwrap();
+
+        let pinned_item = hist
+            .iter()
+            .find(|v| v["message_id"] == "m-clean-pinned")
+            .expect("pinned clean item");
+        assert!(
+            pinned_item.get("prior_verdict").is_none(),
+            "pinned clean message must not carry prior_verdict"
+        );
+
+        let recent_clean_item = hist
+            .iter()
+            .find(|v| v["message_id"] == "m-clean-recent")
+            .expect("recent clean item");
+        assert!(
+            recent_clean_item.get("prior_verdict").is_none(),
+            "recent clean message must not carry prior_verdict"
+        );
+
+        let deleted_item = hist
+            .iter()
+            .find(|v| v["message_id"] == "m-deleted-recent")
+            .expect("deleted item");
+        let pv = deleted_item
+            .get("prior_verdict")
+            .expect("deleted message must carry prior_verdict");
+        assert_eq!(pv["status"], json!("deleted"));
+        assert_eq!(pv["categories"], json!(["nsfw"]));
+        assert_eq!(pv["summary"], json!("Konten seksual vulgar."));
     }
 }

@@ -876,7 +876,7 @@ pub async fn run_once(
                         .await?;
 
                         if let Some(v) = parsed.verdicts.first()
-                            && matches!(v.status, VerdictStatus::Clean | VerdictStatus::Deleted)
+                            && v.status == VerdictStatus::Deleted
                         {
                             let summary = v
                                 .reason
@@ -889,8 +889,7 @@ pub async fn run_once(
                                 categories: v.categories.clone(),
                                 summary,
                             };
-                            if v.status == VerdictStatus::Deleted
-                                && !v.related_message_ids.is_empty()
+                            if !v.related_message_ids.is_empty()
                                 && let Some(allowed) = allowed_related_by_active.get(&v.message_id)
                             {
                                 let promoted: HashSet<&str> = v
@@ -984,7 +983,7 @@ fn row_to_chain_message(r: &laravel::db::Row, cipher: &DataCipher) -> Option<Cha
 
     let verdict_status: Option<String> = r.try_get("verdict_status").ok().flatten();
     let prior_verdict = match verdict_status.as_deref() {
-        Some(status @ ("clean" | "deleted")) => {
+        Some("deleted") => {
             let enc_reason: Option<String> = r.try_get("verdict_reason").ok().flatten();
             let enc_analysis: Option<String> = r.try_get("verdict_analysis").ok().flatten();
             let reason = enc_reason
@@ -1006,7 +1005,7 @@ fn row_to_chain_message(r: &laravel::db::Row, cipher: &DataCipher) -> Option<Cha
                 .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
                 .unwrap_or_default();
             Some(PriorVerdictSummary {
-                status: status.to_string(),
+                status: "deleted".to_string(),
                 categories,
                 summary,
             })
@@ -1580,7 +1579,11 @@ mod tests {
             &att_urls,
         );
         assert_eq!(links.len(), 5);
-        assert!(!links.contains(&"https://cdn.discordapp.com/attachments/1/2/a.png".to_string()));
+        assert!(
+            !links
+                .iter()
+                .any(|link| link == "https://cdn.discordapp.com/attachments/1/2/a.png")
+        );
         assert_eq!(links[0], "https://sonorahq.org/");
     }
 
