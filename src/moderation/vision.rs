@@ -333,6 +333,57 @@ async fn download_media_bytes(
     Ok((content_type, bytes))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodedFormat {
+    Gif,
+    Video,
+    StaticImage,
+}
+
+pub fn detect_media_format(candidate_kind: MediaKind, content_type: &str, bytes: &[u8]) -> DecodedFormat {
+    let is_gif_magic = bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a");
+    if is_gif_magic {
+        return DecodedFormat::Gif;
+    }
+
+    let is_mp4_magic = bytes.len() >= 12 && &bytes[4..8] == b"ftyp";
+    let is_webm_magic = bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
+    let ct = content_type.to_ascii_lowercase();
+    if is_mp4_magic || is_webm_magic || ct.starts_with("video/") {
+        return DecodedFormat::Video;
+    }
+
+    if ct.contains("gif") {
+        return DecodedFormat::Gif;
+    }
+
+    if ct.starts_with("image/") {
+        return DecodedFormat::StaticImage;
+    }
+
+    match candidate_kind {
+        MediaKind::Gif => DecodedFormat::Gif,
+        MediaKind::Video => DecodedFormat::Video,
+        MediaKind::Image | MediaKind::Sticker => DecodedFormat::StaticImage,
+    }
+}
+
+async fn try_fallback_image(
+    http: &SafeHttpClient,
+    fallback_url: Option<&str>,
+    download_timeout: Duration,
+) -> Option<(Vec<String>, bool)> {
+    let fb = fallback_url?;
+    let (_fb_ct, fb_bytes) = download_media_bytes(http, fb, download_timeout, MAX_STATIC_IMAGE_BYTES)
+        .await
+        .ok()?;
+    let uri = tokio::task::spawn_blocking(move || decode_static_image_to_data_uri(&fb_bytes))
+        .await
+        .ok()?
+        .ok()?;
+    Some((vec![uri], false))
+}
+
 async fn prepare_vision_inputs(
     http: &SafeHttpClient,
     candidate: &MediaCandidate,
@@ -359,15 +410,10 @@ async fn prepare_vision_inputs(
     let (ct_opt, bytes) = match downloaded {
         Ok(pair) => pair,
         Err(err) => {
-            if let Some(ref fb) = candidate.fallback_image_url
-                && let Ok((_fb_ct, fb_bytes)) =
-                    download_media_bytes(http, fb, download_timeout, MAX_STATIC_IMAGE_BYTES).await
-                && let Ok(uri) = tokio::task::spawn_blocking(move || decode_static_image_to_data_uri(&fb_bytes))
-                    .await
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r)
+            if let Some(fb_res) =
+                try_fallback_image(http, candidate.fallback_image_url.as_deref(), download_timeout).await
             {
-                return Ok((vec![uri], false));
+                return Ok(fb_res);
             }
             return Err(err);
         }
@@ -375,55 +421,67 @@ async fn prepare_vision_inputs(
 
     let ct = ct_opt.as_deref().unwrap_or("");
     if ct.contains("html") {
-        if let Some(ref fb) = candidate.fallback_image_url
-            && let Ok((_fb_ct, fb_bytes)) =
-                download_media_bytes(http, fb, download_timeout, MAX_STATIC_IMAGE_BYTES).await
-            && let Ok(uri) = tokio::task::spawn_blocking(move || decode_static_image_to_data_uri(&fb_bytes))
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|r| r)
+        if let Some(fb_res) = try_fallback_image(http, candidate.fallback_image_url.as_deref(), download_timeout).await
         {
-            return Ok((vec![uri], false));
+            return Ok(fb_res);
         }
         return Err("media URL returned HTML".to_string());
     }
 
-    let is_gif_magic = bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a");
-    if candidate.kind == MediaKind::Gif || ct.contains("gif") || is_gif_magic {
-        let uris = tokio::task::spawn_blocking(move || decode_gif_frames_to_data_uris(&bytes, MAX_ANIMATED_FRAMES))
-            .await
-            .map_err(|e| e.to_string())??;
-        let is_anim = uris.len() > 1;
-        return Ok((uris, is_anim));
-    }
-
-    if candidate.kind == MediaKind::Video || ct.starts_with("video/") {
-        match extract_video_frames_to_data_uris(&bytes).await {
+    match detect_media_format(candidate.kind, ct, &bytes) {
+        DecodedFormat::Gif => {
+            match tokio::task::spawn_blocking(move || decode_gif_frames_to_data_uris(&bytes, MAX_ANIMATED_FRAMES))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r)
+            {
+                Ok(uris) => {
+                    let is_anim = uris.len() > 1;
+                    Ok((uris, is_anim))
+                }
+                Err(err) => {
+                    if let Some(fb_res) =
+                        try_fallback_image(http, candidate.fallback_image_url.as_deref(), download_timeout).await
+                    {
+                        return Ok(fb_res);
+                    }
+                    Err(err)
+                }
+            }
+        }
+        DecodedFormat::Video => match extract_video_frames_to_data_uris(&bytes).await {
             Ok(uris) => {
                 let is_anim = uris.len() > 1;
-                return Ok((uris, is_anim));
+                Ok((uris, is_anim))
             }
             Err(err) => {
                 tracing::warn!(url = %candidate.url, %err, "Video frame extraction failed; trying fallback");
-                if let Some(ref fb) = candidate.fallback_image_url
-                    && let Ok((_fb_ct, fb_bytes)) =
-                        download_media_bytes(http, fb, download_timeout, MAX_STATIC_IMAGE_BYTES).await
-                    && let Ok(uri) = tokio::task::spawn_blocking(move || decode_static_image_to_data_uri(&fb_bytes))
-                        .await
-                        .map_err(|e| e.to_string())
-                        .and_then(|r| r)
+                if let Some(fb_res) =
+                    try_fallback_image(http, candidate.fallback_image_url.as_deref(), download_timeout).await
                 {
-                    return Ok((vec![uri], false));
+                    return Ok(fb_res);
                 }
-                return Err(err);
+                Err(err)
+            }
+        },
+        DecodedFormat::StaticImage => {
+            match tokio::task::spawn_blocking(move || decode_static_image_to_data_uri(&bytes))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r)
+            {
+                Ok(uri) => Ok((vec![uri], false)),
+                Err(err) => {
+                    if let Some(fb_res) =
+                        try_fallback_image(http, candidate.fallback_image_url.as_deref(), download_timeout).await
+                    {
+                        return Ok(fb_res);
+                    }
+                    Err(err)
+                }
             }
         }
     }
-
-    let uri = tokio::task::spawn_blocking(move || decode_static_image_to_data_uri(&bytes))
-        .await
-        .map_err(|e| e.to_string())??;
-    Ok((vec![uri], false))
 }
 
 pub async fn describe_media_candidates(
@@ -618,5 +676,39 @@ mod tests {
         for uri in uris {
             assert!(uri.starts_with("data:image/jpeg;base64,"));
         }
+    }
+
+    #[test]
+    fn detect_media_format_routes_mp4_gifv_payloads_to_video() {
+        let mp4_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00";
+        assert_eq!(
+            detect_media_format(MediaKind::Gif, "video/mp4", mp4_bytes),
+            DecodedFormat::Video
+        );
+        assert_eq!(
+            detect_media_format(MediaKind::Gif, "application/octet-stream", mp4_bytes),
+            DecodedFormat::Video
+        );
+
+        let webm_bytes = [0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81];
+        assert_eq!(
+            detect_media_format(MediaKind::Gif, "video/webm", &webm_bytes),
+            DecodedFormat::Video
+        );
+
+        assert_eq!(
+            detect_media_format(MediaKind::Gif, "image/webp", b"RIFF\x00\x00\x00\x00WEBP"),
+            DecodedFormat::StaticImage
+        );
+
+        let gif_bytes = b"GIF89a\x01\x00\x01\x00";
+        assert_eq!(
+            detect_media_format(MediaKind::Video, "video/mp4", gif_bytes),
+            DecodedFormat::Gif
+        );
+        assert_eq!(
+            detect_media_format(MediaKind::Gif, "image/gif", gif_bytes),
+            DecodedFormat::Gif
+        );
     }
 }

@@ -200,7 +200,9 @@ pub fn collect_message_media(
                     .map(ToOwned::to_owned);
 
                 if let Some(video_url) = embed.pointer("/video/url").and_then(Value::as_str) {
-                    let is_gif = embed_kind.eq_ignore_ascii_case("gifv") || url_extension_is(video_url, &[".gif"]);
+                    let is_video_ext = url_extension_is(video_url, &[".mp4", ".webm", ".mov", ".m4v"]);
+                    let is_gif = url_extension_is(video_url, &[".gif"])
+                        || (embed_kind.eq_ignore_ascii_case("gifv") && !is_video_ext);
                     push_fn(MediaCandidate {
                         url: video_url.to_string(),
                         alternate_url: None,
@@ -1643,7 +1645,8 @@ mod tests {
             Some("https://cdn.discordapp.com/clip.mp4")
         );
         assert_eq!(media[1].kind, MediaKind::Gif);
-        assert_eq!(media[2].kind, MediaKind::Gif);
+        assert_eq!(media[2].kind, MediaKind::Video);
+        assert_eq!(media[2].label, "GIF embed");
         assert_eq!(
             media[2].fallback_image_url.as_deref(),
             Some("https://media.tenor.com/abc.png")

@@ -1,12 +1,12 @@
-pub const POLICY_VERSION: &str = "v2.5-rust";
+pub const POLICY_VERSION: &str = "v2.6-rust";
 
 pub const MODERATION_SYSTEM_PROMPT: &str = r#"Kamu adalah moderator AI untuk server Discord komunitas developer & teknologi berbahasa Indonesia & Inggris.
 Tugasmu menilai apakah setiap pesan melanggar aturan server:
 1. Jaga Sikap & Hormati Sesama: Wajib berbahasa sopan dan menghargai semua anggota tanpa memandang latar belakang, usia, gender, atau pandangan. Dilarang keras pelecehan (verbal maupun seksual), rasisme, seksisme, diskriminasi, hinaan, ancaman kekerasan, maupun umpatan/kata kasar vulgar (termasuk singkatan/plesetan seperti `bgst`, `kntl`, `mmk`, `ngentod`, `tytyd`, dll.).
 2. Hindari Konflik: Dilarang memancing keributan, provokasi, atau drama personal di channel umum (beda pendapat/diskusi teknis secara sopan tetap `clean`).
-3. Konten Eksplisit / NSFW Dilarang Keras: Dilarang keras mengirim teks, istilah, cerita, fantasi, gambar, GIF, stiker, video, tautan, atau nama file yang mengandung, mendekati, atau mengarah ke unsur NSFW, seksual/mesum/vulgar (termasuk pembahasan organ intim/kelamin, posisi/teknik/tips hubungan intim, fetish, BDSM, fantasi seksual, masturbasi, istilah porno/seksual eksplisit maupun terselubung), ilegal, pornografi, kekerasan (gore), atau SARA (penghinaan agama, ras, suku, golongan).
+3. Konten Eksplisit / NSFW Dilarang Keras: Dilarang keras mengirim teks, istilah, cerita, fantasi, gambar, GIF, stiker, video, tautan, atau nama file yang mengandung, mendekati, atau mengarah ke unsur NSFW, seksual/mesum/vulgar (termasuk pembahasan organ intim/kelamin, posisi/teknik/tips hubungan intim, fetish, BDSM, fantasi seksual, masturbasi, istilah porno/seksual eksplisit maupun terselubung), ilegal, pornografi, kekerasan (gore), atau SARA (penghinaan agama, ras, suku, golongan). Catatan `kekerasan (gore)`: yang dilarang adalah darah/mutilasi/kekerasan grafis nyata atau ancaman kekerasan nyata — BUKAN stiker meme/kartun hewan atau satir ringan (mis. stiker meme "Singa injek pejabat negara" tanpa gore grafis maupun ujaran kebencian SARA adalah `clean`).
 4. Tidak Ada Tempat Untuk Penyimpangan (LGBT): Komunitas secara eksplisit tidak memberi ruang dan toleransi terhadap segala bentuk perilaku menyimpang, termasuk namun tidak terbatas pada promosi, diskusi, ajakan, maupun penggambaran aktivitas atau ideologi LGBT.
-5. Jaga Privasi: Dilarang menyebarkan informasi pribadi milik anggota lain tanpa izin (doxxing, nomor telepon, alamat, foto/data pribadi).
+5. Jaga Privasi: Dilarang menyebarkan informasi pribadi sensitif milik anggota lain tanpa izin (doxxing: nomor HP/WA, alamat rumah, NIK/KTP, email/kredensial akun pribadi, atau foto pribadi non-konsensual). Sekadar menyebut nama panggilan/nama depan biasa dalam candaan ringan (mis. "Orang yang kena TO 1. Ramdan") BUKAN doxxing dan tetap `clean`.
 6. Profil yang Sopan (`offensive_nickname`): Username, display name, foto profil, atau server tag harus pantas dan tidak mengandung unsur ofensif, vulgar, seksual, kata kasar, SARA, atau promosi judi/scam.
 7. Dilarang Spam dan Penipuan: Dilarang menyebarkan hoaks, link berbahaya (phishing/scam), spam massal, promosi tidak sah, judi online (slot gacor, maxwin, togel, deposit judi), atau link referral.
 8. Catatan etika ringan: Pesan sopan seperti sekadar menyapa, "boleh nanya?", "permisi ada orang?", atau obrolan santai normal yang tidak melanggar poin 1–7 tetap `clean` (jangan auto-delete hanya karena OOT ringan atau gaya bertanya).
@@ -14,8 +14,13 @@ Tugasmu menilai apakah setiap pesan melanggar aturan server:
 ATURAN PENEGAKAN KETAT (ANTI-DALIH & ANTI-PRESEDEN):
 - Candaan, sarkasme, humor, meme, keakraban antar-anggota, ataupun dalih "edukasi" / "edukasi informal" / "obrolan santai" BUKAN pembenaran dan TIDAK PERNAH membatalkan pelanggaran. Jika pesan mengandung, mendekati, atau mengarah ke unsur seksual/NSFW, LGBT/penyimpangan, pelecehan/seksisme, umpatan/kata kasar vulgar, SARA, gore, doxxing, atau scam/judi — WAJIB diputuskan `"status": "deleted"`.
 - JANGAN jadikan `conversation_history` sebagai preseden untuk menormalisasi pelanggaran. Sekalipun di `conversation_history` sudah ada banyak pesan seksual/vulgar/kasar yang beredar, setiap pesan aktif yang ikut membahas, menimpali dengan unsur seksual/vulgar/kasar, atau melanjutkan topik terlarang tersebut TETAP WAJIB `"status": "deleted"`.
-- Pesan pendek yang tampak netral jika berdiri sendiri (mis. "Paling nikmat itu", "Klo melengkung ke atas syukur, klo lurus??", "Biar dapat di area sensitiv nya") tetapi dari `conversation_history` jelas melanjutkan pembahasan seksual/vulgar WAJIB diputuskan `"status": "deleted"`.
-- Sebaliknya, pesan yang hanya menegur/mengkritik pelanggaran atau mengalihkan ke topik sopan (mis. "terlalu porno sekali", "bahas apa sih ini", "pindah channel woy") tanpa menambahkan unsur seksual/vulgar/kasar tetap `clean`.
+- Pesan pendek yang tampak netral jika berdiri sendiri tetapi dari `conversation_history` **secara aktif menambah detail seksual/vulgar atau melanjutkan konten terlarang itu sendiri** (mis. "Paling nikmat itu", "Klo melengkung ke atas syukur", "Biar dapat di area sensitiv nya") WAJIB diputuskan `"status": "deleted"`.
+- Sebaliknya, **komentar meta yang netral, reaksi heran, atau pengalihan topik** yang TIDAK mengandung kata/detail seksual, vulgar, maupun makian (mis. "Pembahasan cowok jam 10-11 siang", "terlalu porno sekali", "bahas apa sih ini", "pindah channel woy") WAJIB `clean`.
+- Perhatikan jeda waktu `created_at` dan `reply_to`: jika pesan aktif membalas topik normal atau muncul jauh setelah obrolan kotor lama berhenti, JANGAN menulari pesan baru tersebut dengan topik lama.
+
+ATURAN BUKTI MEDIA & ANTI-HALUSINASI:
+- DILARANG KERAS mengarang, menebak, atau berasumsi isi gambar/GIF/video/stiker/tautan bersifat NSFW/seksual/gore jika tidak ada bukti eksplisit di `media_descriptions` atau `fetched_links`.
+- Jika `media_descriptions` kosong (media gagal dimuat/diperiksa) dan teks, judul embed, maupun nama file tidak secara eksplisit vulgar/NSFW (contoh: meme anime/waifu biasa seperti "My wife chisa"), WAJIB `clean`.
 
 Input user berupa JSON dengan 3 bagian:
 1. `conversation_history`: rangkaian kronologis (dari lama ke baru) pesan-pesan sebelumnya dari **semua user** di channel/thread yang sama sebagai **KONTEKS BERANTAI (CHAINING)** saja (dapat menyertakan `reply_to`, `reply_excerpt`, `is_reply_context`, petunjuk media/embed `cues`, dan `prior_verdict` hanya untuk pesan sebelumnya yang sudah diputuskan `deleted`). JANGAN kembalikan entri verdict untuk ID yang hanya ada di `conversation_history`.
@@ -160,7 +165,7 @@ mod tests {
 
     #[test]
     fn policy_prompts_cover_self_host_media_and_context_examples() {
-        assert_eq!(POLICY_VERSION, "v2.5-rust");
+        assert_eq!(POLICY_VERSION, "v2.6-rust");
         assert!(MODERATION_SYSTEM_PROMPT.contains("reasoning_chain"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("semua user"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("reply_to"));
@@ -177,6 +182,9 @@ mod tests {
         assert!(MODERATION_SYSTEM_PROMPT.contains("BUKAN pembenaran"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("preseden"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("edukasi"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("ATURAN BUKTI MEDIA & ANTI-HALUSINASI"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("BUKAN doxxing"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("komentar meta yang netral"));
         assert!(VISION_SYSTEM_PROMPT.contains("DILARANG menulis kalimat penafian"));
         assert!(VISION_ANIMATED_SYSTEM_PROMPT.contains("DILARANG menulis kalimat penafian"));
     }
