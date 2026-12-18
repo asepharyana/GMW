@@ -1,3 +1,10 @@
+## [1.25.1](https://github.com/MythEclipse/GMW/compare/v1.25.0...v1.25.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **moderation:** enforce strict server rules and drop clean prior_verdict precedent ([fa3abff](https://github.com/MythEclipse/GMW/commit/fa3abff32f1a5ad871766d9c0ae33dce0acd8b05))
+
 # [1.25.0](https://github.com/MythEclipse/GMW/compare/v1.24.0...v1.25.0) (2026-12-17)
 
 
