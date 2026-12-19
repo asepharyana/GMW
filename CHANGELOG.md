@@ -1,3 +1,10 @@
+# [1.26.0](https://github.com/MythEclipse/GMW/compare/v1.25.3...v1.26.0) (2026-12-19)
+
+
+### Features
+
+* **branding:** overhaul pixelated branding, logo assets, and SSR SEO metadata ([560a793](https://github.com/MythEclipse/GMW/commit/560a7931353b022293f2ec106ab955917377dc0d))
+
 ## [1.25.3](https://github.com/MythEclipse/GMW/compare/v1.25.2...v1.25.3) (2026-12-18)
 
 ## [1.25.2](https://github.com/MythEclipse/GMW/compare/v1.25.1...v1.25.2) (2026-12-18)
