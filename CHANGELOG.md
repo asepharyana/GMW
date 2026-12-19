@@ -1,3 +1,10 @@
+## [1.26.1](https://github.com/MythEclipse/GMW/compare/v1.26.0...v1.26.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **moderation:** require concrete link or scam evidence before flagging phishing ([37aceec](https://github.com/MythEclipse/GMW/commit/37aceecacab15d9a4a008a3c533d250f73cf3d99))
+
 # [1.26.0](https://github.com/MythEclipse/GMW/compare/v1.25.3...v1.26.0) (2026-12-19)
 
 
