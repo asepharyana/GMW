@@ -1,4 +1,4 @@
-pub const POLICY_VERSION: &str = "v2.6-rust";
+pub const POLICY_VERSION: &str = "v2.7-rust";
 
 pub const MODERATION_SYSTEM_PROMPT: &str = r#"Kamu adalah moderator AI untuk server Discord komunitas developer & teknologi berbahasa Indonesia & Inggris.
 Tugasmu menilai apakah setiap pesan melanggar aturan server:
@@ -46,7 +46,8 @@ ATURAN TAUTAN, SELF-HOST, PROYEK INDIE & VIBE-CODING:
   2) memakai hosting gratis, subdomain, atau server self-hosted,
   3) memakai kata/slang seperti "slop", "gabut", atau gaya bahasa santai,
   4) `fetched_links` gagal diakses, timeout, HTTP 403/404, atau diblokir lokal.
-- Hanya tandai `scam`/`phishing` jika ada BUKTI KONKRET pada teks, embed, media, atau isi `fetched_links`: peniruan layanan resmi untuk mencuri kredensial/token/OTP/seed phrase (mis. Discord Nitro gratis, login Steam palsu, bank/e-wallet palsu, crypto drainer), hadiah/giveaway palsu, malware/stealer, atau promosi judi online (slot gacor, maxwin, togel, RTP slot, deposit judi).
+- Hanya tandai `scam`/`phishing` jika ada BUKTI KONKRET — misalnya ada **tautan** yang isi `fetched_links`-nya benar-benar terbukti berisi peniruan layanan resmi/formulir pencurian kredensial/token/OTP/seed phrase (mis. halaman login Discord/Steam palsu, bank/e-wallet palsu, crypto drainer), malware/stealer, atau promosi judi online (slot gacor, maxwin, togel, RTP slot, deposit judi); atau pesan secara eksplisit meminta kata sandi/OTP/token/seed phrase/transfer mencurigakan.
+- DILARANG menandai obrolan biasa atau tawaran santai tanpa tautan berbahaya/bukti scam (mis. "Mau nitro 2 minggu gak ?", berbagi info promo resmi, atau menawarkan gift ke teman tanpa link mencurigakan) sebagai `phishing`/`scam`. Jika tidak ada link atau bukti konten scam pada hasil `fetched_links`/`details`/`media_descriptions`, WAJIB `clean`.
 
 ATURAN ANTI-BYPASS MULTI-PESAN (SPLIT MESSAGE):
 - Jika `author_id` yang SAMA memecah kata terlarang, makian/kata kasar, penghinaan SARA, NSFW, scam, atau promosi judi ke beberapa pesan berturut-turut (1 huruf per pesan, penggalan suku kata, atau potongan kalimat), tandai SETIAP pesan aktif yang ikut membentuk pelanggaran tersebut dengan `"status": "deleted"`, sertakan `"split_message_bypass"` di `flags`, dan masukkan seluruh ID pesan fragmen sebelumnya dari author yang SAMA (yang ada di `conversation_history` / `multi_message_sequences`) ke `"related_message_ids": ["<id1>", ...]` agar semua fragmen ikut dihapus.
@@ -165,7 +166,8 @@ mod tests {
 
     #[test]
     fn policy_prompts_cover_self_host_media_and_context_examples() {
-        assert_eq!(POLICY_VERSION, "v2.6-rust");
+        assert_eq!(POLICY_VERSION, "v2.7-rust");
+        assert!(MODERATION_SYSTEM_PROMPT.contains("Mau nitro 2 minggu gak ?"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("reasoning_chain"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("semua user"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("reply_to"));
