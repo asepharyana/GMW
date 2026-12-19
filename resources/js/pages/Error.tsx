@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
-import { ArrowLeft, Radio } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { BrandMark } from '@/components/BrandMark';
 import { useI18n } from '@/lib/i18n/provider';
 
 export default function ErrorPage({ status }: { status: number }) {
@@ -9,7 +10,9 @@ export default function ErrorPage({ status }: { status: number }) {
         <main className="error-page">
             <Head title={`${status} · GMW`} />
             <Link href="/dashboard" className="error-brand">
-                <Radio size={21} />
+                <span className="error-brand-mark">
+                    <BrandMark size={32} />
+                </span>
                 <strong>GMW</strong>
             </Link>
             <div className="error-code">{status}</div>

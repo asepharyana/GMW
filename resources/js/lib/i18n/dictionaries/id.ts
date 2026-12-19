@@ -195,7 +195,7 @@ export const id = {
     'dashboard.note': 'Konteks dulu. Setiap keputusan moderasi menyimpan alasan dan buktinya.',
     'dashboard.viewDecisions': 'Lihat keputusan',
 
-    'messages.title': 'Arsip pesan — GMW',
+    'messages.title': 'Arsip Pesan · GMW',
     'messages.eyebrow': 'PERCAKAPAN, DENGAN KONTEKS',
     'messages.heading': 'Arsip pesan',
     'messages.intro': 'Catatan guild yang rapi. Setiap pesan, analisis, dan keputusan dalam satu tempat.',
@@ -255,7 +255,7 @@ export const id = {
     'messages.tts': 'Pesan suara',
     'messages.suppressedEmbeds': 'Embed disembunyikan oleh pengirim.',
 
-    'moderation.title': 'Moderasi — GMW',
+    'moderation.title': 'Moderasi · GMW',
     'moderation.eyebrow': 'KEPUTUSAN JELAS. KONTEKS LENGKAP.',
     'moderation.heading': 'Moderasi',
     'moderation.intro': 'Ikuti alur dari analisis ke tindakan, dengan alasan yang selalu terlihat.',

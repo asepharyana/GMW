@@ -150,7 +150,11 @@ async fn query_leaderboards(limit: i64) -> laravel::Result<Value> {
     }))
 }
 
-pub async fn page() -> laravel::Result<Page> {
+pub async fn page(request: Request) -> laravel::Result<Page> {
+    let locale =
+        crate::support::i18n::Locale::from_cookie(request.cookie(crate::support::i18n::LOCALE_COOKIE).as_deref());
+    laravel::head::merge(crate::http::head::dashboard_head(locale));
+
     let (stats, activity, leaderboards) = tokio::join!(query_stats(), query_activity(14), query_leaderboards(10));
 
     Ok(inertia::render(

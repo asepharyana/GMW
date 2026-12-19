@@ -3,21 +3,9 @@ import { useConnectionStatus, useEchoPublic } from '@laravel/echo-react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import {
-    Activity,
-    Bot,
-    FileText,
-    LayoutDashboard,
-    Menu,
-    Moon,
-    Radio,
-    Send,
-    Shield,
-    Sun,
-    Trash2,
-    X,
-} from 'lucide-react';
+import { Activity, FileText, LayoutDashboard, Menu, Moon, Radio, Send, Shield, Sun, Trash2, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AssistantSprite, BrandMark } from '@/components/BrandMark';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { useI18n } from '@/lib/i18n/provider';
 import { activeNavItem, navItems } from '@/lib/navigation';
@@ -266,7 +254,7 @@ export function Shell({ children }: { children: ReactNode }) {
         } catch {
             // Storage blocked: the theme still applies for this document.
         }
-    }, [theme]);
+    }, [theme, routePath]);
 
     useEffect(() => {
         if (connection !== 'connected') setQueue(null);
@@ -460,7 +448,7 @@ export function Shell({ children }: { children: ReactNode }) {
                         aria-label={t('common.brandHome')}
                     >
                         <span className="brand-mark">
-                            <Radio size={20} />
+                            <BrandMark size={38} />
                         </span>
                         <span>
                             <strong>{t('common.appName')}</strong>
@@ -581,7 +569,7 @@ export function Shell({ children }: { children: ReactNode }) {
                             aria-expanded={assistantOpen}
                             aria-controls="gmw-assistant"
                         >
-                            <Bot size={17} />
+                            <AssistantSprite size={20} className="assistant-trigger-sprite" />
                             <span>{t('assistant.trigger')}</span>
                         </button>
                     </div>
@@ -591,7 +579,10 @@ export function Shell({ children }: { children: ReactNode }) {
                     {children}
                 </main>
                 <footer className="page-footer">
-                    <span>GMW / GUILD MODERATION WATCHER</span>
+                    <span className="footer-brand">
+                        <BrandMark size={16} className="footer-brand-mark" />
+                        <span>GMW / GUILD MODERATION WATCHER</span>
+                    </span>
                     <span>{t('common.footerNote')}</span>
                 </footer>
             </div>
@@ -604,7 +595,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 aria-expanded={assistantOpen}
                 aria-controls="gmw-assistant"
             >
-                <Bot size={20} />
+                <AssistantSprite size={28} />
             </button>
 
             {assistantOpen && (
@@ -618,7 +609,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <div className="assistant-header">
                         <div className="assistant-title">
                             <span className="assistant-orb">
-                                <Bot size={18} />
+                                <AssistantSprite size={32} />
                             </span>
                             <div>
                                 <strong id="assistant-heading">{t('assistant.title')}</strong>
@@ -650,7 +641,9 @@ export function Shell({ children }: { children: ReactNode }) {
                     <div className="assistant-body" aria-busy={chatBusy !== null}>
                         {chatHistory.length === 0 && (
                             <div className="assistant-empty">
-                                <Bot size={30} />
+                                <div className="assistant-empty-frame">
+                                    <AssistantSprite size={64} className="assistant-empty-sprite" />
+                                </div>
                                 <strong>{t('assistant.emptyTitle')}</strong>
                                 <p>{t('assistant.emptyBody')}</p>
                             </div>

@@ -193,7 +193,7 @@ export const en: Record<MessageKey, string> = {
     'dashboard.note': 'Context first. Every moderation decision keeps its reason and its evidence.',
     'dashboard.viewDecisions': 'View decisions',
 
-    'messages.title': 'Message archive — GMW',
+    'messages.title': 'Message Archive · GMW',
     'messages.eyebrow': 'CONVERSATION, WITH CONTEXT',
     'messages.heading': 'Message archive',
     'messages.intro': 'A tidy guild record. Every message, analysis, and decision in one place.',
@@ -252,7 +252,7 @@ export const en: Record<MessageKey, string> = {
     'messages.tts': 'Text-to-speech',
     'messages.suppressedEmbeds': 'Embed hidden by the sender.',
 
-    'moderation.title': 'Moderation — GMW',
+    'moderation.title': 'Moderation · GMW',
     'moderation.eyebrow': 'CLEAR DECISIONS. FULL CONTEXT.',
     'moderation.heading': 'Moderation',
     'moderation.intro': 'Follow the path from analysis to action, with the reasoning always visible.',

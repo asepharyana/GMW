@@ -1,5 +1,7 @@
 # GMW — Guild Moderation Watcher
 
+![GMW — Guild Moderation Watcher](public/og-image.png)
+
 Watcher moderasi untuk satu guild Discord yang di-host sendiri: menangkap setiap
 pesan (beserta bukti di sekitarnya), menilai tiap pesan terhadap kebijakan
 tertulis dengan LLM, menghapus yang melanggar, dan menampilkan semuanya di

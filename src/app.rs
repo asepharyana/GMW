@@ -47,6 +47,10 @@ pub fn configure() -> ApplicationBuilder {
             services.instance(enforcer_state);
             services.instance(notifier_state);
         })
+        .with_head(|head, config| {
+            head.defaults(crate::http::head::default_head(&config.app.url))
+                .errors(crate::http::head::error_head());
+        })
         .with_routing(|routing, _| {
             routing
                 .web(routes::web::routes)

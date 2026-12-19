@@ -1,0 +1,24 @@
+{
+    "name": "GMW — Guild Moderation Watcher",
+    "short_name": "GMW",
+    "description": "Watcher moderasi Discord realtime: menangkap pesan dengan konteks, menilai kebijakan dengan AI, dan menampilkan log audit transparan.",
+    "start_url": "/dashboard",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#05080d",
+    "theme_color": "#05080d",
+    "icons": [
+        {
+            "src": "/android-chrome-192x192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any maskable"
+        },
+        {
+            "src": "/android-chrome-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any maskable"
+        }
+    ]
+}

@@ -348,7 +348,11 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
     }))
 }
 
-pub async fn page(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>) -> laravel::Result<Page> {
+pub async fn page(cfg: Inject<GmwConfig>, cipher: Inject<DataCipher>, request: Request) -> laravel::Result<Page> {
+    let locale =
+        crate::support::i18n::Locale::from_cookie(request.cookie(crate::support::i18n::LOCALE_COOKIE).as_deref());
+    laravel::head::merge(crate::http::head::messages_head(locale));
+
     let default_query = MessagesListQuery {
         guild_id: None,
         channel_id: None,
