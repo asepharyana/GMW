@@ -407,7 +407,7 @@ pub fn build_multi_message_sequences(messages: &[SequenceMessage], max_gap_ms: i
 
         for msg in list {
             let trimmed_len = msg.content.trim().chars().count();
-            if trimmed_len == 0 || trimmed_len > 80 {
+            if trimmed_len == 0 || trimmed_len > 24 {
                 flush_run(&mut run, &mut sequences);
                 continue;
             }
@@ -808,7 +808,7 @@ pub async fn run_once(
                 is_active: true,
             });
 
-            let multi_message_sequences = build_multi_message_sequences(&seq_msgs, 120_000);
+            let multi_message_sequences = build_multi_message_sequences(&seq_msgs, 30_000);
             let mut allowed_related_by_active: HashMap<String, HashSet<String>> = HashMap::new();
             for seq in &multi_message_sequences {
                 let hist_set: HashSet<String> = seq.history_message_ids.iter().cloned().collect();
@@ -891,23 +891,6 @@ pub async fn run_once(
                                 categories: v.categories.clone(),
                                 summary,
                             };
-                            if !v.related_message_ids.is_empty()
-                                && let Some(allowed) = allowed_related_by_active.get(&v.message_id)
-                            {
-                                let promoted: HashSet<&str> = v
-                                    .related_message_ids
-                                    .iter()
-                                    .filter(|rid| allowed.contains(*rid))
-                                    .map(String::as_str)
-                                    .collect();
-                                if !promoted.is_empty() {
-                                    for h in &mut chain_history {
-                                        if promoted.contains(h.id.as_str()) {
-                                            h.prior_verdict = Some(pvs.clone());
-                                        }
-                                    }
-                                }
-                            }
                             step_prior_verdict = Some(pvs);
                         }
                     }
@@ -1346,11 +1329,20 @@ async fn persist_verdicts(
             }
             let flags_json = serde_json::to_string(&promo_flags).unwrap_or_else(|_| "[]".to_string());
             let cats_json = serde_json::to_string(&v.categories).unwrap_or_else(|_| "[]".to_string());
+            let base_reason = v.reason.as_deref().unwrap_or(&v.analysis);
+            let promo_reason = format!(
+                "Fragmen split-message yang terhubung dengan pesan {}: {base_reason}",
+                v.message_id
+            );
+            let promo_analysis = format!(
+                "Pesan ini ditandai bersama pesan {} sebagai bagian dari rangkaian split-message. Analisis pesan utama: {}",
+                v.message_id, v.analysis
+            );
             // A verdict that cannot be encrypted is not stored: writing it in the
             // clear would leak the very analysis the cipher protects.
             let (Ok(enc_analysis), Ok(enc_reason), Ok(enc_evidence), Ok(enc_chain)) = (
-                cipher.encrypt(&v.analysis),
-                cipher.encrypt_opt(v.reason.as_deref()),
+                cipher.encrypt(&promo_analysis),
+                cipher.encrypt(&promo_reason),
                 cipher.encrypt_string_vec(&v.evidence),
                 encrypt_reasoning_chain(cipher, &v.reasoning_chain),
             ) else {

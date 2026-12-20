@@ -250,6 +250,14 @@ pub async fn run_once(
         let bot_uid = discord.bot_user_id.read().await.map(|id| id.to_string());
 
         if is_nickname_only_violation(&emsg, &everdict) {
+            if everdict.confidence < cfg.auto_delete_min_confidence
+                || cfg.excluded_channel_ids.contains(&emsg.channel_id)
+                || cfg.auto_delete_excluded_channel_ids.contains(&emsg.channel_id)
+                || cfg.auto_delete_excluded_user_ids.contains(&emsg.user_id)
+            {
+                mark_enforcement_done(&msg_id).await;
+                continue;
+            }
             let outcome = try_reset_nickname(
                 cfg,
                 ai,
@@ -286,9 +294,17 @@ pub async fn run_once(
             continue;
         }
 
+        if deleted_at.is_some() {
+            mark_enforcement_done(&msg_id).await;
+            continue;
+        }
+
+        if !is_eligible_for_auto_delete(cfg, &emsg, &everdict) {
+            mark_enforcement_done(&msg_id).await;
+            continue;
+        }
+
         if is_name_implicated(&emsg, &everdict) {
-            // The outcome already carries failure (`NicknameOutcome::Failed`) and
-            // is recorded in the transition above, so there is no Result to log.
             try_reset_nickname(
                 cfg,
                 ai,
@@ -305,16 +321,6 @@ pub async fn run_once(
                 &audit,
             )
             .await;
-        }
-
-        if deleted_at.is_some() {
-            mark_enforcement_done(&msg_id).await;
-            continue;
-        }
-
-        if !is_eligible_for_auto_delete(cfg, &emsg, &everdict) {
-            mark_enforcement_done(&msg_id).await;
-            continue;
         }
 
         let target_ch = thread_id.as_deref().unwrap_or(&channel_id);
@@ -428,45 +434,54 @@ async fn try_reset_nickname(
         return NicknameOutcome::Failed { retryable: false };
     };
 
-    if let Err(err) = GuildId::new(gid)
-        .edit_member(http, UserId::new(uid), EditMember::new().nickname(""))
-        .await
-    {
-        let err_str = err.to_string();
-        tracing::warn!(%msg_id, %user_id, %err, "Failed to reset nickname");
-        record_moderation_action(
-            cipher,
-            msg_id,
-            user_id,
-            guild_id,
-            "reset_nickname",
-            reason,
-            "failed",
-            Some(&err_str),
-            audit,
-        )
-        .await;
-        return NicknameOutcome::Failed {
-            retryable: !is_permanent_permission_discord_error(&err_str),
+    let (fresh_nick, fresh_global, fresh_username, fresh_display) =
+        match GuildId::new(gid).member(http, UserId::new(uid)).await {
+            Ok(member) => (
+                member.nick.clone(),
+                member.user.global_name.clone(),
+                Some(member.user.name.clone()),
+                Some(member.display_name().to_string()),
+            ),
+            Err(_) => (
+                None,
+                emsg.metadata
+                    .as_ref()
+                    .and_then(|m| m.pointer("/author/globalName"))
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string),
+                username.map(ToString::to_string),
+                None,
+            ),
         };
-    }
 
-    let (fresh_global, fresh_username, fresh_display) = match GuildId::new(gid).member(http, UserId::new(uid)).await {
-        Ok(member) => (
-            member.user.global_name.clone(),
-            Some(member.user.name.clone()),
-            Some(member.display_name().to_string()),
-        ),
-        Err(_) => (
-            emsg.metadata
-                .as_ref()
-                .and_then(|m| m.pointer("/author/globalName"))
-                .and_then(Value::as_str)
-                .map(ToString::to_string),
-            username.map(ToString::to_string),
-            None,
-        ),
-    };
+    let mut applied_reset = false;
+    if fresh_nick.is_some() {
+        if let Err(err) = GuildId::new(gid)
+            .edit_member(http, UserId::new(uid), EditMember::new().nickname(""))
+            .await
+        {
+            let err_str = err.to_string();
+            let permanent = is_permanent_permission_discord_error(&err_str);
+            if permanent {
+                enforcer.nickname_cooldown.insert(cooldown_key, now_ms()).await;
+            }
+            tracing::warn!(%msg_id, %user_id, %err, "Failed to reset nickname");
+            record_moderation_action(
+                cipher,
+                msg_id,
+                user_id,
+                guild_id,
+                "reset_nickname",
+                reason,
+                "failed",
+                Some(&err_str),
+                audit,
+            )
+            .await;
+            return NicknameOutcome::Failed { retryable: !permanent };
+        }
+        applied_reset = true;
+    }
 
     let fallbacks = display_name_fallbacks(
         fresh_global.as_deref(),
@@ -479,22 +494,49 @@ async fn try_reset_nickname(
                 .complete_text(
                     USERNAME_SYSTEM_PROMPT,
                     &format!("Username: \"{candidate}\""),
-                    100,
+                    256,
                     Duration::from_secs(10),
                 )
                 .await
                 && parse_offensive_flag(&resp.text).unwrap_or(false)
             {
                 let random_nick = fallback_nickname();
-                let _ = GuildId::new(gid)
+                match GuildId::new(gid)
                     .edit_member(http, UserId::new(uid), EditMember::new().nickname(&random_nick))
-                    .await;
+                    .await
+                {
+                    Ok(_) => applied_reset = true,
+                    Err(err) => {
+                        let err_str = err.to_string();
+                        let permanent = is_permanent_permission_discord_error(&err_str);
+                        if permanent {
+                            enforcer.nickname_cooldown.insert(cooldown_key, now_ms()).await;
+                        }
+                        tracing::warn!(%msg_id, %user_id, %err, "Failed to set fallback nickname");
+                        record_moderation_action(
+                            cipher,
+                            msg_id,
+                            user_id,
+                            guild_id,
+                            "reset_nickname",
+                            reason,
+                            "failed",
+                            Some(&err_str),
+                            audit,
+                        )
+                        .await;
+                        return NicknameOutcome::Failed { retryable: !permanent };
+                    }
+                }
                 break;
             }
         }
     }
 
     enforcer.nickname_cooldown.insert(cooldown_key, now_ms()).await;
+    if !applied_reset {
+        return NicknameOutcome::Skipped;
+    }
     record_moderation_action(
         cipher,
         msg_id,

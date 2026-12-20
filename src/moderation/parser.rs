@@ -173,8 +173,8 @@ pub fn parse_batch_response(raw: &str, expected_ids: &[String]) -> ParseBatchRes
             _ => VerdictStatus::Error,
         };
 
-        let categories = extract_string_array(item.get("categories"));
-        let flags = extract_string_array(item.get("flags"));
+        let categories = normalize_categories(extract_string_array(item.get("categories")));
+        let flags = normalize_categories(extract_string_array(item.get("flags")));
         let effective = if !categories.is_empty() { &categories } else { &flags };
 
         let confidence = item
@@ -364,6 +364,49 @@ pub fn merge_analysis_results(messages: ParseBatchResult, nicknames: ParseBatchR
         batch_failed: messages.batch_failed || nicknames.batch_failed,
         batch_error: messages.batch_error.or(nicknames.batch_error),
     }
+}
+
+pub fn normalize_category(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    let canonical = match lower.as_str() {
+        "sikap & penghormatan" | "offensive_language" | "offensive" | "vulgar" | "profanity" | "kata kasar" => {
+            "profanity"
+        }
+        "konflik & provokasi" | "harrasment" | "harassment" | "hinaan" | "pelecehan" => "harassment",
+        "hate_speech" | "hatespeech" => "hate_speech",
+        "konten eksplisit, nsfw, kekerasan & sara" | "nsfw" | "konten_sensitif" => "nsfw",
+        "sara" => "sara",
+        "lgbt" => "lgbt",
+        "gore" => "gore",
+        "violence" | "ancaman kekerasan" => "violence",
+        "doxxing" => "doxxing",
+        "spam" | "spam, penipuan & judi online" => "spam",
+        "scam" => "scam",
+        "phishing" => "phishing",
+        "gambling" | "judi" => "gambling",
+        "offensive_nickname" | "offensive_username" => "offensive_nickname",
+        other => {
+            let slug = other.replace([' ', '-'], "_");
+            return Some(slug);
+        }
+    };
+    Some(canonical.to_string())
+}
+
+pub fn normalize_categories(raw: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in raw {
+        if let Some(norm) = normalize_category(&item)
+            && seen.insert(norm.clone())
+        {
+            out.push(norm);
+        }
+    }
+    out
 }
 
 fn extract_string_array(val: Option<&Value>) -> Vec<String> {

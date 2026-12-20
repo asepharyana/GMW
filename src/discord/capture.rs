@@ -239,7 +239,15 @@ pub async fn handle_message_update(
     let msg = match new_msg {
         Some(m) => m,
         None => {
-            if !should_capture_location(cfg, event.guild_id, &event.channel_id.to_string(), None) {
+            let raw_ch = event.channel_id.to_string();
+            if cfg.excluded_channel_ids.contains(&raw_ch) || cfg.excluded_thread_ids.contains(&raw_ch) {
+                return;
+            }
+            if !cfg.effective_monitor_guild_ids.is_empty()
+                && !event
+                    .guild_id
+                    .is_some_and(|gid| cfg.effective_monitor_guild_ids.contains(&gid.to_string()))
+            {
                 return;
             }
             match ctx.http.get_message(event.channel_id, event.id).await {
