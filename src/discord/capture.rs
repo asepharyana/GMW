@@ -451,9 +451,7 @@ pub async fn handle_message_update(
         .insert()
         .await
         {
-            Ok(res) if res.rows_affected() > 0 => {
-                new_uploads.push((att_id, filename, content_type, discord_url))
-            }
+            Ok(res) if res.rows_affected() > 0 => new_uploads.push((att_id, filename, content_type, discord_url)),
             Ok(_) => {}
             Err(err) => {
                 tracing::warn!(%msg_id, %att_id, %err, "Failed to store attachment added by edit");
