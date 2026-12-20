@@ -441,23 +441,22 @@ async fn try_reset_nickname(
         return NicknameOutcome::Failed { retryable: false };
     };
 
-    let (fresh_nick, fresh_global, fresh_username) =
-        match GuildId::new(gid).member(http, UserId::new(uid)).await {
-            Ok(member) => (
-                member.nick.clone(),
-                member.user.global_name.clone(),
-                Some(member.user.name.clone()),
-            ),
-            Err(_) => (
-                None,
-                emsg.metadata
-                    .as_ref()
-                    .and_then(|m| m.pointer("/author/globalName"))
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string),
-                username.map(ToString::to_string),
-            ),
-        };
+    let (fresh_nick, fresh_global, fresh_username) = match GuildId::new(gid).member(http, UserId::new(uid)).await {
+        Ok(member) => (
+            member.nick.clone(),
+            member.user.global_name.clone(),
+            Some(member.user.name.clone()),
+        ),
+        Err(_) => (
+            None,
+            emsg.metadata
+                .as_ref()
+                .and_then(|m| m.pointer("/author/globalName"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
+            username.map(ToString::to_string),
+        ),
+    };
 
     let mut applied_reset = false;
     if fresh_nick.is_some() {
