@@ -1,3 +1,10 @@
+## [1.26.6](https://github.com/MythEclipse/GMW/compare/v1.26.5...v1.26.6) (2026-12-20)
+
+
+### Bug Fixes
+
+* **frontend:** update realtime message cards incrementally ([#35](https://github.com/MythEclipse/GMW/issues/35)) ([9725750](https://github.com/MythEclipse/GMW/commit/9725750a54ab589732893c9016463ce966046c05))
+
 ## [1.26.5](https://github.com/MythEclipse/GMW/compare/v1.26.4...v1.26.5) (2026-12-20)
 
 
