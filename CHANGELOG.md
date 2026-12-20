@@ -1,3 +1,10 @@
+## [1.26.4](https://github.com/MythEclipse/GMW/compare/v1.26.3...v1.26.4) (2026-12-20)
+
+
+### Bug Fixes
+
+* **moderation:** allow light casual exclamations while keeping zero tolerance for sexual content ([fc3bce0](https://github.com/MythEclipse/GMW/commit/fc3bce04a3a7eeb86cd23e90f7665a45c610d511))
+
 ## [1.26.3](https://github.com/MythEclipse/GMW/compare/v1.26.2...v1.26.3) (2026-12-20)
 
 
