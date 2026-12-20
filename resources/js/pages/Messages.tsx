@@ -1,5 +1,4 @@
 import { Head, usePage } from '@inertiajs/react';
-import { useEchoPublic } from '@laravel/echo-react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ArrowDown, FileText, Hash, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
@@ -7,11 +6,15 @@ import { useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { type MessageExtrasData, MessageExtras } from '@/components/MessageExtras';
 import { EmptyState, ErrorBanner, PageHeading, PanelHeading, RecordAvatar, RefreshBanner } from '@/components/ui';
+import { fetchJson } from '@/lib/api';
+import { compareMessagesNewestFirst } from '@/lib/feed-merge';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
+import { messageMatchesFilters } from '@/lib/message-cards';
 import { contentText, readableText } from '@/lib/readable';
+import { useCoalescedLoader } from '@/lib/use-coalesced-loader';
 import { type CursorPage, useCursorFeed } from '@/lib/use-cursor-feed';
-import { useDebouncedCallback } from '@/lib/use-debounced-callback';
+import { useRealtimeCards } from '@/lib/use-realtime-cards';
 import { verdictBadge } from '@/lib/verdicts';
 
 interface MessageItem {
@@ -53,7 +56,7 @@ function filtersFromQuery(query: string): MessageFilters {
     return { channel: params.get('channelId') ?? '', search: (params.get('search') ?? '').trim() };
 }
 
-export default function Messages({ channels, messages }: MessagesProps) {
+export default function Messages({ channels: initialChannels, messages }: MessagesProps) {
     const { t, tn } = useI18n();
     const { formatNumber, formatDateTime } = useFormatters();
     const { url } = usePage();
@@ -61,6 +64,10 @@ export default function Messages({ channels, messages }: MessagesProps) {
     const initialFilters = filtersFromQuery(urlQuery);
     const [channelId, setChannelId] = useState(initialFilters.channel);
     const [search, setSearch] = useState(initialFilters.search);
+    const [channels, setChannels] = useState(initialChannels);
+    const [cardError, setCardError] = useState('');
+    const [channelsError, setChannelsError] = useState('');
+    const [revisions, setRevisions] = useState<Record<string, number>>({});
     const previousQuery = useRef<string | null>(null);
     const pageRef = useRef<HTMLDivElement>(null);
     const messageSnapshots = useRef(new Map<string, string>());
@@ -70,6 +77,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
         initialCursor: messages.nextCursor,
         initialFilter: initialFilters,
         keyOf: (item) => item.id,
+        compare: compareMessagesNewestFirst,
         errorMessage: t('messages.loadFailed'),
         load: async (filters, cursor, signal) => {
             const params = new URLSearchParams();
@@ -79,6 +87,40 @@ export default function Messages({ channels, messages }: MessagesProps) {
             const response = await fetch(`/api/v1/messages?${params}`, { signal });
             if (!response.ok) throw new Error(t('messages.loadFailed'));
             return (await response.json()) as MessagePage;
+        },
+    });
+
+    const channelsLoader = useCoalescedLoader(async (signal) => {
+        try {
+            const next = await fetchJson<MessagesProps['channels']>('/api/v1/messages/channels', signal);
+            if (signal.aborted) return;
+            setChannels(next);
+            setChannelsError('');
+        } catch {
+            if (!signal.aborted) setChannelsError(t('common.realtimeFailed'));
+        }
+    }, 300);
+
+    const bumpRevision = (id: string) => setRevisions((previous) => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }));
+
+    const cardSync = useRealtimeCards({
+        errorMessage: t('common.realtimeFailed'),
+        onError: setCardError,
+        onRecover: () => setCardError(''),
+        onEvent: (kind) => {
+            if (kind === 'created' || kind === 'updated' || kind === 'deleted') channelsLoader.schedule();
+        },
+        onDeleted: (id, deletedAt) => {
+            feed.updateItem(id, (item) => ({ ...item, deleted_at: deletedAt }));
+            bumpRevision(id);
+        },
+        onCard: (id, card) => {
+            if (!card || !messageMatchesFilters(card, feed.appliedFilter)) {
+                feed.removeItem(id);
+                return;
+            }
+            feed.upsertItem(card);
+            bumpRevision(id);
         },
     });
 
@@ -100,6 +142,10 @@ export default function Messages({ channels, messages }: MessagesProps) {
                     item.deleted_at,
                     item.ai_status,
                     item.verdict_status,
+                    item.verdict_action,
+                    item.verdict_reason,
+                    item.verdict_confidence,
+                    item.verdict_categories?.join(','),
                 ].join('|');
                 const previous = messageSnapshots.current.get(id);
                 if (previous === undefined) fresh.push(row);
@@ -153,12 +199,6 @@ export default function Messages({ channels, messages }: MessagesProps) {
         reloadRef.current(filters);
     }, [urlQuery]);
 
-    const scheduleRefresh = useDebouncedCallback(feed.refreshFromEvent);
-    useEchoPublic('gmw', 'message_created', scheduleRefresh);
-    useEchoPublic('gmw', 'message_updated', scheduleRefresh);
-    useEchoPublic('gmw', 'message_deleted', scheduleRefresh);
-    useEchoPublic('gmw', 'message_analyzed', scheduleRefresh);
-
     const filtered = Boolean(feed.appliedFilter.channel || feed.appliedFilter.search);
     const selectedFiltersDiffer =
         channelId !== feed.appliedFilter.channel || search.trim() !== feed.appliedFilter.search;
@@ -184,7 +224,10 @@ export default function Messages({ channels, messages }: MessagesProps) {
                             type="button"
                             className="button button-quiet"
                             disabled={feed.loading}
-                            onClick={() => feed.reload(feed.appliedFilter)}
+                            onClick={() => {
+                                feed.reload(feed.appliedFilter);
+                                channelsLoader.runNow();
+                            }}
                         >
                             <RefreshCw size={15} className={feed.loading ? 'animate-spin' : ''} />
                             {t('common.refresh')}
@@ -287,6 +330,19 @@ export default function Messages({ channels, messages }: MessagesProps) {
                             onRefresh={() => feed.reload(feed.appliedFilter)}
                         />
                     )}
+                    {(cardError || channelsError) && (
+                        <ErrorBanner
+                            message={cardError || channelsError}
+                            retryLabel={t('common.retry')}
+                            disabled={false}
+                            onRetry={() => {
+                                setCardError('');
+                                setChannelsError('');
+                                cardSync.retry();
+                                channelsLoader.runNow();
+                            }}
+                        />
+                    )}
                     {feed.error && (
                         <ErrorBanner
                             message={`${feed.error}${selectedFiltersDiffer ? t('messages.staleResults') : ''}`}
@@ -366,6 +422,7 @@ export default function Messages({ channels, messages }: MessagesProps) {
                                             categories={message.verdict_categories}
                                             action={message.verdict_action}
                                             aiStatus={message.ai_status}
+                                            refreshKey={revisions[message.id] ?? 0}
                                         />
                                     </div>
                                 </article>

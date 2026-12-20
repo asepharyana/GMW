@@ -402,6 +402,76 @@ pub async fn list(
     Ok(Json(query_messages(&cfg, &cipher, &q).await?))
 }
 
+pub async fn card(
+    cfg: Inject<GmwConfig>,
+    cipher: Inject<DataCipher>,
+    Params(id): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    let row = db::query!(
+        "SELECT m.id, m.guild_id, m.channel_id, m.thread_id, m.user_id, m.username,
+                m.content, m.edited_content, m.created_at, m.edited_at, m.deleted_at,
+                m.ai_status, m.metadata,
+                v.status AS verdict_status, v.reason AS verdict_reason,
+                v.analysis AS verdict_analysis, v.action AS verdict_action,
+                v.confidence AS verdict_confidence,
+                to_json(v.categories)::text AS verdict_categories_json,
+                v.created_at AS verdict_created_at
+         FROM messages m
+         LEFT JOIN verdicts v ON v.message_id = m.id
+         WHERE m.id = {id}
+           AND m.ai_status <> 'skipped'"
+    )
+    .select_one()
+    .await?
+    .or_abort(404)?;
+
+    let channel_id = row.try_get::<String>("channel_id").unwrap_or_default();
+    let thread_id = row.try_get::<Option<String>>("thread_id").ok().flatten();
+    if cfg.excluded_channel_ids.contains(&channel_id)
+        || thread_id
+            .as_ref()
+            .is_some_and(|thread| cfg.excluded_thread_ids.contains(thread))
+    {
+        return Err(laravel::abort(404));
+    }
+
+    let cats: Vec<String> = row
+        .try_get::<Option<String>>("verdict_categories_json")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let mut extras = extras_from_metadata_column(&row.try_get::<Option<String>>("metadata").ok().flatten());
+    let mut wrapped = vec![json!({ "id": id, "extras": extras.clone() })];
+    apply_stored_attachments(&mut wrapped).await;
+    if let Some(merged) = wrapped.first_mut().and_then(|item| item.get_mut("extras")) {
+        extras = merged.take();
+    }
+
+    Ok(Json(json!({
+        "id": row.try_get::<String>("id").unwrap_or_default(),
+        "guild_id": row.try_get::<String>("guild_id").unwrap_or_default(),
+        "channel_id": channel_id,
+        "thread_id": thread_id,
+        "user_id": row.try_get::<String>("user_id").unwrap_or_default(),
+        "username": row.try_get::<String>("username").unwrap_or_default(),
+        "content": cipher.decrypt(&row.try_get::<String>("content").unwrap_or_default()),
+        "edited_content": cipher.decrypt_opt(row.try_get("edited_content").ok().flatten()),
+        "created_at": row.try_get::<i64>("created_at").unwrap_or(0),
+        "edited_at": row.try_get::<Option<i64>>("edited_at").ok().flatten(),
+        "deleted_at": row.try_get::<Option<i64>>("deleted_at").ok().flatten(),
+        "ai_status": row.try_get::<String>("ai_status").unwrap_or_default(),
+        "verdict_status": row.try_get::<Option<String>>("verdict_status").ok().flatten(),
+        "verdict_reason": cipher.decrypt_opt(row.try_get("verdict_reason").ok().flatten()),
+        "verdict_analysis": cipher.decrypt_opt(row.try_get("verdict_analysis").ok().flatten()),
+        "verdict_confidence": row.try_get::<Option<f64>>("verdict_confidence").ok().flatten(),
+        "verdict_action": row.try_get::<Option<String>>("verdict_action").ok().flatten(),
+        "verdict_categories": cats,
+        "verdict_created_at": row.try_get::<Option<i64>>("verdict_created_at").ok().flatten(),
+        "extras": extras,
+    })))
+}
+
 pub async fn show(
     cfg: Inject<GmwConfig>,
     cipher: Inject<DataCipher>,

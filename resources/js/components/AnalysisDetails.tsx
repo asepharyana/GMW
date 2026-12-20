@@ -1,5 +1,4 @@
 import { ChevronDown, FileSearch, RefreshCw } from 'lucide-react';
-import { useEchoPublic } from '@laravel/echo-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useFormatters } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
@@ -16,6 +15,8 @@ interface AnalysisSummaryProps {
     categories?: string[];
     action?: string | null;
     aiStatus?: string | null;
+    /** Bumped by the owning page when a realtime event touched this message. */
+    refreshKey?: number;
 }
 
 interface Attempt {
@@ -126,6 +127,7 @@ export function AnalysisSummary({
     categories = [],
     action,
     aiStatus,
+    refreshKey = 0,
 }: AnalysisSummaryProps) {
     const { t } = useI18n();
     const { formatDateTime, formatNumber } = useFormatters();
@@ -162,24 +164,12 @@ export function AnalysisSummary({
     }
 
     // An open receipt follows the refreshed record; closed receipts never fetch in the background.
+    // The page bumps `refreshKey` for the affected message instead of every row
+    // subscribing to the realtime channel itself.
     // biome-ignore lint/correctness/useExhaustiveDependencies: the props are the refresh trigger, not values read here.
     useEffect(() => {
-        setDetails(null);
         if (expandedRef.current) void loadDetails();
-    }, [messageId, status, reason, analysis, confidence, action, aiStatus]);
-
-    useEchoPublic<{ message_id: string | null }>('gmw', 'moderation_action', (event) => {
-        if (expandedRef.current && event.message_id === messageId) void loadDetails();
-    });
-    useEchoPublic<{ message_id: string }>('gmw', 'message_analyzed', (event) => {
-        if (expandedRef.current && event.message_id === messageId) void loadDetails();
-    });
-    useEchoPublic<{ id: string }>('gmw', 'message_updated', (event) => {
-        if (expandedRef.current && event.id === messageId) void loadDetails();
-    });
-    useEchoPublic<{ id: string }>('gmw', 'message_deleted', (event) => {
-        if (expandedRef.current && event.id === messageId) void loadDetails();
-    });
+    }, [messageId, status, reason, analysis, confidence, action, aiStatus, refreshKey]);
 
     const currentStatus = details ? details.verdict_status : status;
     const currentAiStatus = details ? details.ai_status : aiStatus;

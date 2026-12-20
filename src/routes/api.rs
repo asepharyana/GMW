@@ -19,6 +19,7 @@ pub fn routes(route: &mut Router) {
     route.get("/v1/messages/guilds", messages::guilds);
     route.get("/v1/messages/channels", messages::channels);
     route.get("/v1/messages", messages::list);
+    route.get("/v1/messages/{id}/card", messages::card);
     route.get("/v1/messages/{id}", messages::show);
 
     // Moderation

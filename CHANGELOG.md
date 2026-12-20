@@ -11,6 +11,7 @@
 ### Bug Fixes
 
 * **moderation:** harden analysis, enforcement, and capture pipeline
+* **frontend:** update realtime message cards incrementally instead of reloading whole pages
 
 ## [1.26.4](https://github.com/MythEclipse/GMW/compare/v1.26.3...v1.26.4) (2026-12-20)
 

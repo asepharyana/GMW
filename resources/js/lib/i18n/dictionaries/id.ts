@@ -31,6 +31,7 @@ export const id = {
     'common.encryptedText': 'Teks tersimpan terenkripsi dan tidak dapat ditampilkan di sini.',
     'common.themeLight': 'Ganti ke tema terang',
     'common.themeDark': 'Ganti ke tema gelap',
+    'common.realtimeFailed': 'Pembaruan real-time gagal. Coba lagi.',
 
     'nav.dashboard.label': 'Ringkasan',
     'nav.dashboard.description': 'Komunitas dalam satu pandang',

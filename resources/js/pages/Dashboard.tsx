@@ -1,6 +1,5 @@
 // HERO: the fourteen-day signal plot pairs actual message volume with a quiet verdict ring.
-import { Head, Link, router } from '@inertiajs/react';
-import { useEchoPublic } from '@laravel/echo-react';
+import { Head, Link } from '@inertiajs/react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -8,10 +7,12 @@ import { ArrowRight, Gauge, Hash, RefreshCw, ShieldCheck, Trash2, Users } from '
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading } from '@/components/ui';
+import { fetchJson } from '@/lib/api';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
 import { contentText, readableText } from '@/lib/readable';
-import { useDebouncedCallback } from '@/lib/use-debounced-callback';
+import { useMessageEvents } from '@/lib/realtime-events';
+import { useCoalescedLoader } from '@/lib/use-coalesced-loader';
 import { dashboardStatusBadge } from '@/lib/verdicts';
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
@@ -62,9 +63,18 @@ function niceAxisTop(max: number): number {
     return roundedStep * 4;
 }
 
-export default function Dashboard({ stats, activity, leaderboards }: DashboardProps) {
+export default function Dashboard({
+    stats: initialStats,
+    activity: initialActivity,
+    leaderboards: initialLeaderboards,
+}: DashboardProps) {
     const { t, tn } = useI18n();
     const { formatNumber, formatDateTime, formatDay } = useFormatters();
+    const [stats, setStats] = useState(initialStats);
+    const [activity, setActivity] = useState(initialActivity);
+    const [leaderboards, setLeaderboards] = useState(initialLeaderboards);
+    const [overviewError, setOverviewError] = useState('');
+    const [decisionRevisions, setDecisionRevisions] = useState<Record<string, number>>({});
     const [hovered, setHovered] = useState<string | null>(null);
     const [recentDecisions, setRecentDecisions] = useState<RecentDecision[] | null>(null);
     const [decisionsLoading, setDecisionsLoading] = useState(true);
@@ -532,18 +542,45 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
         };
     }, [t]);
 
-    // One coalesced reload for a burst of realtime events; `refreshDecisions`
-    // additionally refetches the recent-decision strip.
-    const reloadDashboard = useDebouncedCallback(() => router.reload({ only: ['stats', 'activity', 'leaderboards'] }));
-    const reloadDashboardAndDecisions = useDebouncedCallback(() => {
-        router.reload({ only: ['stats', 'activity', 'leaderboards'] });
-        refreshDecisionsRef.current();
-    });
+    // Targeted JSON refreshes instead of an Inertia partial reload, so the page
+    // shell and its animations stay untouched while the readouts update.
+    const overviewLoader = useCoalescedLoader(async (signal) => {
+        try {
+            const [nextStats, nextActivity, nextLeaderboards] = await Promise.all([
+                fetchJson<DashboardProps['stats']>('/api/v1/dashboard/stats', signal),
+                fetchJson<DashboardProps['activity']>('/api/v1/dashboard/activity?days=14', signal),
+                fetchJson<DashboardProps['leaderboards']>('/api/v1/dashboard/leaderboards?limit=10', signal),
+            ]);
+            if (signal.aborted) return;
+            setStats(nextStats);
+            setActivity(nextActivity);
+            setLeaderboards(nextLeaderboards);
+            setOverviewError('');
+        } catch {
+            if (!signal.aborted) setOverviewError(t('common.realtimeFailed'));
+        }
+    }, 250);
 
-    useEchoPublic('gmw', 'message_analyzed', reloadDashboardAndDecisions);
-    useEchoPublic('gmw', 'message_created', reloadDashboard);
-    useEchoPublic('gmw', 'message_deleted', reloadDashboard);
-    useEchoPublic('gmw', 'moderation_action', reloadDashboardAndDecisions);
+    const bumpDecisionRevision = (id: string | null) => {
+        if (!id) return;
+        setDecisionRevisions((previous) => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }));
+    };
+
+    useMessageEvents({
+        onCreated: () => overviewLoader.schedule(),
+        onUpdated: () => overviewLoader.schedule(),
+        onDeleted: () => overviewLoader.schedule(),
+        onAnalyzed: (event) => {
+            overviewLoader.schedule();
+            bumpDecisionRevision(event.message_id);
+            refreshDecisionsRef.current();
+        },
+        onAction: (event) => {
+            overviewLoader.schedule();
+            bumpDecisionRevision(event.message_id);
+            refreshDecisionsRef.current();
+        },
+    });
 
     return (
         <>
@@ -562,6 +599,17 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                         </>
                     }
                 />
+                {overviewError && (
+                    <ErrorBanner
+                        message={overviewError}
+                        retryLabel={t('common.retry')}
+                        disabled={false}
+                        onRetry={() => {
+                            setOverviewError('');
+                            overviewLoader.runNow();
+                        }}
+                    />
+                )}
 
                 <section className="hero-readout" aria-label={t('dashboard.statMessages')}>
                     <div className="hero-main">
@@ -870,6 +918,7 @@ export default function Dashboard({ stats, activity, leaderboards }: DashboardPr
                                         categories={decision.categories}
                                         action={decision.action}
                                         aiStatus={decision.ai_status}
+                                        refreshKey={decisionRevisions[decision.message_id] ?? 0}
                                     />
                                 </article>
                             );

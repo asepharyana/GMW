@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { upsertSorted } from '@/lib/feed-merge';
 
 /** The shape every cursor-paginated list endpoint returns. */
 export interface CursorPage<T> {
@@ -14,6 +15,8 @@ interface CursorFeedOptions<T, F, P extends CursorPage<T>> {
     initialFilter: F;
     /** A stable identity for a row, used to merge pages without duplicates. */
     keyOf: (item: T) => string;
+    /** Ordering used when a realtime card is inserted into the list. */
+    compare?: (a: T, b: T) => number;
     /** Fetch one page. `cursor` is undefined for the first page of a filter. */
     load: (filter: F, cursor: string | undefined, signal: AbortSignal) => Promise<P>;
     /** Shown when the request fails for a reason other than abort. */
@@ -27,14 +30,18 @@ export interface CursorFeed<T, F, P extends CursorPage<T>> {
     lastPage: P | null;
     loading: boolean;
     error: string;
-    /** A realtime event arrived while the reader was paging; offer a reload instead of moving them. */
+    /** A new card arrived while the reader was paging; offer a reload instead of moving them. */
     refreshAvailable: boolean;
     /** The filter the rows on screen were loaded with. */
     appliedFilter: F;
     reload: (filter: F) => void;
     loadMore: () => void;
-    /** Reload only when the reader is at the top; otherwise raise `refreshAvailable`. */
-    refreshFromEvent: () => void;
+    /** Insert or replace one realtime card without refetching the list. */
+    upsertItem: (item: T) => void;
+    /** Patch one existing card in place. */
+    updateItem: (key: string, updater: (item: T) => T) => void;
+    /** Drop one card, e.g. when it became skipped or no longer matches the filter. */
+    removeItem: (key: string) => void;
     retryFailed: () => void;
 }
 
@@ -52,6 +59,7 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
     initialCursor,
     initialFilter,
     keyOf,
+    compare,
     load,
     errorMessage,
 }: CursorFeedOptions<T, F, P>): CursorFeed<T, F, P> {
@@ -72,6 +80,12 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
     const failedRequest = useRef<{ filter: F; cursor?: string } | null>(null);
     const loadRef = useRef(load);
     loadRef.current = load;
+    const keyOfRef = useRef(keyOf);
+    keyOfRef.current = keyOf;
+    const compareRef = useRef(compare);
+    compareRef.current = compare;
+    const itemsRef = useRef(items);
+    itemsRef.current = items;
 
     useEffect(() => () => requestRef.current?.abort(), []);
 
@@ -92,7 +106,11 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
                 if (number !== requestNumber.current) return;
                 setItems((previous) =>
                     cursor
-                        ? [...new Map([...previous, ...page.items].map((item) => [keyOf(item), item])).values()]
+                        ? [
+                              ...new Map(
+                                  [...previous, ...page.items].map((item) => [keyOfRef.current(item), item]),
+                              ).values(),
+                          ]
                         : page.items,
                 );
                 setNextCursor(page.nextCursor);
@@ -112,7 +130,7 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
                 }
             }
         },
-        [keyOf, errorMessage],
+        [errorMessage],
     );
 
     const reload = useCallback(
@@ -128,13 +146,23 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
         void request(displayedFilterRef.current, nextCursor);
     }, [nextCursor, request]);
 
-    const refreshFromEvent = useCallback(() => {
-        if (hasOlderPages.current || requestPending.current || failedRequest.current) {
+    const upsertItem = useCallback((item: T) => {
+        const key = keyOfRef.current(item);
+        const exists = itemsRef.current.some((existing) => keyOfRef.current(existing) === key);
+        if (!exists && hasOlderPages.current) {
             setRefreshAvailable(true);
             return;
         }
-        void request(filterRef.current);
-    }, [request]);
+        setItems((previous) => upsertSorted(previous, item, keyOfRef.current, compareRef.current ?? (() => 0)));
+    }, []);
+
+    const updateItem = useCallback((key: string, updater: (item: T) => T) => {
+        setItems((previous) => previous.map((item) => (keyOfRef.current(item) === key ? updater(item) : item)));
+    }, []);
+
+    const removeItem = useCallback((key: string) => {
+        setItems((previous) => previous.filter((item) => keyOfRef.current(item) !== key));
+    }, []);
 
     const retryFailed = useCallback(() => {
         const failed = failedRequest.current;
@@ -151,7 +179,9 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
         appliedFilter,
         reload,
         loadMore,
-        refreshFromEvent,
+        upsertItem,
+        updateItem,
+        removeItem,
         retryFailed,
     };
 }

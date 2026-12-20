@@ -1,5 +1,4 @@
-import { Head, router } from '@inertiajs/react';
-import { useEchoPublic } from '@laravel/echo-react';
+import { Head } from '@inertiajs/react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -27,11 +26,14 @@ import {
     RefreshBanner,
     StatCard,
 } from '@/components/ui';
+import { fetchJson } from '@/lib/api';
+import { compareVerdictsNewestFirst } from '@/lib/feed-merge';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
 import { contentText, isUnreadable, readableText } from '@/lib/readable';
+import { useCoalescedLoader } from '@/lib/use-coalesced-loader';
 import { type CursorPage, useCursorFeed } from '@/lib/use-cursor-feed';
-import { useDebouncedCallback } from '@/lib/use-debounced-callback';
+import { useRealtimeCards } from '@/lib/use-realtime-cards';
 import { actionLabel, actionStatusBadge, verdictBadge } from '@/lib/verdicts';
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
@@ -70,9 +72,23 @@ interface ModerationProps {
     actions: { items: ActionItem[] };
 }
 
-export default function Moderation({ stats, queue, coverage, verdicts, actions }: ModerationProps) {
+export default function Moderation({
+    stats: initialStats,
+    queue: initialQueue,
+    coverage: initialCoverage,
+    verdicts,
+    actions: initialActions,
+}: ModerationProps) {
     const { t, tn } = useI18n();
     const { formatNumber, formatDateTime } = useFormatters();
+    const [stats, setStats] = useState(initialStats);
+    const [queue, setQueue] = useState(initialQueue);
+    const [coverage, setCoverage] = useState(initialCoverage);
+    const [actions, setActions] = useState(initialActions);
+    const [cardError, setCardError] = useState('');
+    const [summaryError, setSummaryError] = useState('');
+    const [actionsError, setActionsError] = useState('');
+    const [revisions, setRevisions] = useState<Record<string, number>>({});
     const [statusFilter, setStatusFilter] = useState('');
     const statusRef = useRef('');
     const pageRef = useRef<HTMLDivElement>(null);
@@ -86,6 +102,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
         initialCursor: verdicts.nextCursor,
         initialFilter: '',
         keyOf: (item) => item.message_id,
+        compare: compareVerdictsNewestFirst,
         errorMessage: t('moderation.loadFailed'),
         load: async (status, cursor, signal) => {
             const params = new URLSearchParams();
@@ -94,6 +111,73 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
             const response = await fetch(`/api/v1/moderation/verdicts?${params}`, { signal });
             if (!response.ok) throw new Error(t('moderation.loadFailed'));
             return (await response.json()) as CursorPage<VerdictItem>;
+        },
+    });
+
+    const summaryLoader = useCoalescedLoader(async (signal) => {
+        try {
+            const [nextStats, nextQueue, nextCoverage] = await Promise.all([
+                fetchJson<ModerationProps['stats']>('/api/v1/moderation/stats', signal),
+                fetchJson<ModerationProps['queue']>('/api/v1/moderation/queue', signal),
+                fetchJson<ModerationProps['coverage']>('/api/v1/moderation/coverage?days=7', signal),
+            ]);
+            if (signal.aborted) return;
+            setStats(nextStats);
+            setQueue(nextQueue);
+            setCoverage(nextCoverage);
+            setSummaryError('');
+        } catch {
+            if (!signal.aborted) setSummaryError(t('common.realtimeFailed'));
+        }
+    }, 250);
+
+    const actionsLoader = useCoalescedLoader(async (signal) => {
+        try {
+            const next = await fetchJson<{ items: ActionItem[] }>('/api/v1/moderation/actions?limit=25', signal);
+            if (signal.aborted) return;
+            setActions(next);
+            setActionsError('');
+        } catch {
+            if (!signal.aborted) setActionsError(t('common.realtimeFailed'));
+        }
+    }, 250);
+
+    const bumpRevision = (id: string) => setRevisions((previous) => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }));
+
+    const cardSync = useRealtimeCards({
+        errorMessage: t('common.realtimeFailed'),
+        onError: setCardError,
+        onRecover: () => setCardError(''),
+        onEvent: (kind) => {
+            if (kind === 'action') actionsLoader.schedule();
+            else summaryLoader.schedule();
+        },
+        onDeleted: (id) => bumpRevision(id),
+        onCard: (id, card) => {
+            if (!card || !card.verdict_status) {
+                feed.removeItem(id);
+                return;
+            }
+            const item: VerdictItem = {
+                message_id: card.id,
+                status: card.verdict_status,
+                ai_status: card.ai_status,
+                reason: card.verdict_reason,
+                analysis: card.verdict_analysis,
+                confidence: card.verdict_confidence,
+                action: card.verdict_action,
+                categories: card.verdict_categories,
+                created_at: card.verdict_created_at ?? card.created_at,
+                username: card.username,
+                content: card.content,
+                extras: card.extras,
+            };
+            if (feed.appliedFilter && item.status !== feed.appliedFilter) {
+                feed.removeItem(id);
+                return;
+            }
+            feed.upsertItem(item);
+            bumpRevision(id);
         },
     });
 
@@ -109,7 +193,15 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                 const id = row.dataset.motionKey;
                 const item = id ? verdictById.get(id) : undefined;
                 if (!id || !item) return;
-                const signature = [item.status, item.ai_status, item.action, item.reason].join('|');
+                const signature = [
+                    item.status,
+                    item.ai_status,
+                    item.action,
+                    item.reason,
+                    item.analysis,
+                    item.confidence,
+                    item.categories.join(','),
+                ].join('|');
                 const previous = verdictSnapshots.current.get(id);
                 if (previous === undefined) newRows.push(row);
                 else if (previous !== signature) changedRows.push(row);
@@ -157,22 +249,10 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
     );
 
     function refreshAll() {
-        router.reload({ only: ['stats', 'queue', 'coverage', 'actions'] });
+        summaryLoader.runNow();
+        actionsLoader.runNow();
         feed.reload(statusRef.current);
     }
-
-    // Coalesce a burst of realtime events into one reload plus one refetch.
-    const reloadModeration = useDebouncedCallback(() => {
-        router.reload({ only: ['stats', 'queue', 'coverage', 'actions'] });
-        feed.refreshFromEvent();
-    });
-    const reloadModerationStats = useDebouncedCallback(() => {
-        router.reload({ only: ['stats', 'queue', 'coverage'] });
-        feed.refreshFromEvent();
-    });
-
-    useEchoPublic('gmw', 'moderation_action', reloadModeration);
-    useEchoPublic('gmw', 'message_analyzed', reloadModerationStats);
 
     const stations = [
         {
@@ -433,6 +513,21 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                 onRefresh={() => feed.reload(feed.appliedFilter)}
                             />
                         )}
+                        {(cardError || summaryError || actionsError) && (
+                            <ErrorBanner
+                                message={cardError || summaryError || actionsError}
+                                retryLabel={t('common.retry')}
+                                disabled={false}
+                                onRetry={() => {
+                                    setCardError('');
+                                    setSummaryError('');
+                                    setActionsError('');
+                                    cardSync.retry();
+                                    summaryLoader.runNow();
+                                    actionsLoader.runNow();
+                                }}
+                            />
+                        )}
                         {feed.error && (
                             <ErrorBanner
                                 message={`${feed.error}${
@@ -513,6 +608,7 @@ export default function Moderation({ stats, queue, coverage, verdicts, actions }
                                                 confidence={verdict.confidence}
                                                 categories={verdict.categories}
                                                 action={verdict.action}
+                                                refreshKey={revisions[verdict.message_id] ?? 0}
                                             />
                                         </div>
                                     </article>
