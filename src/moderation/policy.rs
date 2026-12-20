@@ -1,4 +1,6 @@
-pub const POLICY_VERSION: &str = "v2.11-rust";
+pub const POLICY_VERSION: &str = "v2.12-rust";
+/// Split-message sequences are built from messages no more than this far apart.
+pub const SPLIT_MESSAGE_WINDOW_MS: i64 = 30_000;
 
 pub const MODERATION_SYSTEM_PROMPT: &str = r#"Kamu adalah moderator AI untuk server Discord komunitas developer & teknologi berbahasa Indonesia & Inggris.
 Nilai setiap pesan berdasarkan **makna, niat, konteks percakapan, dan bukti yang tersedia** — bukan berdasarkan pencocokan kata tertentu secara kaku.
@@ -26,7 +28,7 @@ PRINSIP BUKTI MEDIA & ANTI-HALUSINASI:
 
 Input user berupa JSON dengan 3 bagian:
 1. `conversation_history`: rangkaian kronologis (lama ke baru) pesan sebelumnya dari semua user di channel/thread yang sama sebagai konteks berantai saja (dapat menyertakan `reply_to`, `reply_excerpt`, `is_reply_context`, petunjuk media/embed `cues`, dan `prior_verdict` khusus untuk pesan sebelumnya yang diputuskan `deleted`). Jangan kembalikan entri verdict untuk ID yang hanya ada di `conversation_history`.
-2. `multi_message_sequences`: rangkaian pesan pendek berturut-turut dari `author_id` yang sama dalam 120 detik, berisi `joined_compact` (digabung tanpa spasi) dan `joined_spaced` (digabung dengan spasi).
+2. `multi_message_sequences`: rangkaian pesan pendek berturut-turut dari `author_id` yang sama dalam 30 detik, berisi `joined_compact` (digabung tanpa spasi) dan `joined_spaced` (digabung dengan spasi).
 3. `messages`: daftar pesan aktif yang wajib dinilai satu per satu. Setiap item membawa:
    - `details.links`: seluruh URL pada teks, embed, dan tombol.
    - `fetched_links`: hasil pengambilan langsung isi tautan (`url`, `final_url`, `status`, `fetch_status`, `content_type`, `title`, `site_name`, `description`, `text_excerpt`, `has_password_form`, `note`). Gunakan ini untuk memahami makna dan tujuan asli halaman sebelum menilai.
@@ -90,7 +92,9 @@ mod tests {
 
     #[test]
     fn policy_prompts_are_semantic_without_hardcoded_examples() {
-        assert_eq!(POLICY_VERSION, "v2.11-rust");
+        assert_eq!(POLICY_VERSION, "v2.12-rust");
+        assert!(MODERATION_SYSTEM_PROMPT.contains("dalam 30 detik"));
+        assert_eq!(SPLIT_MESSAGE_WINDOW_MS, 30_000);
         assert!(MODERATION_SYSTEM_PROMPT.contains("Toleransi Nol untuk Seksual"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("slang santai ringan"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("minimal 3 kali dalam rentang waktu 1 menit"));

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -340,6 +341,7 @@ pub async fn handle_message_update(
     };
 
     if !old_content.is_empty()
+        && old_content != new_content
         && let Err(err) = db::query!(
             "INSERT INTO message_edits (message_id, old_content, edited_at)
              VALUES ({msg_id}, {enc_old_content}, {edited_at})"
@@ -376,6 +378,109 @@ pub async fn handle_message_update(
     {
         tracing::error!(%msg_id, %err, "Failed to update edited message");
         return;
+    }
+
+    // Sync the attachment table with the edited message: drop attachments that
+    // were removed (otherwise the worker keeps analysing a picture that is no
+    // longer on the message) and insert newly added ones with an upload job.
+    let guild_id = msg.guild_id.map(|g| g.to_string()).unwrap_or_default();
+    let user_id = msg.author.id.to_string();
+    let existing_att_rows = match db::query!("SELECT id FROM attachments WHERE message_id = {msg_id}")
+        .select()
+        .await
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(%msg_id, %err, "Failed to load attachments for edited message");
+            Vec::new()
+        }
+    };
+    let existing_att_ids: HashSet<String> = existing_att_rows
+        .into_iter()
+        .filter_map(|r| r.try_get::<String>("id").ok())
+        .collect();
+    let new_attachments: Vec<(String, String, i32, String, String)> = msg
+        .attachments
+        .iter()
+        .map(|a| {
+            (
+                a.id.to_string(),
+                a.filename.clone(),
+                a.size as i32,
+                a.content_type
+                    .clone()
+                    .unwrap_or_else(|| "application/octet-stream".to_string()),
+                a.url.clone(),
+            )
+        })
+        .collect();
+    let desired_ids: HashSet<&str> = new_attachments.iter().map(|(id, ..)| id.as_str()).collect();
+    let removed: Vec<String> = existing_att_ids
+        .iter()
+        .filter(|id| !desired_ids.contains(id.as_str()))
+        .cloned()
+        .collect();
+    if !removed.is_empty() {
+        let removed_json = serde_json::to_string(&removed).unwrap_or_else(|_| "[]".to_string());
+        if let Err(err) = db::query!(
+            "DELETE FROM attachments
+             WHERE message_id = {msg_id}
+               AND id IN (SELECT jsonb_array_elements_text({removed_json}::jsonb))"
+        )
+        .delete()
+        .await
+        {
+            tracing::warn!(%msg_id, %err, "Failed to remove attachments dropped by edit");
+        }
+    }
+    let mut new_uploads = Vec::new();
+    let att_created_at = now_ms();
+    for (att_id, filename, size, content_type, discord_url) in new_attachments {
+        if existing_att_ids.contains(&att_id) {
+            continue;
+        }
+        match db::query!(
+            "INSERT INTO attachments (
+                id, message_id, guild_id, channel_id, thread_id, user_id,
+                filename, size, type, discord_url, upload_status, created_at
+             ) VALUES (
+                {att_id}, {msg_id}, {guild_id}, {loc.channel_id}, {loc.thread_id}, {user_id},
+                {filename}, {size}, {content_type}, {discord_url}, 'pending', {att_created_at}
+             ) ON CONFLICT (id) DO NOTHING"
+        )
+        .insert()
+        .await
+        {
+            Ok(res) if res.rows_affected() > 0 => {
+                new_uploads.push((att_id, filename, content_type, discord_url))
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(%msg_id, %att_id, %err, "Failed to store attachment added by edit");
+            }
+        }
+    }
+    if !new_uploads.is_empty() {
+        let http = Arc::clone(&ctx.http);
+        for (att_id, filename, content_type, discord_url) in new_uploads {
+            let cfg_clone = cfg.clone();
+            let http_clone = Arc::clone(&http);
+            let ch_id = msg.channel_id;
+            let m_id = msg.id;
+            laravel::task::spawn(async move {
+                process_attachment_upload(
+                    &cfg_clone,
+                    http_clone,
+                    att_id,
+                    ch_id,
+                    m_id,
+                    discord_url,
+                    filename,
+                    content_type,
+                )
+                .await;
+            });
+        }
     }
 
     // Always announced on edit: a row that was visible before an edit that
@@ -508,7 +613,7 @@ pub async fn handle_reaction_event(cfg: &GmwConfig, reaction: &Reaction, reactio
         None => return,
     };
     let channel_id = reaction.channel_id.to_string();
-    if cfg.excluded_channel_ids.contains(&channel_id) {
+    if cfg.excluded_channel_ids.contains(&channel_id) || cfg.excluded_thread_ids.contains(&channel_id) {
         return;
     }
     if !cfg.effective_monitor_guild_ids.is_empty() && !cfg.effective_monitor_guild_ids.contains(&guild_id) {

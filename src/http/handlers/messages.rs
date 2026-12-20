@@ -255,6 +255,9 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
     .await?;
 
     let fetched_rows = rows.len();
+    let last_fetched_cursor = rows
+        .last()
+        .and_then(|r| Some((r.try_get::<i64>("created_at").ok()?, r.try_get::<String>("id").ok()?)));
     let mut items: Vec<Value> = rows
         .into_iter()
         .filter_map(|r| {
@@ -314,28 +317,29 @@ async fn query_messages(cfg: &GmwConfig, cipher: &DataCipher, q: &MessagesListQu
         })
         .collect();
 
-    let has_more = items.len() > limit as usize;
-    let matched_rows = items.len();
-    if has_more {
+    let is_client_search = !search_str.is_empty() && cipher.is_enabled();
+    let has_more_items = items.len() > limit as usize;
+    if has_more_items {
         items.truncate(limit as usize);
     }
     apply_stored_attachments(&mut items).await;
 
     // With encryption on, the search runs after decryption over a fixed window of
-    // rows. Report truncation only when the window was exhausted *and* it was
-    // still full of matches: a narrow term that matched once inside a full window
-    // has a complete result, and flagging it would be a false alarm.
-    let search_truncated = !search_str.is_empty()
-        && cipher.is_enabled()
-        && fetched_rows >= SEARCH_SCAN_LIMIT as usize
-        && matched_rows >= SEARCH_SCAN_LIMIT as usize;
+    // rows. Whenever that window was exhausted, older messages were not scanned
+    // and the UI must say so — even if this window happened to contain few
+    // matches, because older ones may exist.
+    let search_truncated = is_client_search && fetched_rows >= SEARCH_SCAN_LIMIT as usize;
 
-    let next_cursor = if has_more {
+    let next_cursor = if has_more_items {
         items.last().and_then(|last| {
             let c = last.get("created_at")?.as_i64()?;
             let id = last.get("id")?.as_str()?;
             Some(encode_cursor(c, id))
         })
+    } else if !is_client_search && fetched_rows > limit as usize {
+        // Rows hidden by the excluded-channel filter were part of the fetched
+        // window; resume after the last fetched row instead of stopping early.
+        last_fetched_cursor.map(|(c, id)| encode_cursor(c, &id))
     } else {
         None
     };

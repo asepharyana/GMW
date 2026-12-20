@@ -48,40 +48,67 @@ async fn download_with_limit(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let res = client.get(url).timeout(timeout).send().await;
-        match res {
+        let err = match client.get(url).timeout(timeout).send().await {
             Ok(resp) => {
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(DownloadError::HttpStatus(status.as_u16()));
-                }
-                if let Some(len) = resp.content_length()
-                    && len > max_bytes
-                {
-                    return Err(DownloadError::TooLarge(len, max_bytes));
-                }
-
-                let mut stream = resp.bytes_stream();
-                let mut buf = Vec::new();
-                while let Some(chunk) = stream.next().await {
-                    let chunk = chunk.map_err(|e| DownloadError::Transport(e.to_string()))?;
-                    let next_len = buf.len() as u64 + chunk.len() as u64;
-                    if next_len > max_bytes {
-                        return Err(DownloadError::TooLarge(next_len, max_bytes));
+                    let err = DownloadError::HttpStatus(status.as_u16());
+                    if attempt >= retries || (!status.is_server_error() && status.as_u16() != 429) {
+                        return Err(err);
                     }
-                    buf.extend_from_slice(&chunk);
+                    err
+                } else {
+                    if let Some(len) = resp.content_length()
+                        && len > max_bytes
+                    {
+                        return Err(DownloadError::TooLarge(len, max_bytes));
+                    }
+
+                    let mut stream = resp.bytes_stream();
+                    let mut buf = Vec::new();
+                    let mut failure = None;
+                    while let Some(chunk) = stream.next().await {
+                        match chunk {
+                            Ok(chunk) => {
+                                let next_len = buf.len() as u64 + chunk.len() as u64;
+                                if next_len > max_bytes {
+                                    return Err(DownloadError::TooLarge(next_len, max_bytes));
+                                }
+                                buf.extend_from_slice(&chunk);
+                            }
+                            Err(e) => {
+                                failure = Some(DownloadError::Transport(e.to_string()));
+                                break;
+                            }
+                        }
+                    }
+                    match failure {
+                        None => return Ok(buf),
+                        Some(err) if attempt >= retries => return Err(err),
+                        Some(err) => err,
+                    }
                 }
-                return Ok(buf);
             }
             Err(err) => {
+                let err = DownloadError::Transport(err.to_string());
                 if attempt >= retries {
-                    return Err(DownloadError::Transport(err.to_string()));
+                    return Err(err);
                 }
-                let backoff = Duration::from_millis((1000 * 2u64.pow(attempt - 1)).min(8000));
-                tokio::time::sleep(backoff).await;
+                err
             }
-        }
+        };
+        tracing::debug!(%err, attempt, "Attachment download failed; retrying");
+        let backoff = Duration::from_millis((1000 * 2u64.pow(attempt - 1)).min(8000));
+        tokio::time::sleep(backoff).await;
     }
+}
+
+fn extract_upload_url(json: &serde_json::Value) -> Option<&str> {
+    json.get("url")
+        .and_then(|v| v.as_str())
+        .or_else(|| json.get("download_url").and_then(|v| v.as_str()))
+        .or_else(|| json.pointer("/data/url").and_then(|v| v.as_str()))
+        .or_else(|| json.pointer("/data/download_url").and_then(|v| v.as_str()))
 }
 
 async fn upload_to_tele(
@@ -106,10 +133,10 @@ async fn upload_to_tele(
         match res {
             Ok(resp) if resp.status().is_success() => {
                 let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-                if let Some(url) = json.get("url").and_then(|v| v.as_str()) {
+                if let Some(url) = extract_upload_url(&json) {
                     return Ok(url.to_string());
                 }
-                return Err("Upload response missing 'url' field".to_string());
+                return Err("Upload response missing 'url' or 'download_url' field".to_string());
             }
             Ok(resp) => {
                 let status = resp.status();

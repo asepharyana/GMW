@@ -86,19 +86,15 @@ pub struct ParseBatchResult {
 }
 
 pub fn action_for_categories(categories: &[String], status: &str) -> VerdictAction {
-    if status == "error" {
+    if status != "deleted" {
         return VerdictAction::Clean;
     }
     let non_empty: Vec<&str> = categories.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
 
     if !non_empty.is_empty() && non_empty.iter().all(|cat| NAME_ONLY_CATEGORIES.contains(cat)) {
-        return VerdictAction::ResetNickname;
-    }
-
-    if status == "deleted" {
-        VerdictAction::DeleteMessage
+        VerdictAction::ResetNickname
     } else {
-        VerdictAction::Clean
+        VerdictAction::DeleteMessage
     }
 }
 
@@ -372,21 +368,38 @@ pub fn normalize_category(raw: &str) -> Option<String> {
         return None;
     }
     let canonical = match lower.as_str() {
-        "sikap & penghormatan" | "offensive_language" | "offensive" | "vulgar" | "profanity" | "kata kasar" => {
-            "profanity"
-        }
+        "sikap & penghormatan"
+        | "offensive_language"
+        | "offensive"
+        | "vulgar"
+        | "profanity"
+        | "kata kasar"
+        | "kata_kasar"
+        | "umpatan"
+        | "vulgar_language"
+        | "vulgar_word"
+        | "vulgarity" => "profanity",
         "konflik & provokasi" | "harrasment" | "harassment" | "hinaan" | "pelecehan" => "harassment",
         "hate_speech" | "hatespeech" => "hate_speech",
-        "konten eksplisit, nsfw, kekerasan & sara" | "nsfw" | "konten_sensitif" => "nsfw",
+        "konten eksplisit, nsfw, kekerasan & sara"
+        | "nsfw"
+        | "konten_sensitif"
+        | "konten_dewasa"
+        | "sexual_content"
+        | "explicit_nsfw"
+        | "nsfw_slang"
+        | "nsfw_vulgar"
+        | "vulgar_content" => "nsfw",
         "sara" => "sara",
         "lgbt" => "lgbt",
         "gore" => "gore",
         "violence" | "ancaman kekerasan" => "violence",
         "doxxing" => "doxxing",
         "spam" | "spam, penipuan & judi online" => "spam",
-        "scam" => "scam",
-        "phishing" => "phishing",
-        "gambling" | "judi" => "gambling",
+        "scam" | "penipuan" => "scam",
+        "phishing" | "suspicious_link" | "tautan_mencurigakan" => "phishing",
+        "gambling" | "judi" | "gambling_promotion" | "judi_online" | "promosi_judi" => "gambling",
+        "illegal_drugs_content" | "narkoba" => "illegal_acts",
         "offensive_nickname" | "offensive_username" => "offensive_nickname",
         other => {
             let slug = other.replace([' ', '-'], "_");

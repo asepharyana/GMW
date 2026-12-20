@@ -16,9 +16,10 @@ use crate::moderation::context::{
 };
 use crate::moderation::links::{LinkInspection, MAX_LINKS_PER_MESSAGE, SafeHttpClient, inspect_links};
 use crate::moderation::parser::{
-    ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictStatus, encrypt_reasoning_chain, parse_batch_response,
+    ParsedVerdict, SPLIT_MESSAGE_BYPASS_FLAG, VerdictAction, VerdictStatus, encrypt_reasoning_chain,
+    parse_batch_response,
 };
-use crate::moderation::policy::MODERATION_SYSTEM_PROMPT;
+use crate::moderation::policy::{MODERATION_SYSTEM_PROMPT, SPLIT_MESSAGE_WINDOW_MS};
 use crate::moderation::vision::{MediaCandidate, MediaKind, describe_media_candidates};
 use crate::support::crypto::DataCipher;
 use crate::support::public_error::public_error_summary;
@@ -157,8 +158,13 @@ pub fn collect_message_media(
         }
     };
 
+    let mut known_attachment_urls: HashSet<String> = HashSet::new();
     for att in attachments {
         if let Some(kind) = classify_media_kind(&att.content_type, &att.url, &att.filename) {
+            known_attachment_urls.insert(att.url.clone());
+            if !att.discord_url.is_empty() {
+                known_attachment_urls.insert(att.discord_url.clone());
+            }
             let alt = (att.discord_url != att.url && !att.discord_url.is_empty()).then(|| att.discord_url.clone());
             push(MediaCandidate {
                 url: att.url.clone(),
@@ -176,6 +182,12 @@ pub fn collect_message_media(
                 let Some(url) = att.get("url").and_then(Value::as_str) else {
                     continue;
                 };
+                // The stored attachment row already covers this URL (possibly
+                // rewritten to the uploaded copy); metadata must not enqueue the
+                // same media a second time.
+                if known_attachment_urls.contains(url) {
+                    continue;
+                }
                 let filename = att.get("filename").and_then(Value::as_str).unwrap_or("file");
                 let ct = att.get("contentType").and_then(Value::as_str).unwrap_or("");
                 if let Some(kind) = classify_media_kind(ct, url, filename) {
@@ -808,7 +820,7 @@ pub async fn run_once(
                 is_active: true,
             });
 
-            let multi_message_sequences = build_multi_message_sequences(&seq_msgs, 30_000);
+            let multi_message_sequences = build_multi_message_sequences(&seq_msgs, SPLIT_MESSAGE_WINDOW_MS);
             let mut allowed_related_by_active: HashMap<String, HashSet<String>> = HashMap::new();
             for seq in &multi_message_sequences {
                 let hist_set: HashSet<String> = seq.history_message_ids.iter().cloned().collect();
@@ -1214,6 +1226,7 @@ async fn persist_verdicts(
     let attempts_by_id: HashMap<&str, i32> = active.iter().map(|m| (m.id.as_str(), m.attempts)).collect();
 
     db::transaction(async |_tx| {
+        let mut persisted_verdict_ids: HashSet<&str> = HashSet::new();
         for v in verdicts {
             let status_str = v.status.as_str();
             let action_str = if v.status == crate::moderation::parser::VerdictStatus::Error {
@@ -1248,6 +1261,27 @@ async fn persist_verdicts(
             let attempt_error = v.per_message_error.as_deref().or(failed.then_some("Invalid model verdict"));
             let safe_error = public_error_summary(attempt_error);
             let outcome = verdict_attempt_outcome(v.status);
+
+            // Claim the write before touching the verdict: if the lease was
+            // reclaimed or an edit cleared worker_id, another worker owns this
+            // message now and this stale verdict must not overwrite its result.
+            let updated = db::query!(
+                "UPDATE messages
+                 SET ai_status = CASE WHEN deleted_at IS NOT NULL THEN 'skipped' ELSE {processing_status} END,
+                     ai_analyzed_at = {analyzed_at},
+                     ai_analysis_duration_ms = {duration_i64},
+                     ready_for_work_at = {next_attempt},
+                     last_error = {safe_error},
+                     worker_id = NULL,
+                     lease_until = NULL
+                 WHERE id = {v.message_id} AND worker_id = {worker_id}"
+            )
+            .update()
+            .await?;
+            if updated == 0 {
+                tracing::debug!(message_id = %v.message_id, "Skipping verdict: message lease was lost");
+                continue;
+            }
 
             db::query!(
                 "INSERT INTO verdicts (
@@ -1284,20 +1318,6 @@ async fn persist_verdicts(
             .await?;
 
             db::query!(
-                "UPDATE messages
-                 SET ai_status = CASE WHEN deleted_at IS NOT NULL THEN 'skipped' ELSE {processing_status} END,
-                     ai_analyzed_at = {analyzed_at},
-                     ai_analysis_duration_ms = {duration_i64},
-                     ready_for_work_at = {next_attempt},
-                     last_error = {safe_error},
-                     worker_id = NULL,
-                     lease_until = NULL
-                 WHERE id = {v.message_id} AND worker_id = {worker_id}"
-            )
-            .update()
-            .await?;
-
-            db::query!(
                 "INSERT INTO analysis_attempts (
                     message_id, worker_id, attempt, outcome, error_message, duration_ms, model, prompt_tokens, created_at
                  ) VALUES (
@@ -1306,9 +1326,15 @@ async fn persist_verdicts(
             )
             .insert()
             .await?;
+
+            persisted_verdict_ids.insert(v.message_id.as_str());
         }
 
-        // Retroactively promote validated earlier split-message fragments to deleted
+        // Retroactively promote validated earlier split-message fragments to deleted.
+        // Only an already-analyzed clean/error verdict is promoted, and only for a
+        // non-skipped message from the same author: a normal message that already
+        // has a clean verdict must not be overwritten blindly, skipped rows are
+        // never touched, and a deleted verdict keeps its enforcement state.
         let already_deleted_in_batch: HashSet<&str> = verdicts
             .iter()
             .filter(|v| v.status == VerdictStatus::Deleted)
@@ -1317,7 +1343,13 @@ async fn persist_verdicts(
         let mut promoted_ids: HashSet<String> = HashSet::new();
 
         for v in verdicts {
-            if v.status != VerdictStatus::Deleted || v.related_message_ids.is_empty() {
+            if !persisted_verdict_ids.contains(v.message_id.as_str()) {
+                continue;
+            }
+            if v.status != VerdictStatus::Deleted
+                || v.action != VerdictAction::DeleteMessage
+                || v.related_message_ids.is_empty()
+            {
                 continue;
             }
             let Some(allowed) = allowed_related_by_active.get(&v.message_id) else {
@@ -1357,52 +1389,44 @@ async fn persist_verdicts(
             for rid in &v.related_message_ids {
                 if !allowed.contains(rid)
                     || already_deleted_in_batch.contains(rid.as_str())
-                    || !promoted_ids.insert(rid.clone())
+                    || promoted_ids.contains(rid)
                 {
                     continue;
                 }
 
-                db::query!(
-                    "INSERT INTO verdicts (
-                        message_id, status, reason, score, confidence, flags, categories,
-                        analysis, evidence, reasoning_chain, model, action, duration_ms, policy_version,
-                        created_at, updated_at, auto_delete_attempts
-                     ) VALUES (
-                        {rid}, 'deleted', {enc_reason}, {score}, {confidence},
-                        ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
-                        ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
-                        {enc_analysis}, {enc_evidence_json}::jsonb, {enc_chain_json}::jsonb, {model_name}, 'delete_message',
-                        {duration_ms}, {v.policy_version}, {ts}, {ts}, 0
-                     )
-                     ON CONFLICT (message_id) DO UPDATE SET
-                        status = 'deleted',
-                        reason = EXCLUDED.reason,
-                        score = EXCLUDED.score,
-                        confidence = EXCLUDED.confidence,
-                        flags = EXCLUDED.flags,
-                        categories = EXCLUDED.categories,
-                        analysis = EXCLUDED.analysis,
-                        evidence = EXCLUDED.evidence,
-                        reasoning_chain = EXCLUDED.reasoning_chain,
-                        model = EXCLUDED.model,
-                        action = 'delete_message',
-                        policy_version = EXCLUDED.policy_version,
-                        updated_at = EXCLUDED.updated_at,
-                        auto_delete_state = NULL,
-                        auto_delete_claimed_at = NULL,
-                        auto_delete_attempts = 0"
+                let updated = db::query!(
+                    "UPDATE verdicts v
+                     SET status = 'deleted',
+                         reason = {enc_reason},
+                         score = {score},
+                         confidence = {confidence},
+                         flags = ARRAY(SELECT jsonb_array_elements_text({flags_json}::jsonb)),
+                         categories = ARRAY(SELECT jsonb_array_elements_text({cats_json}::jsonb)),
+                         analysis = {enc_analysis},
+                         evidence = {enc_evidence_json}::jsonb,
+                         reasoning_chain = {enc_chain_json}::jsonb,
+                         model = {model_name},
+                         action = 'delete_message',
+                         duration_ms = {duration_ms},
+                         policy_version = {v.policy_version},
+                         updated_at = {ts},
+                         auto_delete_state = NULL,
+                         auto_delete_claimed_at = NULL,
+                         auto_delete_attempts = 0
+                     FROM messages m
+                     WHERE v.message_id = {rid}
+                       AND m.id = v.message_id
+                       AND v.status IN ('clean', 'error')
+                       AND m.deleted_at IS NULL
+                       AND m.ai_status = 'analyzed'
+                       AND m.user_id = (SELECT user_id FROM messages WHERE id = {v.message_id})
+                     RETURNING v.message_id"
                 )
-                .insert()
+                .select()
                 .await?;
-
-                db::query!(
-                    "UPDATE messages
-                     SET ai_status = 'analyzed',
-                         ai_analyzed_at = COALESCE(ai_analyzed_at, {ts})
-                     WHERE id = {rid} AND deleted_at IS NULL"
-                )
-                .update()
-                .await?;
+                if !updated.is_empty() {
+                    promoted_ids.insert(rid.clone());
+                }
             }
         }
 
@@ -1427,25 +1451,23 @@ async fn persist_verdicts(
         if !missing_rows.is_empty() {
             let rows_json = serde_json::to_string(&missing_rows).unwrap_or_else(|_| "[]".to_string());
             db::query!(
-                "UPDATE messages m
-                 SET ai_status = CASE WHEN m.deleted_at IS NOT NULL THEN 'skipped' ELSE r.status END,
-                     ready_for_work_at = r.ready_at,
-                     last_error = r.error,
-                     worker_id = NULL,
-                     lease_until = NULL
-                 FROM jsonb_to_recordset({rows_json}::jsonb)
-                   AS r(id text, status text, ready_at bigint, error text)
-                 WHERE m.id = r.id AND m.worker_id = {worker_id}"
-            )
-            .update()
-            .await?;
-            db::query!(
-                "INSERT INTO analysis_attempts (
-                    message_id, worker_id, attempt, outcome, error_message, duration_ms, model, prompt_tokens, created_at
+                "WITH updated AS (
+                    UPDATE messages m
+                    SET ai_status = CASE WHEN m.deleted_at IS NOT NULL THEN 'skipped' ELSE r.status END,
+                        ready_for_work_at = r.ready_at,
+                        last_error = r.error,
+                        worker_id = NULL,
+                        lease_until = NULL
+                    FROM jsonb_to_recordset({rows_json}::jsonb)
+                      AS r(id text, attempt int, status text, ready_at bigint, error text)
+                    WHERE m.id = r.id AND m.worker_id = {worker_id}
+                    RETURNING m.id, r.attempt, r.error
                  )
-                 SELECT r.id, {worker_id}, r.attempt, 'parse_error', r.error, {duration_ms}, {model_name}, {prompt_tokens}, {ts}
-                 FROM jsonb_to_recordset({rows_json}::jsonb)
-                   AS r(id text, attempt int, error text)"
+                 INSERT INTO analysis_attempts (
+                     message_id, worker_id, attempt, outcome, error_message, duration_ms, model, prompt_tokens, created_at
+                 )
+                 SELECT id, {worker_id}, attempt, 'parse_error', error, {duration_ms}, {model_name}, {prompt_tokens}, {ts}
+                 FROM updated"
             )
             .insert()
             .await?;
@@ -1487,26 +1509,23 @@ async fn reschedule_failed(
 
     let rows_json = serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_string());
     db::query!(
-        "UPDATE messages m
-         SET ai_status = CASE WHEN m.deleted_at IS NOT NULL THEN 'skipped' ELSE r.status END,
-             ready_for_work_at = r.ready_at,
-             last_error = r.error,
-             worker_id = NULL,
-             lease_until = NULL
-         FROM jsonb_to_recordset({rows_json}::jsonb)
-           AS r(id text, status text, ready_at bigint, error text)
-         WHERE m.id = r.id AND m.worker_id = {worker_id}"
-    )
-    .update()
-    .await?;
-
-    db::query!(
-        "INSERT INTO analysis_attempts (
-            message_id, worker_id, attempt, outcome, error_message, duration_ms, prompt_tokens, created_at
+        "WITH updated AS (
+            UPDATE messages m
+            SET ai_status = CASE WHEN m.deleted_at IS NOT NULL THEN 'skipped' ELSE r.status END,
+                ready_for_work_at = r.ready_at,
+                last_error = r.error,
+                worker_id = NULL,
+                lease_until = NULL
+            FROM jsonb_to_recordset({rows_json}::jsonb)
+              AS r(id text, attempt int, status text, ready_at bigint, error text)
+            WHERE m.id = r.id AND m.worker_id = {worker_id}
+            RETURNING m.id, r.attempt, r.error
          )
-         SELECT r.id, {worker_id}, r.attempt, {outcome}, r.error, {duration_ms}, {prompt_tokens}, {ts}
-         FROM jsonb_to_recordset({rows_json}::jsonb)
-           AS r(id text, attempt int, error text)"
+         INSERT INTO analysis_attempts (
+             message_id, worker_id, attempt, outcome, error_message, duration_ms, prompt_tokens, created_at
+         )
+         SELECT id, {worker_id}, attempt, {outcome}, error, {duration_ms}, {prompt_tokens}, {ts}
+         FROM updated"
     )
     .insert()
     .await?;
@@ -1598,6 +1617,10 @@ mod tests {
             },
         ];
         let meta = json!({
+            "attachments": [
+                { "filename": "clip.mp4", "contentType": "video/mp4", "url": "https://cdn.discordapp.com/clip.mp4" },
+                { "filename": "anim.gif", "contentType": "image/gif", "url": "https://cdn.example/anim.gif" }
+            ],
             "embeds": [{
                 "kind": "gifv",
                 "video": { "url": "https://media.tenor.com/abc.mp4" },

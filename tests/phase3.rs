@@ -27,6 +27,10 @@ fn parser_derives_actions_and_handles_partial_defects() {
         action_for_categories(&["harassment".into()], "error"),
         VerdictAction::Clean
     );
+    assert_eq!(
+        action_for_categories(&["offensive_nickname".into()], "clean"),
+        VerdictAction::Clean
+    );
 
     let raw = r#"```json
     [

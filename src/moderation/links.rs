@@ -388,7 +388,12 @@ fn decode_html_entities(input: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp..];
-        if let Some(semi) = after[..after.len().min(12)].find(';') {
+        let semi = after
+            .char_indices()
+            .take_while(|(idx, _)| *idx < 12)
+            .find(|(_, ch)| *ch == ';')
+            .map(|(idx, _)| idx);
+        if let Some(semi) = semi.filter(|semi| *semi > 0) {
             let entity = &after[1..semi];
             let decoded = match entity {
                 "amp" => Some('&'),
@@ -932,6 +937,12 @@ mod tests {
         }
         assert!(is_public_ip("1.1.1.1".parse().unwrap()));
         assert!(is_public_ip("2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn html_entity_decoding_does_not_split_multibyte_text() {
+        let input = "a &éééééééé &amp; b";
+        assert_eq!(decode_html_entities(input), "a &éééééééé & b");
     }
 
     #[test]

@@ -266,6 +266,10 @@ async fn query_trends(days: i64) -> laravel::Result<Vec<Value>> {
                 ON v.status = s.status
                AND v.created_at >= (extract(epoch FROM (d.day AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
                AND v.created_at <  (extract(epoch FROM ((d.day + interval '1 day') AT TIME ZONE 'Asia/Jakarta')) * 1000)::bigint
+               AND EXISTS (
+                   SELECT 1 FROM messages m
+                   WHERE m.id = v.message_id AND m.ai_status <> 'skipped'
+               )
          GROUP BY d.day, s.status
          ORDER BY d.day ASC, s.status ASC"
     )
@@ -289,8 +293,10 @@ async fn query_categories(days: i64) -> laravel::Result<Vec<Value>> {
     let window = days.clamp(1, 90) as i32;
     let rows = db::query!(
         "SELECT cat AS category, COUNT(*)::int AS count
-         FROM verdicts, unnest(categories) AS cat
-         WHERE created_at >= (
+         FROM verdicts v
+         JOIN messages m ON m.id = v.message_id AND m.ai_status <> 'skipped',
+         unnest(v.categories) AS cat
+         WHERE v.created_at >= (
                    extract(epoch FROM (
                        (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') - make_interval(days => {window}::int - 1))
                        AT TIME ZONE 'Asia/Jakarta'

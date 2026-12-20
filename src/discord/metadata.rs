@@ -663,7 +663,15 @@ pub fn build_message_metadata(ctx: &Context, msg: &Message) -> Value {
             info.channel_nsfw = ch.nsfw;
             info.channel_private = is_everyone_hidden_channel(&guild, ch);
         } else if let Some(thread) = guild.threads.iter().find(|t| t.id == msg.channel_id) {
+            info.channel_name = Some(thread.name.clone());
             info.channel_private = is_everyone_hidden_channel(&guild, thread);
+            // A thread inherits its parent channel's topic and NSFW flag; without
+            // the parent lookup, messages in threads under an NSFW channel were
+            // treated as safe to analyse.
+            if let Some(parent) = thread.parent_id.and_then(|p| guild.channels.get(&p)) {
+                info.channel_topic = parent.topic.clone();
+                info.channel_nsfw = parent.nsfw;
+            }
         }
         if let Some(member) = guild.members.get(&msg.author.id) {
             info.member_display_name = Some(member.display_name().to_string());

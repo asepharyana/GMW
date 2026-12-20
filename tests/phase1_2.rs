@@ -72,6 +72,13 @@ fn lenient_json_extracts_fenced_and_trailing_comma_payloads() {
     );
 
     assert!(extract_lenient_json("no json here").is_none());
+
+    // Prose before the payload may contain brackets of its own.
+    let with_citation = "Lihat [1] untuk detail: {\"status\": \"clean\", \"score\": 0.2}";
+    assert_eq!(
+        extract_lenient_json(with_citation),
+        Some(json!({"status": "clean", "score": 0.2}))
+    );
 }
 
 #[test]

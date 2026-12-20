@@ -121,9 +121,16 @@ pub async fn run_once(
     let stale_cutoff = now - cfg.auto_delete_flagged_delay_ms.max(STALE_CLAIM_MS) as i64;
     // A claimed verdict whose claim went stale is otherwise stranded for ever:
     // it is never picked up again, so the moderation decision is silently lost.
+    // Count the abandoned claim as an attempt so a verdict that repeatedly kills
+    // the enforcer cannot cycle claimed -> pending without ever reaching the cap.
     if let Err(err) = db::query!(
         "UPDATE verdicts
-         SET auto_delete_state = 'pending'
+         SET auto_delete_state = CASE
+                 WHEN auto_delete_attempts + 1 >= {MAX_ATTEMPTS} THEN 'failed'
+                 ELSE 'pending'
+             END,
+             auto_delete_attempts = auto_delete_attempts + 1,
+             auto_delete_claimed_at = {now}
          WHERE auto_delete_state = 'claimed' AND auto_delete_claimed_at < {stale_cutoff}"
     )
     .update()
@@ -146,12 +153,12 @@ pub async fn run_once(
                 OR (m.deleted_at IS NOT NULL AND v.categories && ARRAY['offensive_nickname','offensive_username']::text[])
               )
               AND v.created_at <= {not_before}
+              AND v.auto_delete_attempts < {MAX_ATTEMPTS}
               AND (
                 v.auto_delete_state IS NULL
                 OR v.auto_delete_state = 'pending'
                 OR (
                     v.auto_delete_state = 'failed'
-                    AND v.auto_delete_attempts < {MAX_ATTEMPTS}
                     AND COALESCE(v.auto_delete_claimed_at, 0) <= {cooldown_cutoff}
                 )
               )
@@ -434,13 +441,12 @@ async fn try_reset_nickname(
         return NicknameOutcome::Failed { retryable: false };
     };
 
-    let (fresh_nick, fresh_global, fresh_username, fresh_display) =
+    let (fresh_nick, fresh_global, fresh_username) =
         match GuildId::new(gid).member(http, UserId::new(uid)).await {
             Ok(member) => (
                 member.nick.clone(),
                 member.user.global_name.clone(),
                 Some(member.user.name.clone()),
-                Some(member.display_name().to_string()),
             ),
             Err(_) => (
                 None,
@@ -450,7 +456,6 @@ async fn try_reset_nickname(
                     .and_then(Value::as_str)
                     .map(ToString::to_string),
                 username.map(ToString::to_string),
-                None,
             ),
         };
 
@@ -483,11 +488,10 @@ async fn try_reset_nickname(
         applied_reset = true;
     }
 
-    let fallbacks = display_name_fallbacks(
-        fresh_global.as_deref(),
-        fresh_username.as_deref(),
-        fresh_display.as_deref(),
-    );
+    // The old guild nickname (fresh_display) was just cleared and must not be
+    // re-checked: otherwise a clean global name/username still got a random
+    // fallback nickname because the stale display name looked offensive.
+    let fallbacks = display_name_fallbacks(fresh_global.as_deref(), fresh_username.as_deref(), None);
     if ai.is_configured() {
         for candidate in fallbacks {
             if let Ok(resp) = ai

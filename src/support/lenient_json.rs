@@ -18,18 +18,44 @@ pub fn extract_lenient_json(raw: &str) -> Option<Value> {
         return Some(v);
     }
 
-    // Find first balanced {...} or [...]
-    if let Some(slice) = find_balanced_json(&unfenced) {
-        if let Ok(v) = serde_json::from_str::<Value>(slice) {
-            return Some(v);
+    // Find a balanced {...} or [...]. Prose before the payload may contain
+    // brackets of its own (citations, markdown links), so try every candidate
+    // start instead of only the first one. A citation like [1] is valid JSON but
+    // not the payload we are looking for, so prefer objects / arrays of objects.
+    let bytes = unfenced.as_bytes();
+    let mut search_from = 0usize;
+    let mut fallback: Option<Value> = None;
+    while search_from < bytes.len() {
+        let Some(rel) = unfenced[search_from..].find(['{', '[']) else {
+            break;
+        };
+        let start = search_from + rel;
+        if let Some(slice) = find_balanced_json_at(&unfenced, start) {
+            let parsed = serde_json::from_str::<Value>(slice).or_else(|_| {
+                let repaired = remove_trailing_commas(slice);
+                serde_json::from_str::<Value>(&repaired)
+            });
+            if let Ok(v) = parsed {
+                if is_payload_shape(&v) {
+                    return Some(v);
+                }
+                if fallback.is_none() {
+                    fallback = Some(v);
+                }
+            }
         }
-        let repaired = remove_trailing_commas(slice);
-        if let Ok(v) = serde_json::from_str::<Value>(&repaired) {
-            return Some(v);
-        }
+        search_from = start + 1;
     }
 
-    None
+    fallback
+}
+
+fn is_payload_shape(value: &Value) -> bool {
+    match value {
+        Value::Object(_) => true,
+        Value::Array(items) => items.is_empty() || items.iter().any(Value::is_object),
+        _ => false,
+    }
 }
 
 fn strip_code_fences(input: &str) -> String {
@@ -56,9 +82,11 @@ fn strip_code_fences(input: &str) -> String {
     }
 }
 
-fn find_balanced_json(input: &str) -> Option<&str> {
-    let start_idx = input.find(['{', '['])?;
-    let open = input.as_bytes()[start_idx];
+fn find_balanced_json_at(input: &str, start_idx: usize) -> Option<&str> {
+    let open = *input.as_bytes().get(start_idx)?;
+    if open != b'{' && open != b'[' {
+        return None;
+    }
     let close = if open == b'{' { b'}' } else { b']' };
 
     let mut depth = 0usize;
