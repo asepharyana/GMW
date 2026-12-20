@@ -1,3 +1,10 @@
+## [1.26.3](https://github.com/MythEclipse/GMW/compare/v1.26.2...v1.26.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **moderation:** remove hardcoded insult matching, tighten split-bypass, and normalize categories ([d06c673](https://github.com/MythEclipse/GMW/commit/d06c673668597c2f63998315dd68c180881a535a))
+
 ## [1.26.2](https://github.com/MythEclipse/GMW/compare/v1.26.1...v1.26.2) (2026-12-19)
 
 ## [1.26.1](https://github.com/MythEclipse/GMW/compare/v1.26.0...v1.26.1) (2026-12-19)
