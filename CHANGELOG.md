@@ -1,3 +1,10 @@
+## [1.26.5](https://github.com/MythEclipse/GMW/compare/v1.26.4...v1.26.5) (2026-12-20)
+
+
+### Bug Fixes
+
+* **moderation:** harden analysis, enforcement, and capture pipeline ([#34](https://github.com/MythEclipse/GMW/issues/34)) ([c25bcb9](https://github.com/MythEclipse/GMW/commit/c25bcb95244af57c981ad81ef0ab967a8dbac066))
+
 ## Unreleased
 
 
