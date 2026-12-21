@@ -1,5 +1,10 @@
 use laravel::event::Event;
 
+#[derive(Event)]
+pub struct ExampleEvent {
+    pub id: u64,
+}
+
 #[derive(Event, Clone, Debug)]
 #[event(broadcast(name = "message_created", public = "gmw", immediately))]
 pub struct MessageCreated {

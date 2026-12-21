@@ -7,3 +7,4 @@ pub mod messages;
 pub mod moderation;
 pub mod ui_state;
 pub mod user_summary;
+pub mod welcome;

@@ -1,6 +1,22 @@
+*.log
+.DS_Store
 node_modules
 /recordings
 .env
+.env.backup
+.env.production
+/.cargo/config.local.toml
+/.codex
+/.cursor/
+/.idea
+/.nova
+/.vite
+/.vscode
+/.zed
+/bootstrap/ssr
+/public/hot
+/storage/framework/sessions/
+Thumbs.db
 # Any build output under apps/backend, not just `dist/`. `tsconfig.json` sets
 # outDir to ./dist, but an ad-hoc `tsc --outDir <other>` lands a sibling
 # directory that this exact-path rule does not match — and biome.json enables

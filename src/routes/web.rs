@@ -1,9 +1,10 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{dashboard, locale, messages, moderation};
+use crate::http::handlers::{dashboard, locale, messages, moderation, welcome};
 
 pub fn routes(route: &mut Router) {
     route.get("/", async || Redirect::to("/dashboard"));
+    route.get("/welcome", welcome::show);
     route.get("/dashboard", dashboard::page);
     route.get("/messages", messages::page);
     route.get("/moderation", moderation::page);

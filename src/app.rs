@@ -3,6 +3,7 @@ use std::time::Duration;
 use laravel::Application;
 use laravel::foundation::{self, ApplicationBuilder};
 use laravel::inertia;
+use laravel::model;
 use laravel::prelude::*;
 
 use crate::ai::client::AiClient;
@@ -13,6 +14,7 @@ use crate::http::middleware::handle_inertia_requests::HandleInertiaRequests;
 use crate::http::middleware::no_store::no_store;
 use crate::jobs::monitor;
 use crate::jobs::retention;
+use crate::models::User;
 use crate::moderation::enforcer::{self, EnforcerState};
 use crate::moderation::notifier::{self, VerdictNotifierState};
 use crate::moderation::worker::{self, ModerationWorkerState};
@@ -24,6 +26,10 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
+        .with_schema(laravel::db::schema!("database/schema"))
+        .with_auth(|auth, _| {
+            auth.session::<model::Users<User>>();
+        })
         .with_services(|services| {
             let gmw_cfg = services
                 .config()

@@ -4,6 +4,10 @@ use crate::http::handlers::{chatbot, config, dashboard, health, messages, modera
 use crate::http::middleware::mutation_guard::require_mutation_token;
 
 pub fn routes(route: &mut Router) {
+    route.get("/version", async || {
+        Json(serde_json::json!({ "laravel": laravel::VERSION }))
+    });
+
     // Infra endpoints
     route.get("/health", health::health);
     route.get("/discord/status", health::discord_status);
