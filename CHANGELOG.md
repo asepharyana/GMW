@@ -1,3 +1,10 @@
+# [1.27.0](https://github.com/MythEclipse/GMW/compare/v1.26.9...v1.27.0) (2026-12-21)
+
+
+### Features
+
+* complete laravel-rust starter files and upgrade to 0.4 ([#39](https://github.com/MythEclipse/GMW/issues/39)) ([0e8a6a6](https://github.com/MythEclipse/GMW/commit/0e8a6a6eda32236377fe81c20142621565d6f968))
+
 ## [1.26.9](https://github.com/MythEclipse/GMW/compare/v1.26.8...v1.26.9) (2026-12-21)
 
 
