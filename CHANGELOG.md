@@ -1,3 +1,10 @@
+## [1.27.1](https://github.com/MythEclipse/GMW/compare/v1.27.0...v1.27.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** align vite-plus 1.11.1 with vite-plus-core 8.4.4001 ([069d994](https://github.com/MythEclipse/GMW/commit/069d994a5641bf3b504fe3cf1f5667679d2462ec))
+
 # [1.27.0](https://github.com/MythEclipse/GMW/compare/v1.26.9...v1.27.0) (2026-12-21)
 
 
