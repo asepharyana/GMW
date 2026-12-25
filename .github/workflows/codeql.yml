@@ -7,16 +7,13 @@
 # every repo gets the same one and a drift is a sync rather than a review.
 #
 # The language list is substituted per repo from what the repo actually contains
-# (javascript-typescript, python, go). Rust and PHP have no CodeQL support, so
-# those repos get no workflow at all rather than one that fails on every push.
+# (javascript-typescript, rust, python, go), plus `actions` for the workflow
+# files. Every entry uses `build-mode: none`, so no language needs a compile
+# step and the matrix has the same shape for interpreted and compiled languages.
 # Do NOT write the placeholder token in this comment: `String.replace` replaces the
 # FIRST occurrence, and a mention up here made it substitute the comment and leave
 # the matrix with a literal placeholder — a workflow that does not parse, in 20
 # repos, while the sync reported success.
-#
-# `autobuild` is included because it is a no-op for the interpreted languages and
-# required for the compiled ones; without it a Go repo would analyse an empty
-# database and report success.
 name: "CodeQL"
 
 on:
@@ -46,13 +43,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ["javascript-typescript"]
+        include:
+          - language: javascript-typescript
+            build-mode: none
+          - language: rust
+            build-mode: none
+          - language: actions
+            build-mode: none
     steps:
-      - uses: actions/checkout@v4
-      - uses: github/codeql-action/init@v3
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-      - uses: github/codeql-action/autobuild@v3
-      - uses: github/codeql-action/analyze@v3
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
