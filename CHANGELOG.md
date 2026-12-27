@@ -1,3 +1,10 @@
+## [1.28.1](https://github.com/MythEclipse/GMW/compare/v1.28.0...v1.28.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* clear rustls advisories, require AI_LLM_API_KEY in production, CSPRNG visitor id ([a5c6d41](https://github.com/MythEclipse/GMW/commit/a5c6d419c19a8030d8a00a2e1f4cb3067e3e5c46))
+
 # [1.28.0](https://github.com/MythEclipse/GMW/compare/v1.27.1...v1.28.0) (2026-12-26)
 
 
