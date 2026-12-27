@@ -197,6 +197,16 @@ impl GmwConfig {
                 "DATA_ENCRYPTION_KEY is required in production so stored message data is encrypted at rest.".into(),
             ));
         }
+        // Moderation is the product. Without a credential the worker tick
+        // returns early and the queue fills while the app still answers
+        // `/api/health` healthy — indistinguishable from a quiet guild. Fail
+        // closed in production like the two secrets above.
+        let ai_llm_api_key = opt_non_empty("AI_LLM_API_KEY");
+        if node_env == "production" && ai_llm_api_key.is_none() {
+            return Err(ConfigError::Invalid(
+                "AI_LLM_API_KEY is required in production: without it the moderation queue is never judged.".into(),
+            ));
+        }
 
         let monitor_guild_ids = split_vec("MONITOR_GUILD_IDS", "");
         let monitor_guild_id = opt_non_empty("MONITOR_GUILD_ID");
@@ -263,7 +273,7 @@ impl GmwConfig {
             attachment_upload_timeout_ms: parse_u64("ATTACHMENT_UPLOAD_TIMEOUT_MS", 30_000)?,
             attachment_max_size_mb: parse_u64("ATTACHMENT_MAX_SIZE_MB", 100)?,
             attachment_retry_attempts: parse_u32("ATTACHMENT_RETRY_ATTEMPTS", 3)?,
-            ai_llm_api_key: opt_non_empty("AI_LLM_API_KEY"),
+            ai_llm_api_key,
             ai_llm_base_url: str_or("AI_LLM_BASE_URL", "http://127.0.0.1:4014/v1"),
             ai_llm_model,
             ai_llm_vision_model,

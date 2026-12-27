@@ -58,7 +58,12 @@ function chatUserId() {
         return id;
     } catch {
         // Private mode / storage blocked: a per-tab id still beats one global.
-        return `visitor-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        // `crypto.randomUUID` needs a secure context, `getRandomValues` does not,
+        // so the fallback still draws from the CSPRNG instead of Math.random.
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+        return `visitor-${Date.now().toString(36)}-${suffix}`;
     }
 }
 
