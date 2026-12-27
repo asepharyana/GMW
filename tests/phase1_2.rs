@@ -42,11 +42,16 @@ fn config_validates_lease_timeout_and_mutation_token() {
     prod_no_token.insert("MUTATION_TOKEN", "0123456789abcdef");
     assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_err());
 
-    // Production with both secrets present -> OK
+    // Production with both secrets but no AI_LLM_API_KEY -> Err: without it the
+    // moderation worker returns early and the queue is never judged.
     prod_no_token.insert(
         "DATA_ENCRYPTION_KEY",
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     );
+    assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_err());
+
+    // Production with all three present -> OK
+    prod_no_token.insert("AI_LLM_API_KEY", "sk-test");
     assert!(GmwConfig::from_env_lookup(|k| prod_no_token.get(k).map(|v| (*v).to_string())).is_ok());
 }
 

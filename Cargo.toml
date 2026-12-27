@@ -14,7 +14,7 @@ laravel-rust = { version = "0.5", features = ["database-postgres", "reverb", "ai
 serenity = { version = "0.12", default-features = false, features = [
     "client",
     "gateway",
-    "rustls_backend",
+    "native_tls_backend",
     "model",
     "cache",
     "http",
