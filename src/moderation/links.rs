@@ -1036,19 +1036,22 @@ mod tests {
 
                     let resp = match path {
                         "/old" => {
-                            format!("HTTP/1.1 302 Found\r\nLocation: http://{addr}/app\r\nContent-Length: 0\r\n\r\n")
+                            format!("HTTP/1.1 302 Found\r\nLocation: http://{addr}/app\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
                         }
                         "/app" => {
                             let body = "<html><head><title>My Vibe App</title></head><body><p>Self-hosted tool</p></body></html>";
                             format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n{body}",
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                                 body.len()
                             )
                         }
                         "/anim.gif" => {
-                            "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 6\r\n\r\nGIF89a".to_string()
+                            "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nConnection: close\r\nContent-Length: 6\r\n\r\nGIF89a".to_string()
                         }
-                        _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string(),
+                        _ => {
+                            "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                                .to_string()
+                        }
                     };
                     let _ = socket.write_all(resp.as_bytes()).await;
                 });
