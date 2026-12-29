@@ -1,3 +1,11 @@
+## [1.28.2](https://github.com/MythEclipse/GMW/compare/v1.28.1...v1.28.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* auto-fix code quality ([4081af6](https://github.com/MythEclipse/GMW/commit/4081af6df484d7dafca9e0d93b607c9fd1fdd83f))
+* auto-fix code quality ([66af981](https://github.com/MythEclipse/GMW/commit/66af981b94342ebff9d95f68207c6af5280b3be9))
+
 ## [1.28.1](https://github.com/MythEclipse/GMW/compare/v1.28.0...v1.28.1) (2026-12-27)
 
 
