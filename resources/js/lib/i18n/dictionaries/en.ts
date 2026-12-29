@@ -39,6 +39,7 @@ export const en: Record<MessageKey, string> = {
     'nav.moderation.description': 'Decisions & enforcement',
 
     'language.label': 'Language',
+    'language.apply': 'Apply language',
     'language.id': 'Indonesia',
     'language.en': 'English',
 
@@ -281,6 +282,7 @@ export const en: Record<MessageKey, string> = {
     'moderation.coverageTitle': 'Analysis process success rate',
     'moderation.coverageNote': 'Successful results out of every attempt over 7 days; not the share of safe messages.',
     'moderation.coverageAria': 'Percentage of analysis attempts that succeeded over 7 days',
+    'moderation.coverageEmpty': 'No analysis attempts yet',
     'moderation.coverageDetail':
         '{completed} successful attempts out of {total} total attempts. {failed} attempts did not end successfully. One message can have more than one attempt.',
     'moderation.verdictKicker': 'DECISION RECORD',

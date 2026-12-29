@@ -1,4 +1,4 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ArrowDown, FileText, Hash, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
@@ -56,10 +56,18 @@ function filtersFromQuery(query: string): MessageFilters {
     return { channel: params.get('channelId') ?? '', search: (params.get('search') ?? '').trim() };
 }
 
+/** Keep toolbar filters in the URL so reloads, shares, and revisits agree. */
+function queryFromFilters(filters: MessageFilters): string {
+    const params = new URLSearchParams();
+    if (filters.channel) params.set('channelId', filters.channel);
+    if (filters.search) params.set('search', filters.search);
+    return params.toString();
+}
+
 export default function Messages({ channels: initialChannels, messages }: MessagesProps) {
     const { t, tn } = useI18n();
     const { formatNumber, formatDateTime } = useFormatters();
-    const { url } = usePage();
+    const { url, props: pageProps } = usePage<{ messages: MessagePage }>();
     const urlQuery = url.split('?')[1]?.split('#')[0] ?? '';
     const initialFilters = filtersFromQuery(urlQuery);
     const [channelId, setChannelId] = useState(initialFilters.channel);
@@ -75,7 +83,9 @@ export default function Messages({ channels: initialChannels, messages }: Messag
     const feed = useCursorFeed<MessageItem, MessageFilters, MessagePage>({
         initialItems: messages.items,
         initialCursor: messages.nextCursor,
-        initialFilter: initialFilters,
+        // The page handler always renders the 50 latest unfiltered rows; the
+        // query-string effect below applies URL filters right after mount.
+        initialFilter: NO_FILTERS,
         keyOf: (item) => item.id,
         compare: compareMessagesNewestFirst,
         errorMessage: t('messages.loadFailed'),
@@ -97,7 +107,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
             setChannels(next);
             setChannelsError('');
         } catch {
-            if (!signal.aborted) setChannelsError(t('common.realtimeFailed'));
+            if (!signal.aborted) setChannelsError(t('messages.loadFailed'));
         }
     }, 300);
 
@@ -182,14 +192,14 @@ export default function Messages({ channels: initialChannels, messages }: Messag
         { scope: pageRef, dependencies: [feed.items] },
     );
 
-    // A dashboard link changes only the query string, so the page component stays
-    // mounted. Follow that change instead of keeping the old filter on screen.
+    // A dashboard link or toolbar change updates the URL, and every Inertia
+    // visit brings fresh page props. Reacting to both keeps the feed aligned
+    // even when the URL is unchanged but the reader changed the filters.
     // `reload` is read through a ref because the feed object is rebuilt each
     // render and would otherwise re-run this effect on every pass.
     const reloadRef = useRef(feed.reload);
     reloadRef.current = feed.reload;
     useEffect(() => {
-        if (previousQuery.current === urlQuery) return;
         const firstVisit = previousQuery.current === null;
         previousQuery.current = urlQuery;
         const filters = filtersFromQuery(urlQuery);
@@ -197,7 +207,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
         setChannelId(filters.channel);
         setSearch(filters.search);
         reloadRef.current(filters);
-    }, [urlQuery]);
+    }, [urlQuery, pageProps.messages]);
 
     const filtered = Boolean(feed.appliedFilter.channel || feed.appliedFilter.search);
     const selectedFiltersDiffer =
@@ -208,7 +218,16 @@ export default function Messages({ channels: initialChannels, messages }: Messag
     const searchScanLimit = feed.lastPage?.searchScanLimit ?? messages.searchScanLimit ?? 0;
 
     function applyFilters(filters: MessageFilters) {
-        feed.reload(filters);
+        const query = queryFromFilters(filters);
+        if (query === urlQuery) {
+            feed.reload(filters);
+            return;
+        }
+        router.visit(query ? `/messages?${query}` : '/messages', {
+            replace: true,
+            preserveState: true,
+            preserveScroll: true,
+        });
     }
 
     return (
@@ -437,7 +456,9 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                         )}
                     </div>
                     <div className="pagination-footer">
-                        <span>{feed.loading ? t('messages.updating') : tn('messages.showing', feed.items.length)}</span>
+                        <span role="status" aria-live="polite">
+                            {feed.loading ? t('messages.updating') : tn('messages.showing', feed.items.length)}
+                        </span>
                         {searchTruncated && (
                             <span className="pagination-note">
                                 {t('messages.searchTruncated', { count: formatNumber(searchScanLimit) })}

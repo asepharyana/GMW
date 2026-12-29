@@ -275,7 +275,7 @@ export function AnalysisSummary({
                 type="button"
                 className="analysis-expand"
                 aria-expanded={open}
-                aria-controls={regionId}
+                aria-controls={open ? regionId : undefined}
                 onClick={toggleDetails}
             >
                 <span>{open ? t('analysis.closeDetails') : t('analysis.openDetails')}</span>
@@ -284,12 +284,12 @@ export function AnalysisSummary({
             {open && (
                 <div id={regionId} className="analysis-details" aria-busy={loading}>
                     {loading && (
-                        <p className="analysis-detail-loading" role="status">
+                        <p className="analysis-detail-loading" role="status" aria-live="polite">
                             <RefreshCw size={13} className="animate-spin" /> {t('analysis.loading')}
                         </p>
                     )}
                     {error && (
-                        <div className="analysis-detail-error" role="alert">
+                        <div className="analysis-detail-error" role="alert" aria-live="assertive">
                             <p>{error}</p>
                             <button type="button" className="text-button" onClick={() => void loadDetails()}>
                                 {t('common.retry')}
@@ -299,7 +299,7 @@ export function AnalysisSummary({
                     {details && (
                         <>
                             <div className="analysis-detail-section">
-                                <h4>{t('analysis.description')}</h4>
+                                <h3>{t('analysis.description')}</h3>
                                 <p>
                                     {recordedAnalysis ||
                                         (descriptionEncrypted
@@ -308,7 +308,7 @@ export function AnalysisSummary({
                                 </p>
                             </div>
                             <div className="analysis-detail-section">
-                                <h4>{t('analysis.chain')}</h4>
+                                <h3>{t('analysis.chain')}</h3>
                                 <p className="analysis-detail-note">{t('analysis.chainNote')}</p>
                                 {rawChain.length > 0 && !chainEncrypted ? (
                                     <ol className="analysis-chain">
@@ -371,7 +371,7 @@ export function AnalysisSummary({
                                 )}
                             </div>
                             <div className="analysis-detail-section">
-                                <h4>{t('analysis.evidence')}</h4>
+                                <h3>{t('analysis.evidence')}</h3>
                                 {evidence.length > 0 ? (
                                     <ul className="analysis-evidence">
                                         {evidence.map((item, index) => (
@@ -389,7 +389,7 @@ export function AnalysisSummary({
                                 )}
                             </div>
                             <div className="analysis-detail-section">
-                                <h4>{t('analysis.actions')}</h4>
+                                <h3>{t('analysis.actions')}</h3>
                                 <p className="analysis-detail-note">{t('analysis.actionsNote')}</p>
                                 {actions.length > 0 ? (
                                     <ol className="analysis-history">
@@ -436,7 +436,7 @@ export function AnalysisSummary({
                                 )}
                             </div>
                             <div className="analysis-detail-section">
-                                <h4>{t('analysis.attempts')}</h4>
+                                <h3>{t('analysis.attempts')}</h3>
                                 {details.last_error && (
                                     <p className="analysis-error-text">
                                         {t('analysis.lastError', { error: details.last_error })}

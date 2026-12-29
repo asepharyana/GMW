@@ -175,6 +175,7 @@ function ExtraSection({ icon, label, children }: { icon: ReactNode; label: strin
 }
 
 function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
+    const { t } = useI18n();
     const color = embedColor(embed.color);
     const hasContent = Boolean(
         embed.title ||
@@ -236,7 +237,13 @@ function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
                     )}
                     {embed.image?.url && isSafeUrl(embed.image.url) && (
                         <a href={embed.image.url} target="_blank" rel="noreferrer noopener" className="msg-embed-image">
-                            <img src={embed.image.url} alt={embed.title ?? ''} loading="lazy" />
+                            <img
+                                src={embed.image.url}
+                                alt={embed.title ?? embed.description ?? t('messages.attachment')}
+                                width={embed.image.width ?? undefined}
+                                height={embed.image.height ?? undefined}
+                                loading="lazy"
+                            />
                         </a>
                     )}
                     {embed.video?.url && isSafeUrl(embed.video.url) && (
@@ -251,7 +258,14 @@ function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
                     )}
                 </div>
                 {embed.thumbnail?.url && isSafeUrl(embed.thumbnail.url) && (
-                    <img className="msg-embed-thumb" src={embed.thumbnail.url} alt="" loading="lazy" />
+                    <img
+                        className="msg-embed-thumb"
+                        src={embed.thumbnail.url}
+                        alt=""
+                        width={embed.thumbnail.width ?? undefined}
+                        height={embed.thumbnail.height ?? undefined}
+                        loading="lazy"
+                    />
                 )}
             </div>
             {embed.footer?.text && <div className="msg-embed-footer">{embed.footer.text}</div>}
@@ -284,6 +298,8 @@ function AttachmentList({ attachments }: { attachments: ExtrasAttachment[] }) {
                             <img
                                 src={url}
                                 alt={attachment.description ?? attachment.filename ?? t('messages.attachment')}
+                                width={attachment.width ?? undefined}
+                                height={attachment.height ?? undefined}
                                 loading="lazy"
                             />
                             {attachment.filename && <span>{attachment.filename}</span>}
@@ -293,7 +309,12 @@ function AttachmentList({ attachments }: { attachments: ExtrasAttachment[] }) {
                 if (video && url) {
                     return (
                         <div key={`${index}-${attachment.filename ?? ''}`} className="msg-attachment-video">
-                            <video controls preload="none" src={url} />
+                            <video
+                                controls
+                                preload="none"
+                                src={url}
+                                aria-label={attachment.filename ?? t('messages.attachment')}
+                            />
                             {attachment.filename && <span>{attachment.filename}</span>}
                         </div>
                     );
@@ -301,7 +322,12 @@ function AttachmentList({ attachments }: { attachments: ExtrasAttachment[] }) {
                 if (audio && url) {
                     return (
                         <div key={`${index}-${attachment.filename ?? ''}`} className="msg-attachment-audio">
-                            <audio controls preload="none" src={url} />
+                            <audio
+                                controls
+                                preload="none"
+                                src={url}
+                                aria-label={attachment.filename ?? t('messages.attachment')}
+                            />
                             {attachment.filename && <span>{attachment.filename}</span>}
                         </div>
                     );
@@ -501,7 +527,7 @@ function ReactionList({ reactions }: { reactions: ExtrasReaction[] }) {
     const { t } = useI18n();
     if (reactions.length === 0) return null;
     return (
-        <div className="msg-reactions" aria-label={t('messages.reactions')}>
+        <div className="msg-reactions" role="group" aria-label={t('messages.reactions')}>
             {reactions.map((reaction, index) => (
                 <span key={`${index}-${reaction.emojiId ?? reaction.emoji ?? ''}`} className="msg-reaction">
                     {reaction.emojiId ? (
@@ -562,7 +588,8 @@ export function MessageExtras({ extras }: { extras: MessageExtrasData | null | u
                 (mentions.roles?.length ?? 0) > 0 ||
                 (mentions.channels?.length ?? 0) > 0),
         ) ||
-        Boolean(flags && (flags.pinned || flags.tts));
+        Boolean(flags && (flags.pinned || flags.tts)) ||
+        Boolean(extras.suppressedEmbeds);
 
     if (!hasAny) return null;
 

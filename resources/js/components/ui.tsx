@@ -109,7 +109,7 @@ export function RefreshBanner({
     onRefresh: () => void;
 }) {
     return (
-        <div className="refresh-banner" role="status">
+        <div className="refresh-banner" role="status" aria-live="polite">
             <span>{message}</span>
             <button type="button" className="button button-quiet" disabled={disabled} onClick={onRefresh}>
                 {label}
@@ -132,7 +132,7 @@ export function ErrorBanner({
     onRetry: () => void;
 }) {
     return (
-        <div className="error-banner" role="alert">
+        <div className="error-banner" role="alert" aria-live="assertive">
             <span>{message}</span>
             <button type="button" className="button button-quiet" disabled={disabled} onClick={onRetry}>
                 {retryLabel}

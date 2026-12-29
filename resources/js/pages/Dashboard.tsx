@@ -75,11 +75,16 @@ export default function Dashboard({
     const [leaderboards, setLeaderboards] = useState(initialLeaderboards);
     const [overviewError, setOverviewError] = useState('');
     const [decisionRevisions, setDecisionRevisions] = useState<Record<string, number>>({});
-    const [hovered, setHovered] = useState<string | null>(null);
+    const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+    const [focusedDay, setFocusedDay] = useState<string | null>(null);
+    const [pinnedDay, setPinnedDay] = useState<string | null>(null);
     const [recentDecisions, setRecentDecisions] = useState<RecentDecision[] | null>(null);
     const [decisionsLoading, setDecisionsLoading] = useState(true);
+    const [decisionsRefreshing, setDecisionsRefreshing] = useState(false);
     const [decisionsError, setDecisionsError] = useState('');
     const dashboardRef = useRef<HTMLDivElement>(null);
+    const introTimeline = useRef<gsap.core.Timeline | null>(null);
+    const hasDecisions = useRef(false);
     const animatedDecisionStates = useRef(new Map<string, string>());
     const previousRankValues = useRef(new Map<string, number>());
     const rankMotionReady = useRef(false);
@@ -100,8 +105,9 @@ export default function Dashboard({
     const deletedAngle = totalVerdicts ? ((stats.cleanVerdicts + stats.deletedVerdicts) / totalVerdicts) * 360 : 0;
     const maxChannel = Math.max(1, ...leaderboards.topChannels.map((channel) => channel.messageCount));
     const maxUser = Math.max(1, ...leaderboards.topUsers.map((user) => user.messageCount));
-    const selected = days.find((item) => item.day === hovered);
-    const focusedIndex = hovered ? days.findIndex((item) => item.day === hovered) : -1;
+    const activeDay = pinnedDay ?? focusedDay ?? hoveredDay;
+    const selected = days.find((item) => item.day === activeDay);
+    const focusedIndex = activeDay ? days.findIndex((item) => item.day === activeDay) : -1;
     const tracePath = days
         .map((item, index) => {
             const x = ((index + 0.5) / days.length) * 100;
@@ -118,6 +124,7 @@ export default function Dashboard({
             if (!root) return;
 
             const timeline = gsap.timeline({ defaults: { ease: 'power3.out' } });
+            introTimeline.current = timeline;
             timeline.from('.eyebrow-line', { scaleX: 0, transformOrigin: 'left', duration: 0.38 });
             timeline.from(
                 '.page-heading h1',
@@ -267,6 +274,7 @@ export default function Dashboard({
 
     useGSAP(
         () => {
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
             const root = dashboardRef.current;
             if (!root || !recentDecisions) return;
             const freshRows: HTMLElement[] = [];
@@ -371,6 +379,7 @@ export default function Dashboard({
             previous.activeUsers,
             previous.activeChannels,
             previous.deletedVerdicts,
+            previous.cleanVerdicts,
         ];
         const after = [
             stats.totalMessages,
@@ -381,6 +390,10 @@ export default function Dashboard({
         ];
         previousStats.current = stats;
         if (!root || before.every((value, index) => value === after[index])) return;
+        // The intro counter tween captured the initial numbers; finishing it
+        // before live tweens start stops it from overwriting newer values.
+        introTimeline.current?.progress(1).kill();
+        introTimeline.current = null;
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
         const nodes = root.querySelectorAll<HTMLElement>('.stat-value, .hero-cell-value');
@@ -507,19 +520,24 @@ export default function Dashboard({
         async function loadDecisions() {
             inFlight = true;
             controller = new AbortController();
-            setDecisionsLoading(true);
+            if (!hasDecisions.current) setDecisionsLoading(true);
+            else setDecisionsRefreshing(true);
             setDecisionsError('');
             try {
                 const response = await fetch('/api/v1/moderation/verdicts?limit=5', { signal: controller.signal });
                 if (!response.ok) throw new Error(t('dashboard.recentFailed'));
                 const data = (await response.json()) as { items: RecentDecision[] };
-                if (!disposed) setRecentDecisions(data.items);
+                if (!disposed) {
+                    hasDecisions.current = true;
+                    setRecentDecisions(data.items);
+                }
             } catch (cause) {
                 if (!disposed) setDecisionsError(cause instanceof Error ? cause.message : t('dashboard.recentFailed'));
             } finally {
                 inFlight = false;
                 if (!disposed) {
                     setDecisionsLoading(false);
+                    setDecisionsRefreshing(false);
                     if (refreshQueued) {
                         refreshQueued = false;
                         requestRefresh();
@@ -687,6 +705,7 @@ export default function Dashboard({
                         </div>
                         <div
                             className={`activity-chart ${days.length === 0 ? 'activity-chart-empty' : ''}`}
+                            role="group"
                             aria-label={t('dashboard.activityAria')}
                         >
                             <div className="chart-y-axis">
@@ -735,16 +754,20 @@ export default function Dashboard({
                                             type="button"
                                             key={item.day}
                                             data-day={item.day}
-                                            className={`chart-bar-column ${index === days.length - 1 ? 'chart-bar-current' : ''} ${hovered === item.day ? 'chart-bar-selected' : ''}`}
+                                            className={`chart-bar-column ${index === days.length - 1 ? 'chart-bar-current' : ''} ${activeDay === item.day ? 'chart-bar-selected' : ''}`}
                                             style={
                                                 {
                                                     '--bar-height': `${(item.count / axisTop) * 100}%`,
                                                 } as CSSProperties
                                             }
-                                            onMouseEnter={() => setHovered(item.day)}
-                                            onMouseLeave={() => setHovered(null)}
-                                            onFocus={() => setHovered(item.day)}
-                                            onBlur={() => setHovered(null)}
+                                            onMouseEnter={() => setHoveredDay(item.day)}
+                                            onMouseLeave={() => setHoveredDay(null)}
+                                            onFocus={() => setFocusedDay(item.day)}
+                                            onBlur={() => setFocusedDay(null)}
+                                            onClick={() =>
+                                                setPinnedDay((current) => (current === item.day ? null : item.day))
+                                            }
+                                            aria-pressed={pinnedDay === item.day}
                                             aria-label={tn('dashboard.barAria', item.count, {
                                                 day: formatDay(item.day),
                                             })}
@@ -830,7 +853,9 @@ export default function Dashboard({
                                     </span>
                                     <strong>{formatNumber(item.value)}</strong>
                                     <small>
-                                        {totalVerdicts ? `${((item.value / totalVerdicts) * 100).toFixed(1)}%` : '—'}
+                                        {totalVerdicts
+                                            ? `${formatNumber(Number(((item.value / totalVerdicts) * 100).toFixed(1)))}%`
+                                            : '—'}
                                     </small>
                                 </div>
                             ))}
@@ -864,16 +889,16 @@ export default function Dashboard({
                         <ErrorBanner
                             message={`${decisionsError}${recentDecisions ? t('dashboard.recentStale') : ''}`}
                             retryLabel={t('common.retry')}
-                            disabled={decisionsLoading}
+                            disabled={decisionsLoading || decisionsRefreshing}
                             onRetry={() => refreshDecisionsRef.current()}
                         />
                     )}
                     {decisionsLoading && (
-                        <p className="overview-analysis-empty" role="status">
+                        <p className="overview-analysis-empty" role="status" aria-live="polite">
                             <RefreshCw size={14} className="animate-spin" /> {t('dashboard.recentLoading')}
                         </p>
                     )}
-                    <div className="overview-analysis-list" aria-busy={decisionsLoading}>
+                    <div className="overview-analysis-list" aria-busy={decisionsLoading || decisionsRefreshing}>
                         {recentDecisions?.map((decision) => {
                             const badge = dashboardStatusBadge(t, decision.status);
                             return (

@@ -1,4 +1,4 @@
-import { Languages } from 'lucide-react';
+import { Check, Languages } from 'lucide-react';
 import { SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/provider';
 
@@ -12,7 +12,9 @@ import { useI18n } from '@/lib/i18n/provider';
  * next full load.
  *
  * The current path travels with the form so the visitor stays where they were;
- * the server rejects anything that is not a site-relative path.
+ * the server rejects anything that is not a site-relative path. Submitting
+ * explicitly (rather than on `change`) lets keyboard users browse options
+ * without triggering a navigation on every arrow key.
  */
 export function LanguageSwitcher({ locale, path, csrfToken }: { locale: Locale; path: string; csrfToken: string }) {
     const { t } = useI18n();
@@ -27,23 +29,21 @@ export function LanguageSwitcher({ locale, path, csrfToken }: { locale: Locale; 
             <label className="visually-hidden" htmlFor="gmw-locale">
                 {t('language.label')}
             </label>
-            <select
-                id="gmw-locale"
-                name="locale"
-                defaultValue={locale}
-                onChange={(event) => event.currentTarget.form?.requestSubmit()}
-            >
+            <select id="gmw-locale" name="locale" defaultValue={locale}>
                 {SUPPORTED_LOCALES.map((code) => (
                     <option key={code} value={code}>
                         {t(`language.${code}`)}
                     </option>
                 ))}
             </select>
-            <noscript>
-                <button type="submit" className="button button-quiet">
-                    {t('common.refresh')}
-                </button>
-            </noscript>
+            <button
+                type="submit"
+                className="language-submit"
+                aria-label={t('language.apply')}
+                title={t('language.apply')}
+            >
+                <Check size={14} aria-hidden />
+            </button>
         </form>
     );
 }

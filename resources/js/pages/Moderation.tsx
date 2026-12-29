@@ -466,6 +466,7 @@ export default function Moderation({
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={successRate}
+                            aria-valuetext={coverage.total > 0 ? `${successRate}%` : t('moderation.coverageEmpty')}
                         >
                             <div className="coverage-fill" style={{ width: `${successRate}%` }} />
                         </div>
@@ -487,7 +488,7 @@ export default function Moderation({
                             title={t('moderation.verdictTitle')}
                             aside={<ListFilter size={17} className="record-meta" />}
                         />
-                        <div className="filter-tabs" aria-label={t('moderation.filterAria')}>
+                        <div className="filter-tabs" role="group" aria-label={t('moderation.filterAria')}>
                             {filters.map((filter) => (
                                 <button
                                     key={filter.value || 'all'}
@@ -613,7 +614,7 @@ export default function Moderation({
                                     </article>
                                 );
                             })}
-                            {feed.items.length === 0 && (
+                            {feed.items.length === 0 && !feed.loading && !feed.error && (
                                 <EmptyState
                                     icon={ShieldCheck}
                                     title={
@@ -630,7 +631,7 @@ export default function Moderation({
                             )}
                         </div>
                         <div className="pagination-footer">
-                            <span>
+                            <span role="status" aria-live="polite">
                                 {feed.loading ? t('moderation.updating') : tn('moderation.loaded', feed.items.length)}
                             </span>
                             {feed.nextCursor ? (
@@ -718,7 +719,7 @@ export default function Moderation({
                                     </article>
                                 );
                             })}
-                            {actions.items.length === 0 && (
+                            {actions.items.length === 0 && !actionsError && (
                                 <EmptyState
                                     compact
                                     icon={Shield}

@@ -1,14 +1,14 @@
-import { Head, Link } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 import { ArrowLeft } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { useI18n } from '@/lib/i18n/provider';
 
-export default function ErrorPage({ status }: { status: number }) {
+export default function ErrorPage({ error }: { error?: { status?: number } }) {
     const { t } = useI18n();
+    const status = error?.status ?? 500;
     const missing = status === 404;
     return (
-        <main className="error-page">
-            <Head title={`${status} · GMW`} />
+        <div className="error-page">
             <Link href="/dashboard" className="error-brand">
                 <span className="error-brand-mark">
                     <BrandMark size={32} />
@@ -22,6 +22,6 @@ export default function ErrorPage({ status }: { status: number }) {
             <Link href="/dashboard" className="button button-primary">
                 <ArrowLeft size={15} /> {t('error.back')}
             </Link>
-        </main>
+        </div>
     );
 }

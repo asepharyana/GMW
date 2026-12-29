@@ -553,7 +553,7 @@ export function Shell({ children }: { children: ReactNode }) {
                         </div>
                     </div>
                     <div className="topbar-actions">
-                        <div className="live-indicator" role="status">
+                        <div className="live-indicator" role="status" aria-live="polite">
                             <span className={`status-dot status-${pipeline.tone}`} />
                             <span>{pipeline.label}</span>
                         </div>
@@ -662,7 +662,7 @@ export function Shell({ children }: { children: ReactNode }) {
                             ))}
                         </div>
                         {chatBusy && (
-                            <div className="assistant-loading" role="status">
+                            <div className="assistant-loading" role="status" aria-live="polite">
                                 <span />
                                 <span />
                                 <span />
@@ -674,7 +674,7 @@ export function Shell({ children }: { children: ReactNode }) {
                             </div>
                         )}
                         {chatError && (
-                            <div className="assistant-error" role="alert">
+                            <div className="assistant-error" role="alert" aria-live="assertive">
                                 <p>{chatError}</p>
                                 {!historyLoadedRef.current && (
                                     <button

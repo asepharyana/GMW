@@ -41,6 +41,7 @@ export const id = {
     'nav.moderation.description': 'Keputusan & penegakan',
 
     'language.label': 'Bahasa',
+    'language.apply': 'Terapkan bahasa',
     'language.id': 'Indonesia',
     'language.en': 'English',
 
@@ -284,6 +285,7 @@ export const id = {
     'moderation.coverageTitle': 'Tingkat keberhasilan proses analisis',
     'moderation.coverageNote': 'Hasil sukses dari seluruh percobaan selama 7 hari; bukan persentase pesan aman.',
     'moderation.coverageAria': 'Persentase percobaan analisis berhasil selama 7 hari',
+    'moderation.coverageEmpty': 'Belum ada percobaan analisis',
     'moderation.coverageDetail':
         '{completed} percobaan berhasil dari {total} total percobaan. {failed} percobaan tidak berakhir sukses. Satu pesan dapat memiliki lebih dari satu percobaan.',
     'moderation.verdictKicker': 'CATATAN KEPUTUSAN',
