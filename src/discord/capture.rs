@@ -65,7 +65,9 @@ pub fn should_capture_location(
 
 pub fn is_bot_excluded(cfg: &GmwConfig, is_bot: bool, channel_id: &str) -> bool {
     is_bot
-        && (cfg.bot_excluded_channel_ids.contains(channel_id) || cfg.welcome_channel_id.as_deref() == Some(channel_id))
+        && (cfg.bot_excluded_channel_ids.contains(channel_id)
+            || cfg.welcome_channel_id.as_deref() == Some(channel_id)
+            || cfg.goodbye_channel_id.as_deref() == Some(channel_id))
 }
 
 pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &DataCipher, msg: &Message) {

@@ -4,7 +4,8 @@ use std::time::Duration;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use image::imageops::{FilterType, blur, overlay};
 use image::{ImageFormat, Rgba, RgbaImage};
-use serenity::all::{ChannelId, Context, CreateAttachment, CreateMessage, Member};
+use serenity::all::{ChannelId, Context, CreateAttachment, CreateMessage, GuildId, Member, User};
+use serenity::model::guild::audit_log::{Action as AuditAction, MemberAction};
 
 use crate::config::gmw::GmwConfig;
 
@@ -14,6 +15,71 @@ const CARD_HEIGHT: u32 = 500;
 const AVATAR_SIZE: u32 = 240;
 const AVATAR_CENTER_X: f32 = 512.0;
 const AVATAR_CENTER_Y: f32 = 165.0;
+const AUDIT_LOG_DELAY_MS: u64 = 1_000;
+const AUDIT_LOG_WINDOW_SECS: i64 = 15;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberRemovalKind {
+    Left,
+    Kicked,
+    Banned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberRemovalDetails {
+    pub kind: MemberRemovalKind,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditRemovalAction {
+    Kick,
+    Ban,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovalAuditRecord {
+    pub target_user_id: Option<u64>,
+    pub action: AuditRemovalAction,
+    pub created_at_unix: i64,
+    pub reason: Option<String>,
+}
+
+pub fn classify_member_removal(
+    records: &[RemovalAuditRecord],
+    target_user_id: u64,
+    event_ts: i64,
+) -> MemberRemovalDetails {
+    for record in records {
+        if record.target_user_id != Some(target_user_id) {
+            continue;
+        }
+        if (event_ts - record.created_at_unix).abs() > AUDIT_LOG_WINDOW_SECS {
+            continue;
+        }
+        match record.action {
+            AuditRemovalAction::Ban => {
+                return MemberRemovalDetails {
+                    kind: MemberRemovalKind::Banned,
+                    reason: record.reason.clone(),
+                };
+            }
+            AuditRemovalAction::Kick => {
+                return MemberRemovalDetails {
+                    kind: MemberRemovalKind::Kicked,
+                    reason: record.reason.clone(),
+                };
+            }
+            AuditRemovalAction::Other => {}
+        }
+    }
+
+    MemberRemovalDetails {
+        kind: MemberRemovalKind::Left,
+        reason: None,
+    }
+}
 
 pub fn format_welcome_message(cfg: &GmwConfig, user_id: &str, username: &str, display_name: &str) -> String {
     cfg.welcome_message_template
@@ -22,9 +88,45 @@ pub fn format_welcome_message(cfg: &GmwConfig, user_id: &str, username: &str, di
         .replace("{username}", username)
         .replace("{display_name}", display_name)
         .replace("{rules_channel}", &cfg.welcome_rules_channel_id)
+        .replace("{secondary_channel}", &cfg.welcome_secondary_channel_id)
+}
+
+pub fn format_goodbye_message(
+    cfg: &GmwConfig,
+    kind: MemberRemovalKind,
+    user_id: &str,
+    username: &str,
+    display_name: &str,
+    reason: Option<&str>,
+) -> String {
+    let template = match kind {
+        MemberRemovalKind::Left => &cfg.goodbye_leave_message_template,
+        MemberRemovalKind::Kicked => &cfg.goodbye_kick_message_template,
+        MemberRemovalKind::Banned => &cfg.goodbye_ban_message_template,
+    };
+
+    template
+        .replace("\\n", "\n")
+        .replace("{mention}", &format!("<@{user_id}>"))
+        .replace("{username}", username)
+        .replace("{display_name}", display_name)
+        .replace("{reason}", reason.unwrap_or(""))
 }
 
 pub fn render_welcome_card(username: &str, avatar_bytes: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    render_member_card("WELCOME", username, avatar_bytes, false)
+}
+
+pub fn render_bye_card(username: &str, avatar_bytes: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    render_member_card("BYE", username, avatar_bytes, true)
+}
+
+fn render_member_card(
+    title: &str,
+    username: &str,
+    avatar_bytes: Option<&[u8]>,
+    grayscale_avatar: bool,
+) -> Result<Vec<u8>, String> {
     let font = FontRef::try_from_slice(FONT_BYTES).map_err(|e| format!("font load failed: {e}"))?;
     let mut canvas = RgbaImage::new(CARD_WIDTH, CARD_HEIGHT);
 
@@ -53,9 +155,21 @@ pub fn render_welcome_card(username: &str, avatar_bytes: Option<&[u8]>) -> Resul
             let px = match &decoded_avatar {
                 Some(av) => {
                     let p = av.get_pixel(x, y);
-                    Rgba([p[0], p[1], p[2], ((p[3] as u16 * alpha as u16) / 255) as u8])
+                    let out_a = ((p[3] as u16 * alpha as u16) / 255) as u8;
+                    if grayscale_avatar {
+                        let luma = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round() as u8;
+                        Rgba([luma, luma, luma, out_a])
+                    } else {
+                        Rgba([p[0], p[1], p[2], out_a])
+                    }
                 }
-                None => Rgba([43, 45, 49, alpha]),
+                None => {
+                    if grayscale_avatar {
+                        Rgba([45, 45, 45, alpha])
+                    } else {
+                        Rgba([43, 45, 49, alpha])
+                    }
+                }
             };
             avatar_layer.put_pixel(x, y, px);
         }
@@ -81,9 +195,9 @@ pub fn render_welcome_card(username: &str, avatar_bytes: Option<&[u8]>) -> Resul
     overlay(&mut canvas, &avatar_shadow, 0, 0);
     overlay(&mut canvas, &avatar_layer, av_x, av_y);
 
-    // 2. Render crisp white "WELCOME" + uppercase username with blurred dark drop shadow
+    // 2. Render crisp white title + uppercase username with blurred dark drop shadow
     let mut text_mask = RgbaImage::new(CARD_WIDTH, CARD_HEIGHT);
-    draw_centered_text(&mut text_mask, &font, "WELCOME", 88.0, 318.0);
+    draw_centered_text(&mut text_mask, &font, title, 88.0, 318.0);
 
     let clean_name = truncate_upper(username.trim(), 24);
     if !clean_name.is_empty() {
@@ -169,6 +283,54 @@ fn draw_centered_text(canvas: &mut RgbaImage, font: &FontRef<'_>, text: &str, sc
     }
 }
 
+async fn fetch_avatar_bytes(avatar_url: &str) -> Option<Vec<u8>> {
+    match reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+        Ok(client) => match client.get(avatar_url).send().await {
+            Ok(resp) if resp.status().is_success() => resp.bytes().await.ok().map(|b| b.to_vec()),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
+async fn detect_member_removal(
+    ctx: &Context,
+    guild_id: GuildId,
+    target_user_id: u64,
+    event_ts: i64,
+) -> MemberRemovalDetails {
+    tokio::time::sleep(Duration::from_millis(AUDIT_LOG_DELAY_MS)).await;
+    match guild_id.audit_logs(&ctx.http, None, None, None, Some(10)).await {
+        Ok(logs) => {
+            let records: Vec<RemovalAuditRecord> = logs
+                .entries
+                .into_iter()
+                .map(|entry| {
+                    let action = match entry.action {
+                        AuditAction::Member(MemberAction::BanAdd) => AuditRemovalAction::Ban,
+                        AuditAction::Member(MemberAction::Kick) => AuditRemovalAction::Kick,
+                        _ => AuditRemovalAction::Other,
+                    };
+                    RemovalAuditRecord {
+                        target_user_id: entry.target_id.map(|id| id.get()),
+                        action,
+                        created_at_unix: entry.id.created_at().unix_timestamp(),
+                        reason: entry.reason,
+                    }
+                })
+                .collect();
+            classify_member_removal(&records, target_user_id, event_ts)
+        }
+        Err(err) => {
+            tracing::warn!(%guild_id, target_user_id, %err, "Failed to fetch audit log for member removal; falling back to leave");
+            MemberRemovalDetails {
+                kind: MemberRemovalKind::Left,
+                reason: None,
+            }
+        }
+    }
+}
+
 pub async fn handle_member_join(ctx: &Context, cfg: &GmwConfig, member: &Member) {
     if member.user.bot {
         return;
@@ -195,13 +357,7 @@ pub async fn handle_member_join(ctx: &Context, cfg: &GmwConfig, member: &Member)
         .static_avatar_url()
         .unwrap_or_else(|| member.user.default_avatar_url());
 
-    let avatar_bytes = match reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
-        Ok(client) => match client.get(&avatar_url).send().await {
-            Ok(resp) if resp.status().is_success() => resp.bytes().await.ok().map(|b| b.to_vec()),
-            _ => None,
-        },
-        Err(_) => None,
-    };
+    let avatar_bytes = fetch_avatar_bytes(&avatar_url).await;
 
     let uname_for_card = username.clone();
     let png_res =
@@ -215,5 +371,68 @@ pub async fn handle_member_join(ctx: &Context, cfg: &GmwConfig, member: &Member)
     match ChannelId::new(ch_u64).send_message(&ctx.http, msg).await {
         Ok(_) => tracing::info!(%user_id, %username, channel_id = %ch_str, "Sent welcome message"),
         Err(err) => tracing::warn!(%user_id, channel_id = %ch_str, %err, "Failed to send welcome message"),
+    }
+}
+
+pub async fn handle_member_leave(
+    ctx: &Context,
+    cfg: &GmwConfig,
+    guild_id: GuildId,
+    user: &User,
+    member_data: Option<&Member>,
+) {
+    if user.bot {
+        return;
+    }
+    let Some(ch_str) = cfg.goodbye_channel_id.as_deref().or(cfg.welcome_channel_id.as_deref()) else {
+        return;
+    };
+    let guild_str = guild_id.to_string();
+    if !cfg.effective_monitor_guild_ids.is_empty() && !cfg.effective_monitor_guild_ids.iter().any(|g| g == &guild_str) {
+        return;
+    }
+    let Ok(ch_u64) = ch_str.parse::<u64>() else {
+        tracing::warn!(channel_id = %ch_str, "Invalid goodbye/welcome channel ID");
+        return;
+    };
+
+    let event_ts = chrono::Utc::now().timestamp();
+    let user_id = user.id.to_string();
+    let username = user.name.clone();
+    let display_name = member_data
+        .map(|m| m.display_name().to_string())
+        .or_else(|| user.global_name.clone())
+        .unwrap_or_else(|| user.name.clone());
+    let avatar_url = user.static_avatar_url().unwrap_or_else(|| user.default_avatar_url());
+
+    let (removal, avatar_bytes) = tokio::join!(
+        detect_member_removal(ctx, guild_id, user.id.get(), event_ts),
+        fetch_avatar_bytes(&avatar_url)
+    );
+
+    let content = format_goodbye_message(
+        cfg,
+        removal.kind,
+        &user_id,
+        &username,
+        &display_name,
+        removal.reason.as_deref(),
+    );
+
+    let uname_for_card = username.clone();
+    let png_res = tokio::task::spawn_blocking(move || render_bye_card(&uname_for_card, avatar_bytes.as_deref())).await;
+
+    let mut msg = CreateMessage::new().content(content);
+    if let Ok(Ok(png_bytes)) = png_res {
+        msg = msg.add_file(CreateAttachment::bytes(png_bytes, "bye.png"));
+    }
+
+    match ChannelId::new(ch_u64).send_message(&ctx.http, msg).await {
+        Ok(_) => {
+            tracing::info!(%user_id, %username, channel_id = %ch_str, kind = ?removal.kind, "Sent goodbye message")
+        }
+        Err(err) => {
+            tracing::warn!(%user_id, channel_id = %ch_str, kind = ?removal.kind, %err, "Failed to send goodbye message")
+        }
     }
 }

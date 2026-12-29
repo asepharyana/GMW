@@ -418,11 +418,186 @@ fn welcome_message_and_card_rendering() {
     let text = format_welcome_message(&cfg, "348693020817883137", "not.hingness", "not.hingness");
     assert_eq!(
         text,
-        "Selamat datang di server discord enggan ngoding <@348693020817883137>!\nJangan lupa baca <#1206214656625217567> dulu ya...!\nSeberapa enggan lo ngoding?"
+        "Selamat datang di server discord enggan ngoding <@348693020817883137>!\nJangan lupa baca <#1206214656625217567> dan <#1206572753545601114> dulu ya...!\nSeberapa enggan lo ngoding?"
+    );
+
+    let custom_cfg = GmwConfig::from_env_lookup(|k| match k {
+        "WELCOME_SECONDARY_CHANNEL_ID" => Some("999888777666555444".to_string()),
+        _ => None,
+    })
+    .expect("custom config");
+    let custom_text = format_welcome_message(&custom_cfg, "348693020817883137", "not.hingness", "not.hingness");
+    assert_eq!(
+        custom_text,
+        "Selamat datang di server discord enggan ngoding <@348693020817883137>!\nJangan lupa baca <#1206214656625217567> dan <#999888777666555444> dulu ya...!\nSeberapa enggan lo ngoding?"
     );
 
     let png = render_welcome_card("NOT.HINGNESS", None).expect("render welcome card");
     assert!(png.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
     let decoded = image::load_from_memory(&png).expect("decode png");
     assert_eq!((decoded.width(), decoded.height()), (1024, 500));
+}
+
+#[test]
+fn goodbye_message_classification_and_grayscale_card() {
+    use std::io::Cursor;
+
+    use app::config::gmw::GmwConfig;
+    use app::discord::capture::is_bot_excluded;
+    use app::discord::welcome::{
+        AuditRemovalAction, MemberRemovalKind, RemovalAuditRecord, classify_member_removal, format_goodbye_message,
+        render_bye_card, render_welcome_card,
+    };
+    use image::{ImageFormat, Rgba, RgbaImage};
+
+    let cfg = GmwConfig::from_env_lookup(|_| None).expect("default config");
+    assert_eq!(
+        format_goodbye_message(
+            &cfg,
+            MemberRemovalKind::Left,
+            "348693020817883137",
+            "not.hingness",
+            "Not",
+            None
+        ),
+        "Selamat tinggal <@348693020817883137>! Terima kasih sudah mampir di server discord enggan ngoding."
+    );
+    assert_eq!(
+        format_goodbye_message(
+            &cfg,
+            MemberRemovalKind::Kicked,
+            "348693020817883137",
+            "not.hingness",
+            "Not",
+            None
+        ),
+        "<@348693020817883137> telah di-kick dari server discord enggan ngoding."
+    );
+    assert_eq!(
+        format_goodbye_message(
+            &cfg,
+            MemberRemovalKind::Banned,
+            "348693020817883137",
+            "not.hingness",
+            "Not",
+            None
+        ),
+        "<@348693020817883137> telah di-ban dari server discord enggan ngoding."
+    );
+
+    let custom_cfg = GmwConfig::from_env_lookup(|k| match k {
+        "GOODBYE_CHANNEL_ID" => Some("555666777".to_string()),
+        "GOODBYE_BAN_MESSAGE_TEMPLATE" => {
+            Some("Bye {username} ({display_name}) {mention}\\nReason: {reason}".to_string())
+        }
+        _ => None,
+    })
+    .expect("custom config");
+    assert_eq!(
+        format_goodbye_message(
+            &custom_cfg,
+            MemberRemovalKind::Banned,
+            "42",
+            "spammer",
+            "Spam Bot",
+            Some("spamming links")
+        ),
+        "Bye spammer (Spam Bot) <@42>\nReason: spamming links"
+    );
+    assert!(is_bot_excluded(&custom_cfg, true, "555666777"));
+
+    // Solid red avatar PNG to verify grayscale conversion on BYE card vs color on WELCOME card.
+    let mut red_avatar = RgbaImage::new(64, 64);
+    for px in red_avatar.pixels_mut() {
+        *px = Rgba([255, 0, 0, 255]);
+    }
+    let mut avatar_png = Vec::new();
+    red_avatar
+        .write_to(&mut Cursor::new(&mut avatar_png), ImageFormat::Png)
+        .expect("encode avatar");
+
+    let bye_png = render_bye_card("NOT.HINGNESS", Some(&avatar_png)).expect("render bye card");
+    let welcome_png = render_welcome_card("NOT.HINGNESS", Some(&avatar_png)).expect("render welcome card");
+    assert!(bye_png.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
+    assert_ne!(bye_png, welcome_png);
+
+    let bye_img = image::load_from_memory(&bye_png).expect("decode bye png").to_rgba8();
+    assert_eq!((bye_img.width(), bye_img.height()), (1024, 500));
+    for px in bye_img.pixels() {
+        assert_eq!(px[0], px[1], "bye card pixel must be grayscale");
+        assert_eq!(px[1], px[2], "bye card pixel must be grayscale");
+    }
+
+    let welcome_img = image::load_from_memory(&welcome_png)
+        .expect("decode welcome png")
+        .to_rgba8();
+    let center = welcome_img.get_pixel(512, 165);
+    assert!(
+        center[0] > center[1] && center[0] > center[2],
+        "welcome avatar should keep color"
+    );
+
+    let now = 1_700_000_000;
+    let kick = classify_member_removal(
+        &[RemovalAuditRecord {
+            target_user_id: Some(123),
+            action: AuditRemovalAction::Kick,
+            created_at_unix: now - 3,
+            reason: Some("rule violation".into()),
+        }],
+        123,
+        now,
+    );
+    assert_eq!(kick.kind, MemberRemovalKind::Kicked);
+    assert_eq!(kick.reason.as_deref(), Some("rule violation"));
+
+    let ban = classify_member_removal(
+        &[RemovalAuditRecord {
+            target_user_id: Some(123),
+            action: AuditRemovalAction::Ban,
+            created_at_unix: now - 5,
+            reason: Some("scam".into()),
+        }],
+        123,
+        now,
+    );
+    assert_eq!(ban.kind, MemberRemovalKind::Banned);
+    assert_eq!(ban.reason.as_deref(), Some("scam"));
+
+    let stale = classify_member_removal(
+        &[RemovalAuditRecord {
+            target_user_id: Some(123),
+            action: AuditRemovalAction::Kick,
+            created_at_unix: now - 30,
+            reason: Some("old".into()),
+        }],
+        123,
+        now,
+    );
+    assert_eq!(stale.kind, MemberRemovalKind::Left);
+    assert_eq!(stale.reason, None);
+
+    let different_user = classify_member_removal(
+        &[RemovalAuditRecord {
+            target_user_id: Some(999),
+            action: AuditRemovalAction::Ban,
+            created_at_unix: now - 1,
+            reason: Some("wrong user".into()),
+        }],
+        123,
+        now,
+    );
+    assert_eq!(different_user.kind, MemberRemovalKind::Left);
+
+    let other_action = classify_member_removal(
+        &[RemovalAuditRecord {
+            target_user_id: Some(123),
+            action: AuditRemovalAction::Other,
+            created_at_unix: now - 1,
+            reason: None,
+        }],
+        123,
+        now,
+    );
+    assert_eq!(other_action.kind, MemberRemovalKind::Left);
 }

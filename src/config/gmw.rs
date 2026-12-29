@@ -29,7 +29,12 @@ pub struct GmwConfig {
     // Welcome
     pub welcome_channel_id: Option<String>,
     pub welcome_rules_channel_id: String,
+    pub welcome_secondary_channel_id: String,
     pub welcome_message_template: String,
+    pub goodbye_channel_id: Option<String>,
+    pub goodbye_leave_message_template: String,
+    pub goodbye_kick_message_template: String,
+    pub goodbye_ban_message_template: String,
 
     // Server & Auth
     pub node_env: String,
@@ -258,9 +263,23 @@ impl GmwConfig {
             ai_skip_analysis_thread_ids: split_set("AI_SKIP_ANALYSIS_THREAD_IDS", ""),
             welcome_channel_id: opt_non_empty("WELCOME_CHANNEL_ID"),
             welcome_rules_channel_id: str_or("WELCOME_RULES_CHANNEL_ID", "1206214656625217567"),
+            welcome_secondary_channel_id: str_or("WELCOME_SECONDARY_CHANNEL_ID", "1206572753545601114"),
             welcome_message_template: str_or(
                 "WELCOME_MESSAGE_TEMPLATE",
-                "Selamat datang di server discord enggan ngoding {mention}!\nJangan lupa baca <#{rules_channel}> dulu ya...!\nSeberapa enggan lo ngoding?",
+                "Selamat datang di server discord enggan ngoding {mention}!\nJangan lupa baca <#{rules_channel}> dan <#{secondary_channel}> dulu ya...!\nSeberapa enggan lo ngoding?",
+            ),
+            goodbye_channel_id: opt_non_empty("GOODBYE_CHANNEL_ID"),
+            goodbye_leave_message_template: str_or(
+                "GOODBYE_LEAVE_MESSAGE_TEMPLATE",
+                "Selamat tinggal {mention}! Terima kasih sudah mampir di server discord enggan ngoding.",
+            ),
+            goodbye_kick_message_template: str_or(
+                "GOODBYE_KICK_MESSAGE_TEMPLATE",
+                "{mention} telah di-kick dari server discord enggan ngoding.",
+            ),
+            goodbye_ban_message_template: str_or(
+                "GOODBYE_BAN_MESSAGE_TEMPLATE",
+                "{mention} telah di-ban dari server discord enggan ngoding.",
             ),
             node_env,
             log_level: str_or("LOG_LEVEL", "info"),
