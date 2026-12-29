@@ -15,18 +15,8 @@ function configureReverbEcho() {
         return;
     }
 
-    let sharedReverb: { key?: string; host?: string; port?: number; scheme?: string } = {};
-    try {
-        const rawPage =
-            document.querySelector('script[data-page="app"][type="application/json"]')?.textContent ||
-            document.getElementById('app')?.dataset.page;
-        if (rawPage) {
-            const parsed = JSON.parse(rawPage);
-            sharedReverb = parsed?.props?.reverb ?? {};
-        }
-    } catch {
-        // fallback to defaults
-    }
+    const pageProps = embeddedPageProps();
+    const sharedReverb: { key?: string; host?: string; port?: number; scheme?: string } = pageProps?.reverb ?? {};
 
     const isHttps = window.location.protocol === 'https:';
     const port = isHttps ? 443 : sharedReverb.port || 8080;
@@ -43,27 +33,31 @@ function configureReverbEcho() {
     });
 }
 
-/**
- * The locale the server rendered this document in.
- *
- * Read from the embedded page props, the same place Echo reads `reverb` from.
- * The server also writes it into `<html lang>`, so a mismatch between the two
- * would show up as untranslated text in a correctly-tagged document.
- */
-function resolvedLocale(): Locale {
+/** Props embedded by the server, read before Inertia mounts. */
+function embeddedPageProps(): {
+    locale?: unknown;
+    reverb?: { key?: string; host?: string; port?: number; scheme?: string };
+} | null {
     try {
         const rawPage =
             document.querySelector('script[data-page="app"][type="application/json"]')?.textContent ||
             document.getElementById('app')?.dataset.page;
-        if (rawPage) {
-            const parsed = JSON.parse(rawPage);
-            const value = parsed?.props?.locale;
-            if (isLocale(value)) return value;
-        }
+        if (!rawPage) return null;
+        return JSON.parse(rawPage)?.props ?? null;
     } catch {
-        // fall through to the default below
+        return null;
     }
-    return DEFAULT_LOCALE;
+}
+
+/**
+ * The locale the server rendered this document in.
+ *
+ * The server also writes it into `<html lang>`, so a mismatch between the two
+ * would show up as untranslated text in a correctly-tagged document.
+ */
+function resolvedLocale(): Locale {
+    const value = embeddedPageProps()?.locale;
+    return isLocale(value) ? value : DEFAULT_LOCALE;
 }
 
 const locale = resolvedLocale();

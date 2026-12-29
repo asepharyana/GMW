@@ -6,7 +6,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowRight, Gauge, Hash, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
-import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading } from '@/components/ui';
+import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading, RecordAvatar } from '@/components/ui';
 import { fetchJson } from '@/lib/api';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
@@ -90,11 +90,6 @@ export default function Dashboard({
     const refreshDecisionsRef = useRef<() => void>(() => {});
     const days = activity;
     const maxActivity = Math.max(1, ...days.map((item) => item.count));
-    // The y-axis needs a round top and evenly spaced ticks. Scaling bars to the
-    // raw maximum made the four quarter-ticks round to uneven values (a peak of
-    // 5 rendered 5,4,3,1,0) and left no headroom, so the tallest bar touched the
-    // top gridline. Round the axis up to a "nice" number and divide it into
-    // quarters that are guaranteed to be whole numbers.
     const axisTop = niceAxisTop(maxActivity);
     const tickStep = axisTop / 4;
     const yTicks = [4, 3, 2, 1, 0].map((i) => i * tickStep);
@@ -1008,9 +1003,7 @@ export default function Dashboard({
                                 key={user.userId}
                             >
                                 <span className="rank-index">{String(index + 1).padStart(2, '0')}</span>
-                                <span className={`record-avatar avatar-tone-${index % 5}`}>
-                                    {user.username.slice(0, 2).toUpperCase()}
-                                </span>
+                                <RecordAvatar name={user.username} index={index} />
                                 <div className="rank-main">
                                     <strong>{user.username}</strong>
                                     <div className="rank-meter">

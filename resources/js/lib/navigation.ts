@@ -29,8 +29,6 @@ export const navItems: readonly NavItem[] = [
     },
 ] as const;
 
-export const DEFAULT_ROUTE = '/dashboard';
-
 /** Strip the query, hash, and trailing slash so `/messages?x=1` matches `/messages`. */
 export function normalizePath(pathname: string): string {
     return pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/';

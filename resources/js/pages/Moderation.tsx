@@ -365,7 +365,7 @@ export default function Moderation({
 
     useEffect(() => {
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-        const activeTab = pageRef.current?.querySelector<HTMLElement>('.filter-tabs button.active');
+        const activeTab = pageRef.current?.querySelector<HTMLElement>('.filter-tabs button[aria-pressed="true"]');
         if (!activeTab) return;
         const tween = gsap.fromTo(
             activeTab,
@@ -493,7 +493,6 @@ export default function Moderation({
                                     key={filter.value || 'all'}
                                     type="button"
                                     aria-pressed={statusFilter === filter.value}
-                                    className={statusFilter === filter.value ? 'active' : ''}
                                     onClick={() => {
                                         statusRef.current = filter.value;
                                         setStatusFilter(filter.value);

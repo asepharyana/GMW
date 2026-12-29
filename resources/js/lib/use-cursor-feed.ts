@@ -73,7 +73,6 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
 
     const requestRef = useRef<AbortController | null>(null);
     const requestNumber = useRef(0);
-    const requestPending = useRef(false);
     const hasOlderPages = useRef(false);
     const filterRef = useRef<F>(initialFilter);
     const displayedFilterRef = useRef<F>(initialFilter);
@@ -95,7 +94,6 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
             const controller = new AbortController();
             requestRef.current = controller;
             const number = ++requestNumber.current;
-            requestPending.current = true;
             setLoading(true);
             setError('');
             failedRequest.current = null;
@@ -124,10 +122,7 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
                     setError(cause instanceof Error ? cause.message : errorMessage);
                 }
             } finally {
-                if (number === requestNumber.current) {
-                    requestPending.current = false;
-                    setLoading(false);
-                }
+                if (number === requestNumber.current) setLoading(false);
             }
         },
         [errorMessage],
