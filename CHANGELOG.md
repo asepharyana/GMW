@@ -1,3 +1,10 @@
+# [1.29.0](https://github.com/MythEclipse/GMW/compare/v1.28.2...v1.29.0) (2026-12-29)
+
+
+### Features
+
+* **welcome:** add secondary channel mention and grayscale goodbye card ([3702087](https://github.com/MythEclipse/GMW/commit/370208732b321508f70100d4fa5186d20332e169))
+
 ## [1.28.2](https://github.com/MythEclipse/GMW/compare/v1.28.1...v1.28.2) (2026-12-29)
 
 
