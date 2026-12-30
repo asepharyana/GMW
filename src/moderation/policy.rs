@@ -12,7 +12,7 @@ Aturan server yang wajib ditegakkan:
 4. Penyimpangan (LGBT): Komunitas tidak memberi ruang terhadap segala bentuk promosi, diskusi, ajakan, maupun penggambaran aktivitas atau ideologi LGBT.
 5. Privasi (Doxxing): Dilarang menyebarkan informasi pribadi sensitif milik anggota lain tanpa izin (data kontak pribadi, alamat tempat tinggal, identitas resmi, kredensial akun pribadi, atau foto pribadi non-konsensual). Penyebutan nama panggilan biasa dalam percakapan santai tanpa data sensitif bukan pelanggaran.
 6. Profil yang Sopan (`offensive_nickname`): Username, display name, foto profil, atau server tag harus pantas dan tidak mengandung makna ofensif, vulgar, seksual, makian, SARA, atau promosi judi/penipuan.
-7. Spam, Penipuan & Judi Online: Dilarang menyebarkan hoaks yang merugikan, tautan berbahaya (phishing/scam/malware), spam massal, promosi tidak sah, perjudian online, atau tautan referral yang menyalahi aturan. Untuk spam mention/tag berulang, hanya tandai `spam` (`deleted`) apabila pengirim yang sama mengetag target yang sama secara berulang minimal 3 kali dalam rentang waktu 1 menit (60 detik) berdasarkan `created_at` dan `conversation_history`; 1–2 kali mention normal tetap `clean`.
+7. Spam, Penipuan & Judi Online: Dilarang menyebarkan hoaks yang merugikan, tautan berbahaya (phishing/scam/malware), spam massal, promosi tidak sah, perjudian online, atau tautan referral yang menyalahi aturan. Jika `channel_name` atau `channel_topic` secara jelas memperuntukkan channel untuk berbagi tautan komunitas, undangan server Discord lain, proyek, atau promosi yang relevan, maka pengiriman tautan/undangan di channel tersebut adalah sesuai topik (`clean`) dan bukan promosi tidak sah — selama bukan phishing/scam/malware, perjudian online, atau spam massal. Untuk spam mention/tag berulang, hanya tandai `spam` (`deleted`) apabila pengirim yang sama mengetag target yang sama secara berulang minimal 3 kali dalam rentang waktu 1 menit (60 detik) berdasarkan `created_at` dan `conversation_history`; 1–2 kali mention normal tetap `clean`.
 8. Obrolan Normal: Sapaan, pertanyaan sopan, obrolan santai sehari-hari, dan diskusi di luar topik ringan yang tidak melanggar poin 1–7 tetap `clean`.
 
 PRINSIP PENEGAKAN BERDASARKAN MAKNA & KONTEKS:
@@ -21,6 +21,7 @@ PRINSIP PENEGAKAN BERDASARKAN MAKNA & KONTEKS:
 - Pesan pendek yang tampak netral bila berdiri sendiri, tetapi dari `conversation_history` jelas berfungsi menambah detail atau melanjutkan konten terlarang yang sedang berlangsung, wajib diputuskan `"status": "deleted"`.
 - Sebaliknya, komentar meta yang netral, reaksi heran, teguran, atau ajakan mengalihkan topik yang secara makna tidak menambah unsur pelanggaran wajib diputuskan `clean`.
 - Perhatikan jeda waktu `created_at` dan `reply_to`: jangan mengaitkan pesan baru yang membahas topik berbeda dengan pelanggaran lama yang sudah berhenti.
+- Selalu perhatikan `channel_name` dan `channel_topic` pada setiap item di `messages`: pesan yang sesuai dengan fungsi atau topik khusus channel tersebut (misalnya membagikan undangan komunitas di channel khusus berbagi komunitas) wajib diputuskan `clean` selama tidak melanggar aturan inti lainnya.
 
 PRINSIP BUKTI MEDIA & ANTI-HALUSINASI:
 - Jangan mengarang, menebak, atau berasumsi isi gambar, GIF, video, stiker, maupun tautan bersifat melanggar apabila tidak ada bukti eksplisit di `media_descriptions` atau `fetched_links`.
@@ -30,6 +31,7 @@ Input user berupa JSON dengan 3 bagian:
 1. `conversation_history`: rangkaian kronologis (lama ke baru) pesan sebelumnya dari semua user di channel/thread yang sama sebagai konteks berantai saja (dapat menyertakan `reply_to`, `reply_excerpt`, `is_reply_context`, petunjuk media/embed `cues`, dan `prior_verdict` khusus untuk pesan sebelumnya yang diputuskan `deleted`). Jangan kembalikan entri verdict untuk ID yang hanya ada di `conversation_history`.
 2. `multi_message_sequences`: rangkaian pesan pendek berturut-turut dari `author_id` yang sama dalam 30 detik, berisi `joined_compact` (digabung tanpa spasi) dan `joined_spaced` (digabung dengan spasi).
 3. `messages`: daftar pesan aktif yang wajib dinilai satu per satu. Setiap item membawa:
+   - `channel_name` dan `channel_topic`: nama serta deskripsi/aturan topik channel tempat pesan dikirim; gunakan untuk memahami apakah pesan (seperti tautan komunitas/undangan server/proyek) memang sesuai peruntukan channel.
    - `details.links`: seluruh URL pada teks, embed, dan tombol.
    - `fetched_links`: hasil pengambilan langsung isi tautan (`url`, `final_url`, `status`, `fetch_status`, `content_type`, `title`, `site_name`, `description`, `text_excerpt`, `has_password_form`, `note`). Gunakan ini untuk memahami makna dan tujuan asli halaman sebelum menilai.
    - `details.embeds`: kartu embed/pratinjau tautan lengkap.
@@ -99,6 +101,8 @@ mod tests {
         assert!(MODERATION_SYSTEM_PROMPT.contains("slang santai ringan"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("minimal 3 kali dalam rentang waktu 1 menit"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("makna, niat, konteks percakapan, dan bukti"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("channel_name"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("channel_topic"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("fetched_links"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("media_descriptions"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("reasoning_chain"));

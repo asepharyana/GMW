@@ -763,32 +763,8 @@ pub async fn run_once(
             let media_candidates = collect_message_media(msg_attachments, parsed_metadata.as_ref(), &fetched_links);
             let media_notes = describe_media_candidates(cfg, ai, &state.safe_http, &media_candidates).await;
 
-            let display_nick = parsed_metadata
-                .as_ref()
-                .and_then(|v| {
-                    v.pointer("/member/displayName")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned)
-                })
-                .unwrap_or_else(|| msg.username.clone());
-
-            let details = parsed_metadata
-                .as_ref()
-                .map(crate::discord::metadata::details_for_prompt)
-                .unwrap_or_else(|| json!({}));
-
-            let target_prompt_item = json!({
-                "message_id": msg.id,
-                "channel_id": msg.channel_id,
-                "author_id": msg.author_id,
-                "username": msg.username,
-                "display_name": display_nick,
-                "content": msg.content,
-                "created_at": msg.created_at,
-                "media_descriptions": media_notes,
-                "fetched_links": fetched_links_json,
-                "details": details,
-            });
+            let target_prompt_item =
+                build_target_prompt_item(msg, parsed_metadata.as_ref(), &media_notes, &fetched_links_json);
 
             let prior_for_msg: Vec<ChainMessage> = chain_history
                 .iter()
@@ -957,6 +933,52 @@ pub async fn run_once(
     }
 
     Ok(())
+}
+
+fn build_target_prompt_item(
+    msg: &ClaimedMessage,
+    parsed_metadata: Option<&Value>,
+    media_notes: &[String],
+    fetched_links_json: &[Value],
+) -> Value {
+    let display_nick = parsed_metadata
+        .and_then(|v| {
+            v.pointer("/member/displayName")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .unwrap_or_else(|| msg.username.clone());
+
+    let channel_name = parsed_metadata
+        .and_then(|v| v.pointer("/channel/name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let channel_topic = parsed_metadata
+        .and_then(|v| v.pointer("/channel/topic"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let details = parsed_metadata
+        .map(crate::discord::metadata::details_for_prompt)
+        .unwrap_or_else(|| json!({}));
+
+    json!({
+        "message_id": msg.id,
+        "channel_id": msg.channel_id,
+        "channel_name": channel_name,
+        "channel_topic": channel_topic,
+        "author_id": msg.author_id,
+        "username": msg.username,
+        "display_name": display_nick,
+        "content": msg.content,
+        "created_at": msg.created_at,
+        "media_descriptions": media_notes,
+        "fetched_links": fetched_links_json,
+        "details": details,
+    })
 }
 
 fn row_to_chain_message(r: &laravel::db::Row, cipher: &DataCipher) -> Option<ChainMessage> {
@@ -1557,8 +1579,8 @@ fn retry_schedule(cfg: &GmwConfig, attempt: i32, now: i64) -> (&'static str, i64
 #[cfg(test)]
 mod tests {
     use super::{
-        ClaimedMessage, StoredAttachment, collect_message_links, collect_message_media, persist_verdicts,
-        reschedule_failed, retry_schedule, verdict_attempt_outcome,
+        ClaimedMessage, StoredAttachment, build_target_prompt_item, collect_message_links, collect_message_media,
+        persist_verdicts, reschedule_failed, retry_schedule, verdict_attempt_outcome,
     };
     use crate::config::gmw::GmwConfig;
     use crate::moderation::links::{DiscoveredMedia, LinkInspection};
@@ -1782,5 +1804,49 @@ mod tests {
             }
             db::query!("DELETE FROM messages WHERE id = {message.id}").delete().await.unwrap();
         }).await;
+    }
+
+    #[test]
+    fn build_target_prompt_item_includes_channel_name_and_topic() {
+        let msg = ClaimedMessage {
+            id: "m-1".into(),
+            channel_id: "1222776746038792274".into(),
+            thread_id: None,
+            author_id: "u-1".into(),
+            content: "Komunitas Ngoding pakai Ai https://discord.gg/example".into(),
+            username: "tester".into(),
+            metadata: None,
+            reference_message_id: None,
+            created_at: 1_000,
+            attempts: 1,
+            has_media: false,
+            is_nsfw: false,
+            is_private: false,
+        };
+        let meta = serde_json::json!({
+            "channel": {
+                "id": "1222776746038792274",
+                "name": "share-komunitas",
+                "topic": "Tempat untuk share link komunitas di berbagai platform",
+                "nsfw": false,
+                "private": false,
+            },
+            "member": {
+                "displayName": "Tester"
+            }
+        });
+
+        let item = build_target_prompt_item(&msg, Some(&meta), &[], &[]);
+        assert_eq!(item["channel_id"], "1222776746038792274");
+        assert_eq!(item["channel_name"], "share-komunitas");
+        assert_eq!(
+            item["channel_topic"],
+            "Tempat untuk share link komunitas di berbagai platform"
+        );
+        assert_eq!(item["display_name"], "Tester");
+
+        let item_without_meta = build_target_prompt_item(&msg, None, &[], &[]);
+        assert!(item_without_meta["channel_name"].is_null());
+        assert!(item_without_meta["channel_topic"].is_null());
     }
 }
