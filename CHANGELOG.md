@@ -1,3 +1,10 @@
+## [1.29.2](https://github.com/MythEclipse/GMW/compare/v1.29.1...v1.29.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **moderation:** pass channel name and topic to AI moderation prompt ([0b32cc3](https://github.com/MythEclipse/GMW/commit/0b32cc3222c5606bcaef0de6799f6444e60e1c63))
+
 ## [1.29.1](https://github.com/MythEclipse/GMW/compare/v1.29.0...v1.29.1) (2026-12-29)
 
 # [1.29.0](https://github.com/MythEclipse/GMW/compare/v1.28.2...v1.29.0) (2026-12-29)
