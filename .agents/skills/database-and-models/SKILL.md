@@ -50,7 +50,7 @@ pub struct Post {
 - Migrations are forward-only—there is no `down` function or rollback command. Never edit or rename a migration that has already run in a shared or production environment; write a new forward migration instead. During local development before deploy, you can edit an unshipped migration and rebuild with `laravel migrate:fresh`.
 - Accept `&mut Transaction<'_>` by default so Laravel runs the migration inside a transaction. Accept `&Connection` only when a statement cannot run in a transaction (such as a concurrent PostgreSQL index build or a batched backfill).
 - On MySQL and MariaDB, DDL statements commit implicitly—keep each table change in its own migration file if targeting MySQL.
-- Use the built-in macros for framework-managed tables rather than hand-writing their schemas: `laravel::cache::tables!()`, `laravel::feature::table!()`, `laravel::queue::tables!()`, `laravel::session::table!()`, and `laravel::workflow::tables!()`.
+- Use the built-in macros for framework-managed tables rather than hand-writing their schemas: `laravel::cache::tables!()`, `laravel::feature::table!()`, `laravel::queue::tables!()`, `laravel::session::table!()`, `laravel::workflow::tables!()`, and `laravel::ai::tables!()` (when the `ai` feature is enabled).
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs

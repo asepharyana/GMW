@@ -10,7 +10,7 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = { version = "0.5", features = ["database-postgres", "reverb", "ai"] }
+laravel-rust = { version = "0.7", features = ["database-postgres", "reverb", "ai"] }
 serenity = { version = "0.12", default-features = false, features = [
     "client",
     "gateway",

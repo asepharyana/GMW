@@ -5,7 +5,7 @@ description: Writes straightforward, high-signal tests for Laravel for Rust appl
 
 # Testing Laravel for Rust Applications
 
-Consult `<docs>/testing.md` (found via `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs`) and the `# Testing` section of any subsystem guide (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `http-client.md`, `filesystem.md`) for exact assertion methods.
+Consult `<docs>/testing.md` (found via `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs`) and the `# Testing` section of any subsystem guide (`queues.md`, `mail.md`, `events.md`, `notifications.md`, `http-client.md`, `filesystem.md`, `ai.md`) for exact assertion methods.
 
 ## Core Testing Philosophy
 
@@ -71,7 +71,7 @@ async fn users_can_create_a_post(app: Application) -> laravel::Result<()> {
 - Route URLs: `route!(posts::show, &post)?` builds a URL. Use `.assert_redirect_to_route(posts::show, &post)` to check a redirect.
 - Web / Inertia forms: `.form([("key", "value")])` (validation failures redirect back with session errors).
 - JSON APIs: `.json(json!({ ... }))` (sets `Accept: application/json`).
-- Auth: `.acting_as(&user)` for session auth; `.token("...")` for bearer tokens.
+- Auth: `.acting_as(&user)` for session auth (chain `.with_scopes([...])` for token scopes or `.password_confirmed()` for `RequirePassword` routes); `.token("...")` for real bearer tokens; `.two_factor_code()` on the response that started 2FA setup, or `TwoFactorCredentials::generate()` with `credentials.current_code()` for 2FA login tests.
 - Inertia assertions: `.assert_inertia().component("Posts/Index").has("posts")` (see `<docs>/inertia.md#testing-pages`).
 - Database assertions: `app.assert_database_has`, `assert_database_missing`, `assert_database_count`, `assert_model_exists`, `assert_model_missing`, or query the model directly and use `assert_eq!`.
 
@@ -97,6 +97,7 @@ Always bind the fake handle to a named variable—never `let _ = mail::fake();`,
 | Broadcasting | `let broadcast = broadcast::fake();` |
 | Feature flags | `feature::fake(features::new_api, true);` (pins the flag, no handle) |
 | Processes | `let process = process::fake();` |
+| AI SDK (`ai` feature) | `let fake = MyAgent::fake();` (or `ai::fake()`, `ai::fake_images()`, `ai::fake_audio()`, `ai::fake_transcriptions()`, `ai::fake_embeddings()`, `ai::fake_classification()`) |
 
 Prefer faking notifications as a whole (`notification::fake()`) rather than faking individual delivery channels like SMS or Slack separately. For custom application services bound in the container, use `app.swap(MyService::fake())` or `app.swap_as(...)` before sending requests.
 
