@@ -39,7 +39,7 @@ export default function Welcome({ laravelVersion }: Props) {
                 <Hairline />
                 <div className="welcome-locale">
                     <Kicker>{isId ? 'Bahasa' : 'Locale'}</Kicker>
-                    <LocaleForm locale={locale} csrfToken="" currentUrl="/welcome" />
+                    <LocaleForm locale={locale} currentUrl="/welcome" />
                 </div>
                 <Hairline />
                 <Well>

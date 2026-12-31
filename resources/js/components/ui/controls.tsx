@@ -1,4 +1,4 @@
-import { useForm } from '@inertiajs/react';
+import { useForm, usePage } from '@inertiajs/react';
 import { useI18n } from '@/lib/i18n/provider';
 import { toggleTheme, currentTheme } from '@/lib/theme';
 
@@ -9,11 +9,16 @@ export interface LocaleFormProps {
     currentUrl?: string;
 }
 
-export function LocaleForm({ locale, csrfToken = '', currentUrl }: LocaleFormProps) {
+export function LocaleForm({ locale, csrfToken, currentUrl }: LocaleFormProps) {
     const { t } = useI18n();
+    // The token the server shares in every Inertia page prop (the session
+    // CSRF token). A caller may override it; without one we fall back to it
+    // instead of posting an empty `_token` that the web gate rejects.
+    const page = usePage<{ csrfToken?: string }>();
+    const token = csrfToken ?? page.props.csrfToken ?? '';
     const form = useForm({
         locale,
-        _token: csrfToken,
+        _token: token,
         redirect: currentUrl ?? '',
     });
 

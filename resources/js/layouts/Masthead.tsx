@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import { FolioMark } from '@/components/ui/identity';
 import { ThemeSwitch } from '@/components/ui/controls';
@@ -13,6 +13,7 @@ interface MastheadProps {
 /** Top masthead band: 48px, solid surface, no blur. */
 export function Masthead({ activePath }: MastheadProps) {
     const { t, locale } = useI18n();
+    const { csrfToken } = usePage<{ csrfToken?: string }>().props;
     const [scrollDir, setScrollDir] = useState<'up' | 'down' | null>(null);
     const lastY = useRef(0);
 
@@ -69,7 +70,7 @@ export function Masthead({ activePath }: MastheadProps) {
 
                 <div className="masthead-right">
                     <ThemeSwitch />
-                    <LocaleForm locale={locale} />
+                    <LocaleForm locale={locale} csrfToken={csrfToken} />
                     <button
                         type="button"
                         className="icon-button conduit-trigger"
