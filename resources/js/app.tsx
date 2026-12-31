@@ -1,10 +1,11 @@
 import '../css/app.css';
-import '@fontsource-variable/manrope';
+import '@fontsource-variable/fraunces';
+import '@fontsource-variable/public-sans';
 import '@fontsource-variable/jetbrains-mono';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { configureEcho } from '@laravel/echo-react';
 import type { ComponentType } from 'react';
-import { Shell } from '@/layouts/Shell';
+import { LedgerShell } from '@/layouts/LedgerShell';
 import { DEFAULT_LOCALE, isLocale, type Locale } from '@/lib/i18n';
 import { loadDictionary } from '@/lib/i18n/dictionaries';
 import { I18nProvider } from '@/lib/i18n/provider';
@@ -72,7 +73,7 @@ configureReverbEcho();
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: '#3df2b2',
+        color: 'var(--accent-fill)',
     },
     /**
      * Wrap each page rather than the whole app.
@@ -98,9 +99,9 @@ void createInertiaApp({
             return function PageWithShell(props: Record<string, unknown>) {
                 return (
                     <I18nProvider locale={locale} dictionary={dictionary}>
-                        <Shell>
+                        <LedgerShell>
                             <Page {...props} />
-                        </Shell>
+                        </LedgerShell>
                     </I18nProvider>
                 );
             };

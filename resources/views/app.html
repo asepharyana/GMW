@@ -3,12 +3,14 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#0f0f0e">
         <script>
             // Apply the remembered theme before first paint so a light-mode
             // reader never sees a dark flash. No stored value means dark.
             try {
                 if (localStorage.getItem('gmw-theme') === 'light') {
                     document.documentElement.dataset.theme = 'light';
+                    document.querySelector('meta[name=theme-color]')?.setAttribute('content', '#f5f3f0');
                 }
             } catch (_) {}
         </script>

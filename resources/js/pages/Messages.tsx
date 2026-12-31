@@ -1,11 +1,14 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { useGSAP } from '@gsap/react';
-import gsap from 'gsap';
-import { ArrowDown, FileText, Hash, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { type MessageExtrasData, MessageExtras } from '@/components/MessageExtras';
-import { EmptyState, ErrorBanner, PageHeading, PanelHeading, RecordAvatar, RefreshBanner } from '@/components/ui';
+import { Band, Rule } from '@/components/ui/surface';
+import { WireLabel, ChapterHead, Kicker } from '@/components/ui/typography';
+import { StatusDot, VerdictChip } from '@/components/ui/status';
+import { SiftTabs, SiftSearch } from '@/components/ui/controls';
+import { VoidState } from '@/components/ui/empty';
+import { PersonMark } from '@/components/ui/identity';
+import { Message } from '@/icons';
 import { fetchJson } from '@/lib/api';
 import { compareMessagesNewestFirst } from '@/lib/feed-merge';
 import { useFormatters } from '@/lib/format';
@@ -50,13 +53,11 @@ type MessageFilters = { channel: string; search: string };
 
 const NO_FILTERS: MessageFilters = { channel: '', search: '' };
 
-/** The filter pair encoded in the URL, so a dashboard link lands pre-filtered. */
 function filtersFromQuery(query: string): MessageFilters {
     const params = new URLSearchParams(query);
     return { channel: params.get('channelId') ?? '', search: (params.get('search') ?? '').trim() };
 }
 
-/** Keep toolbar filters in the URL so reloads, shares, and revisits agree. */
 function queryFromFilters(filters: MessageFilters): string {
     const params = new URLSearchParams();
     if (filters.channel) params.set('channelId', filters.channel);
@@ -76,15 +77,10 @@ export default function Messages({ channels: initialChannels, messages }: Messag
     const [cardError, setCardError] = useState('');
     const [channelsError, setChannelsError] = useState('');
     const [revisions, setRevisions] = useState<Record<string, number>>({});
-    const previousQuery = useRef<string | null>(null);
-    const pageRef = useRef<HTMLDivElement>(null);
-    const messageSnapshots = useRef(new Map<string, string>());
 
     const feed = useCursorFeed<MessageItem, MessageFilters, MessagePage>({
         initialItems: messages.items,
         initialCursor: messages.nextCursor,
-        // The page handler always renders the 50 latest unfiltered rows; the
-        // query-string effect below applies URL filters right after mount.
         initialFilter: NO_FILTERS,
         keyOf: (item) => item.id,
         compare: compareMessagesNewestFirst,
@@ -134,80 +130,19 @@ export default function Messages({ channels: initialChannels, messages }: Messag
         },
     });
 
-    useGSAP(
-        () => {
-            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            const root = pageRef.current;
-            if (!root) return;
-            const fresh: HTMLElement[] = [];
-            const changed: HTMLElement[] = [];
-            const byId = new Map(feed.items.map((item) => [item.id, item]));
-            root.querySelectorAll<HTMLElement>('.record-row[data-motion-key]').forEach((row) => {
-                const id = row.dataset.motionKey;
-                const item = id ? byId.get(id) : undefined;
-                if (!id || !item) return;
-                const signature = [
-                    item.content,
-                    item.edited_content,
-                    item.deleted_at,
-                    item.ai_status,
-                    item.verdict_status,
-                    item.verdict_action,
-                    item.verdict_reason,
-                    item.verdict_confidence,
-                    item.verdict_categories?.join(','),
-                ].join('|');
-                const previous = messageSnapshots.current.get(id);
-                if (previous === undefined) fresh.push(row);
-                else if (previous !== signature) changed.push(row);
-                messageSnapshots.current.set(id, signature);
-            });
-            if (fresh.length) {
-                gsap.from(fresh, {
-                    x: 24,
-                    y: 12,
-                    rotationY: -5,
-                    transformPerspective: 900,
-                    autoAlpha: 0,
-                    duration: 0.56,
-                    stagger: 0.045,
-                    ease: 'power3.out',
-                    clearProps: 'transform,opacity,visibility',
-                });
-            }
-            changed.forEach((row) => {
-                gsap.fromTo(
-                    row,
-                    { x: -5, backgroundColor: 'rgba(184,226,199,0.54)' },
-                    {
-                        x: 0,
-                        backgroundColor: '',
-                        duration: 0.78,
-                        ease: 'power2.out',
-                        clearProps: 'transform,backgroundColor',
-                    },
-                );
-            });
-        },
-        { scope: pageRef, dependencies: [feed.items] },
-    );
-
-    // A dashboard link or toolbar change updates the URL, and every Inertia
-    // visit brings fresh page props. Reacting to both keeps the feed aligned
-    // even when the URL is unchanged but the reader changed the filters.
-    // `reload` is read through a ref because the feed object is rebuilt each
-    // render and would otherwise re-run this effect on every pass.
     const reloadRef = useRef(feed.reload);
     reloadRef.current = feed.reload;
     useEffect(() => {
-        const firstVisit = previousQuery.current === null;
-        previousQuery.current = urlQuery;
+        const firstVisit = previousQueryRef.current === null;
+        previousQueryRef.current = urlQuery;
         const filters = filtersFromQuery(urlQuery);
         if (firstVisit && !filters.channel && !filters.search) return;
         setChannelId(filters.channel);
         setSearch(filters.search);
         reloadRef.current(filters);
     }, [urlQuery, pageProps.messages]);
+
+    const previousQueryRef = useRef<string | null>(null);
 
     const filtered = Boolean(feed.appliedFilter.channel || feed.appliedFilter.search);
     const selectedFiltersDiffer =
@@ -230,45 +165,60 @@ export default function Messages({ channels: initialChannels, messages }: Messag
         });
     }
 
+    const tabItems = [
+        { key: '', label: t('messages.allChannels'), count: totalCaptured },
+        ...channels.map((channel) => ({ key: channel.id, label: `#${channel.name}`, count: channel.messageCount })),
+    ];
+
     return (
         <>
             <Head title={t('messages.title')} />
-            <div className="page-stack messages-page" ref={pageRef}>
-                <PageHeading
-                    eyebrow={t('messages.eyebrow')}
-                    title={t('messages.heading')}
-                    intro={t('messages.intro')}
-                    actions={
+            <Band className="messages-page">
+                <div className="toolbar-band">
+                    <ChapterHead id="messages-heading">{t('messages.heading')}</ChapterHead>
+                    <p className="toolbar-intro">{t('messages.intro')}</p>
+                    <div className="toolbar-controls">
+                        <SiftSearch
+                            value={search}
+                            onChange={(value) => setSearch(value)}
+                            placeholder={t('messages.searchPlaceholder')}
+                        />
+                        <SiftTabs
+                            tabs={tabItems}
+                            activeKey={channelId}
+                            onChange={(key) => {
+                                setChannelId(key);
+                                applyFilters({ channel: key, search: feed.appliedFilter.search });
+                            }}
+                        />
                         <button
                             type="button"
-                            className="button button-quiet"
+                            className="icon-button refresh-button"
                             disabled={feed.loading}
                             onClick={() => {
                                 feed.reload(feed.appliedFilter);
                                 channelsLoader.runNow();
                             }}
                         >
-                            <RefreshCw size={15} className={feed.loading ? 'animate-spin' : ''} />
                             {t('common.refresh')}
                         </button>
-                    }
-                />
+                    </div>
+                </div>
+                <Rule />
 
-                <section className="panel" aria-labelledby="archive-title">
-                    <PanelHeading
-                        id="archive-title"
-                        kicker={t('messages.logKicker')}
-                        title={t('messages.logTitle')}
-                        aside={
-                            <span className="badge badge-neutral">
-                                <FileText size={13} />
-                                {tn('messages.retained', totalCaptured)}
-                            </span>
-                        }
-                    />
+                <section className="archive-section" aria-labelledby="archive-title">
+                    <div className="band-head">
+                        <div id="archive-title" className="archive-title-wrapper">
+                            <Kicker>{t('messages.logKicker')}</Kicker>
+                        </div>
+                        <span className="retained-badge">
+                            <StatusDot tone="info" />
+                            {tn('messages.retained', totalCaptured)}
+                        </span>
+                    </div>
                     <div className="filter-toolbar">
-                        <div className="filter-select">
-                            <Hash size={15} aria-hidden />
+                        <div className="filter-field">
+                            <label className="wire-label">{t('messages.filterChannel')}</label>
                             <select
                                 aria-label={t('messages.filterChannel')}
                                 value={channelId}
@@ -292,18 +242,15 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                                 applyFilters({ channel: channelId, search: search.trim() });
                             }}
                         >
-                            <div className="search-field">
-                                <Search size={16} aria-hidden />
-                                <input
-                                    type="search"
-                                    aria-label={t('messages.searchLabel')}
-                                    value={search}
-                                    onChange={(event) => setSearch(event.target.value)}
-                                    placeholder={t('messages.searchPlaceholder')}
-                                />
-                            </div>
+                            <Message size={16} aria-hidden />
+                            <input
+                                type="search"
+                                aria-label={t('messages.searchLabel')}
+                                value={search}
+                                onChange={(event) => setSearch(event.target.value)}
+                                placeholder={t('messages.searchPlaceholder')}
+                            />
                             <button type="submit" className="button button-primary">
-                                <SlidersHorizontal size={14} />
                                 {t('messages.searchAction')}
                             </button>
                         </form>
@@ -318,60 +265,78 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                                     applyFilters(NO_FILTERS);
                                 }}
                             >
-                                <X size={16} />
+                                ✕
                             </button>
                         )}
                     </div>
                     <div className="records-toolbar">
                         <span>
                             {tn('messages.loaded', feed.items.length)}
-                            {feed.appliedFilter.channel
-                                ? t('messages.inChannel', {
-                                      channel:
-                                          channelNames.get(feed.appliedFilter.channel) ?? feed.appliedFilter.channel,
-                                  })
-                                : t('messages.inAllChannels')}
+                            {feed.appliedFilter.channel ? (
+                                <>
+                                    {t('messages.inChannel', {
+                                        channel:
+                                            channelNames.get(feed.appliedFilter.channel) ?? feed.appliedFilter.channel,
+                                    })}{' '}
+                                </>
+                            ) : (
+                                t('messages.inAllChannels')
+                            )}
                             {feed.appliedFilter.search
                                 ? t('messages.matching', { query: feed.appliedFilter.search })
                                 : ''}
                             {feed.loading && selectedFiltersDiffer ? t('messages.staleFilter') : ''}
                         </span>
                         <span>
-                            <span className="status-dot status-muted" />
+                            <StatusDot tone="muted" />
                             {t('messages.newestFirst')}
                         </span>
                     </div>
                     {feed.refreshAvailable && (
-                        <RefreshBanner
-                            message={t('messages.refreshAvailable')}
-                            label={t('messages.refreshFeed')}
-                            disabled={feed.loading}
-                            onRefresh={() => feed.reload(feed.appliedFilter)}
-                        />
+                        <div className="refresh-banner" role="status" aria-live="polite">
+                            <span>{t('messages.refreshAvailable')}</span>
+                            <button
+                                type="button"
+                                className="button button-quiet"
+                                disabled={feed.loading}
+                                onClick={() => feed.reload(feed.appliedFilter)}
+                            >
+                                {t('messages.refreshFeed')}
+                            </button>
+                        </div>
                     )}
                     {(cardError || channelsError) && (
-                        <ErrorBanner
-                            message={cardError || channelsError}
-                            retryLabel={t('common.retry')}
-                            disabled={false}
-                            onRetry={() => {
-                                setCardError('');
-                                setChannelsError('');
-                                cardSync.retry();
-                                channelsLoader.runNow();
-                            }}
-                        />
+                        <div className="error-banner" role="alert" aria-live="assertive">
+                            <span>{cardError || channelsError}</span>
+                            <button
+                                type="button"
+                                className="button button-quiet"
+                                onClick={() => {
+                                    setCardError('');
+                                    setChannelsError('');
+                                    cardSync.retry();
+                                    channelsLoader.runNow();
+                                }}
+                            >
+                                {t('common.retry')}
+                            </button>
+                        </div>
                     )}
                     {feed.error && (
-                        <ErrorBanner
-                            message={`${feed.error}${selectedFiltersDiffer ? t('messages.staleResults') : ''}`}
-                            retryLabel={t('common.retry')}
-                            disabled={feed.loading}
-                            onRetry={feed.retryFailed}
-                        />
+                        <div className="error-banner" role="alert" aria-live="assertive">
+                            <span>{`${feed.error}${selectedFiltersDiffer ? t('messages.staleResults') : ''}`}</span>
+                            <button
+                                type="button"
+                                className="button button-quiet"
+                                disabled={feed.loading}
+                                onClick={feed.retryFailed}
+                            >
+                                {t('common.retry')}
+                            </button>
+                        </div>
                     )}
-                    <div className="record-list" aria-busy={feed.loading}>
-                        {feed.items.map((message, index) => {
+                    <div className="message-wire" aria-busy={feed.loading}>
+                        {feed.items.map((message) => {
                             const verdict = verdictBadge(
                                 t,
                                 message.verdict_status,
@@ -380,78 +345,67 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                             );
                             const channel = channelNames.get(message.channel_id) ?? message.channel_id;
                             return (
-                                <article key={message.id} className="record-row" data-motion-key={message.id}>
-                                    <RecordAvatar name={message.username} index={index} />
-                                    <div className="record-content">
-                                        <div className="record-topline">
-                                            <div className="record-topline-main">
-                                                <span className="record-author">{message.username}</span>
-                                                <span className="record-meta">
-                                                    <Hash size={12} />
-                                                    {channel}
-                                                </span>
-                                                <time
-                                                    className="record-meta"
-                                                    dateTime={new Date(message.created_at).toISOString()}
-                                                >
+                                <article key={message.id} className="message-row wire-row">
+                                    <div className="message-head">
+                                        <PersonMark name={message.username} index={0} />
+                                        <div className="message-head-main">
+                                            <strong>{message.username}</strong>
+                                            <span className="message-meta">
+                                                <WireLabel>#{channel}</WireLabel>
+                                                <time dateTime={new Date(message.created_at).toISOString()}>
                                                     {formatDateTime(message.created_at)}
                                                 </time>
-                                            </div>
-                                            <span className={`badge badge-${verdict.tone}`}>
-                                                <span
-                                                    className={`status-dot status-${verdict.tone === 'neutral' ? 'muted' : verdict.tone}`}
-                                                />
-                                                {verdict.label}
                                             </span>
                                         </div>
-                                        <p className="record-body">
-                                            {message.edited_content || message.content ? (
-                                                readableText(message.edited_content) ||
-                                                readableText(message.content) || (
-                                                    <span className="record-meta">
-                                                        {contentText(
-                                                            message.edited_content || message.content,
-                                                            t('messages.noText'),
-                                                            t('common.encryptedText'),
-                                                        )}
-                                                    </span>
-                                                )
-                                            ) : (
-                                                <span className="record-meta">{t('messages.noText')}</span>
-                                            )}
-                                        </p>
-                                        <MessageExtras extras={message.extras} />
-                                        <div className="record-footer">
-                                            <span className="record-id">
-                                                {t('messages.messageId', { id: message.id })}
-                                            </span>
-                                            {message.edited_content !== null && (
-                                                <span className="record-category">{t('messages.edited')}</span>
-                                            )}
-                                            {message.deleted_at && (
-                                                <span className="record-category">{t('messages.deleted')}</span>
-                                            )}
-                                        </div>
-                                        <AnalysisSummary
-                                            messageId={message.id}
-                                            status={message.verdict_status}
-                                            reason={message.verdict_reason}
-                                            analysis={message.verdict_analysis}
-                                            confidence={message.verdict_confidence}
-                                            categories={message.verdict_categories}
-                                            action={message.verdict_action}
-                                            aiStatus={message.ai_status}
-                                            refreshKey={revisions[message.id] ?? 0}
-                                        />
+                                        <VerdictChip status={mapVerdictStatus(verdict.tone)} label={verdict.label} />
                                     </div>
+                                    <p className="message-body">
+                                        {message.edited_content || message.content ? (
+                                            readableText(message.edited_content) ||
+                                            readableText(message.content) || (
+                                                <span className="record-meta">
+                                                    {contentText(
+                                                        message.edited_content || message.content,
+                                                        t('messages.noText'),
+                                                        t('common.encryptedText'),
+                                                    )}
+                                                </span>
+                                            )
+                                        ) : (
+                                            <span className="record-meta">{t('messages.noText')}</span>
+                                        )}
+                                    </p>
+                                    <MessageExtras extras={message.extras} />
+                                    <div className="message-footer">
+                                        <span className="message-id">
+                                            {t('messages.messageId', { id: message.id })}
+                                        </span>
+                                        {message.edited_content !== null && (
+                                            <span className="message-tag">{t('messages.edited')}</span>
+                                        )}
+                                        {message.deleted_at && (
+                                            <span className="message-tag">{t('messages.deleted')}</span>
+                                        )}
+                                    </div>
+                                    <AnalysisSummary
+                                        messageId={message.id}
+                                        status={message.verdict_status}
+                                        reason={message.verdict_reason}
+                                        analysis={message.verdict_analysis}
+                                        confidence={message.verdict_confidence}
+                                        categories={message.verdict_categories}
+                                        action={message.verdict_action}
+                                        aiStatus={message.ai_status}
+                                        refreshKey={revisions[message.id] ?? 0}
+                                    />
                                 </article>
                             );
                         })}
                         {feed.items.length === 0 && (
-                            <EmptyState
-                                icon={FileText}
+                            <VoidState
                                 title={filtered ? t('messages.emptyFilteredTitle') : t('messages.emptyTitle')}
                                 body={filtered ? t('messages.emptyFilteredBody') : t('messages.emptyBody')}
+                                icon={<Message size={30} aria-hidden />}
                             />
                         )}
                     </div>
@@ -471,11 +425,6 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                                 disabled={feed.loading}
                                 onClick={feed.loadMore}
                             >
-                                {feed.loading ? (
-                                    <RefreshCw size={14} className="animate-spin" />
-                                ) : (
-                                    <ArrowDown size={14} />
-                                )}
                                 {t('messages.loadOlder')}
                             </button>
                         ) : (
@@ -485,7 +434,14 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                         )}
                     </div>
                 </section>
-            </div>
+            </Band>
         </>
     );
+}
+
+function mapVerdictStatus(tone: string): 'ok' | 'warn' | 'danger' | 'info' {
+    if (tone === 'good') return 'ok';
+    if (tone === 'danger') return 'danger';
+    if (tone === 'error') return 'danger';
+    return 'info';
 }

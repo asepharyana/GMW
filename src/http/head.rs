@@ -46,7 +46,6 @@ pub fn default_head(app_url: &str) -> Head {
         )
         .application_name("GMW")
         .color_scheme("dark light")
-        .theme_color("#05080d")
         .web_app_capable()
         .robots([Robots::Index, Robots::Follow])
         .canonical()

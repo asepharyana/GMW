@@ -1,3 +1,11 @@
+// New Broadside Ledger design-system primitives (re-exported for new code)
+export { Kicker, ChapterHead, Readout, Tally, Folio, WireLabel } from './ui/typography';
+export { Band, Rule, Hairline, Margin, Well } from './ui/surface';
+export { StatusDot, StatusEdge, VerdictChip, ActionChip } from './ui/status';
+export { LocaleForm, ThemeSwitch, SiftTabs, SiftSearch } from './ui/controls';
+export { VoidState } from './ui/empty';
+export { PersonMark, FolioMark } from './ui/identity';
+
 import { ArrowUpRight, CalendarDays, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
