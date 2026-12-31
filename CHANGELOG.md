@@ -1,22 +1,3 @@
-## [1.31.1](https://github.com/MythEclipse/GMW/compare/v1.31.0...v1.31.1) (2026-12-31)
-
-
-### Bug Fixes
-
-* **frontend:** plumb real CSRF token into LocaleForm ([#56](https://github.com/MythEclipse/GMW/issues/56)) ([471f767](https://github.com/MythEclipse/GMW/commit/471f767d4699ef03b43473f4bb7b55f1a47af9fd))
-
-# [1.31.0](https://github.com/MythEclipse/GMW/compare/v1.30.2...v1.31.0) (2026-12-31)
-
-
-### Features
-
-* **frontend:** full rewrite as Broadside Ledger ([#55](https://github.com/MythEclipse/GMW/issues/55)) ([864bc0c](https://github.com/MythEclipse/GMW/commit/864bc0c1c526829a227f6fbe3e122fab853f03e6))
-
-
-### Reverts
-
-* restore tree to d7ab9bf4 (v1.29.2) ([#54](https://github.com/MythEclipse/GMW/issues/54)) ([4ef05cd](https://github.com/MythEclipse/GMW/commit/4ef05cdf490d512fce06895dc0d730ae9d2233cf))
-
 ## [1.29.2](https://github.com/MythEclipse/GMW/compare/v1.29.1...v1.29.2) (2026-12-30)
 
 
