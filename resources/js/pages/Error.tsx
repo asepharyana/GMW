@@ -1,26 +1,27 @@
-import { Head } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 import { ArrowLeft } from 'lucide-react';
-import { ButtonLink } from '@/components/ui';
+import { BrandMark } from '@/components/BrandMark';
 import { useI18n } from '@/lib/i18n/provider';
 
 export default function ErrorPage({ error }: { error?: { status?: number } }) {
     const { t } = useI18n();
     const status = error?.status ?? 500;
     const missing = status === 404;
-
     return (
-        <div className="error-stage page-stack">
-            <Head title={t('error.title')} />
-            <div className="error-code" role="img" aria-label={t('error.codeAria', { status })}>
-                {status}
-            </div>
+        <div className="error-page">
+            <Link href="/dashboard" className="error-brand">
+                <span className="error-brand-mark">
+                    <BrandMark size={32} />
+                </span>
+                <strong>GMW</strong>
+            </Link>
+            <div className="error-code">{status}</div>
+            <div className="eyebrow">{t('error.eyebrow')}</div>
             <h1>{missing ? t('error.notFoundTitle') : t('error.unavailableTitle')}</h1>
-            <p className="error-copy">{missing ? t('error.notFoundBody') : t('error.unavailableBody')}</p>
-            <div className="error-recovery">
-                <ButtonLink href="/dashboard" variant="primary" leftIcon={ArrowLeft}>
-                    {t('error.back')}
-                </ButtonLink>
-            </div>
+            <p>{missing ? t('error.notFoundBody') : t('error.unavailableBody')}</p>
+            <Link href="/dashboard" className="button button-primary">
+                <ArrowLeft size={15} /> {t('error.back')}
+            </Link>
         </div>
     );
 }

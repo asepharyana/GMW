@@ -1,24 +1,3 @@
-## [1.30.2](https://github.com/MythEclipse/GMW/compare/v1.30.1...v1.30.2) (2026-12-31)
-
-
-### Bug Fixes
-
-* **frontend:** ground message archive receipt to canvas background ([#53](https://github.com/MythEclipse/GMW/issues/53)) ([dd4b435](https://github.com/MythEclipse/GMW/commit/dd4b4356331f9589ec6538ed5417f2cc5e96c7e1))
-
-## [1.30.1](https://github.com/MythEclipse/GMW/compare/v1.30.0...v1.30.1) (2026-12-31)
-
-
-### Bug Fixes
-
-* **frontend:** polish expanded receipts and sticky filter ground ([#52](https://github.com/MythEclipse/GMW/issues/52)) ([fa0ba29](https://github.com/MythEclipse/GMW/commit/fa0ba2911cafbf355d36091c88662d3a5844e32d))
-
-# [1.30.0](https://github.com/MythEclipse/GMW/compare/v1.29.2...v1.30.0) (2026-12-31)
-
-
-### Features
-
-* **frontend:** redesign GMW as Nocturne Signal Desk ([#50](https://github.com/MythEclipse/GMW/issues/50)) ([8df0c60](https://github.com/MythEclipse/GMW/commit/8df0c60840b488865b51571b9bf74c8b22443517))
-
 ## [1.29.2](https://github.com/MythEclipse/GMW/compare/v1.29.1...v1.29.2) (2026-12-30)
 
 

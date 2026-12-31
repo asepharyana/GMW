@@ -5,12 +5,9 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import { configureEcho } from '@laravel/echo-react';
 import type { ComponentType } from 'react';
 import { Shell } from '@/layouts/Shell';
-import { StandaloneFrame } from '@/layouts/StandaloneFrame';
 import { DEFAULT_LOCALE, isLocale, type Locale } from '@/lib/i18n';
 import { loadDictionary } from '@/lib/i18n/dictionaries';
 import { I18nProvider } from '@/lib/i18n/provider';
-
-const STANDALONE_PAGES = new Set(['Error', 'Welcome']);
 
 function configureReverbEcho() {
     if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -63,15 +60,10 @@ function resolvedLocale(): Locale {
     return isLocale(value) ? value : DEFAULT_LOCALE;
 }
 
-/** The progress bar follows the active theme's signal-mint token. */
-function progressColor(): string {
-    if (typeof window === 'undefined') return 'currentColor';
-    return getComputedStyle(document.documentElement).getPropertyValue('--n-brand').trim() || 'currentColor';
-}
-
 const locale = resolvedLocale();
 // Load the one dictionary this document needs before mounting. SSR is off in
-// this app, so the first render is client-side and waiting here cannot cause a
+// this app (INERTIA_SSR defaults to false and there is no `bootstrap/ssr`
+// bundle), so the first render is client-side and waiting here cannot cause a
 // hydration mismatch — it only avoids mounting the UI with the wrong language.
 const dictionary = await loadDictionary(locale);
 
@@ -80,15 +72,16 @@ configureReverbEcho();
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: progressColor(),
+        color: '#3df2b2',
     },
     /**
      * Wrap each page rather than the whole app.
      *
      * `withApp` renders outside the Inertia component, so a layout placed there
-     * cannot call `usePage()`. Wrapping inside `resolve` puts the shell where
-     * the page context exists, and because every page resolves through here,
-     * no page can forget it.
+     * cannot call `usePage()` — it throws "usePage must be used within the
+     * Inertia component" and nothing mounts at all. Wrapping inside `resolve`
+     * puts the shell where the page context exists, and because every page
+     * resolves through here, no page can forget it.
      */
     resolve(name) {
         const pages = import.meta.glob('./pages/*.tsx') as Record<
@@ -102,18 +95,12 @@ void createInertiaApp({
         // importing every page into the entry bundle.
         return load().then((module) => {
             const Page = module.default;
-            return function ResolvedPage(props: Record<string, unknown>) {
+            return function PageWithShell(props: Record<string, unknown>) {
                 return (
                     <I18nProvider locale={locale} dictionary={dictionary}>
-                        {STANDALONE_PAGES.has(name) ? (
-                            <StandaloneFrame>
-                                <Page {...props} />
-                            </StandaloneFrame>
-                        ) : (
-                            <Shell>
-                                <Page {...props} />
-                            </Shell>
-                        )}
+                        <Shell>
+                            <Page {...props} />
+                        </Shell>
                     </I18nProvider>
                 );
             };

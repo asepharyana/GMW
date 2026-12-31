@@ -1,6 +1,5 @@
 import { ChevronDown, FileSearch, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Badge } from '@/components/ui';
 import { useFormatters } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/provider';
@@ -214,7 +213,7 @@ export function AnalysisSummary({
         >
             <div className="analysis-reason">
                 <div className="analysis-section-label">
-                    <FileSearch size={14} aria-hidden="true" />
+                    <FileSearch size={14} />
                     <strong>
                         {previousDecision
                             ? t('analysis.reasonPrevious')
@@ -280,13 +279,13 @@ export function AnalysisSummary({
                 onClick={toggleDetails}
             >
                 <span>{open ? t('analysis.closeDetails') : t('analysis.openDetails')}</span>
-                <ChevronDown size={15} className={open ? 'analysis-chevron-open' : ''} aria-hidden="true" />
+                <ChevronDown size={15} className={open ? 'analysis-chevron-open' : ''} />
             </button>
             {open && (
                 <div id={regionId} className="analysis-details" aria-busy={loading}>
                     {loading && (
                         <p className="analysis-detail-loading" role="status" aria-live="polite">
-                            <RefreshCw size={13} className="animate-spin" aria-hidden="true" /> {t('analysis.loading')}
+                            <RefreshCw size={13} className="animate-spin" /> {t('analysis.loading')}
                         </p>
                     )}
                     {error && (
@@ -339,10 +338,14 @@ export function AnalysisSummary({
                                                             </span>
                                                         )}
                                                         {step.is_current && (
-                                                            <Badge tone="neutral">{t('analysis.chainCurrent')}</Badge>
+                                                            <span className="badge badge-neutral">
+                                                                {t('analysis.chainCurrent')}
+                                                            </span>
                                                         )}
                                                         {stepBadge && (
-                                                            <Badge tone={stepBadge.tone}>{stepBadge.label}</Badge>
+                                                            <span className={`badge badge-${stepBadge.tone}`}>
+                                                                {stepBadge.label}
+                                                            </span>
                                                         )}
                                                         {step.created_at ? (
                                                             <small>{formatDateTime(step.created_at)}</small>
@@ -394,17 +397,11 @@ export function AnalysisSummary({
                                             <li key={item.id}>
                                                 <div className="analysis-history-title">
                                                     <strong>{actionLabel(t, item.action_type)}</strong>
-                                                    <Badge
-                                                        tone={
-                                                            item.status === 'executed'
-                                                                ? 'good'
-                                                                : item.status === 'failed'
-                                                                  ? 'danger'
-                                                                  : 'neutral'
-                                                        }
+                                                    <span
+                                                        className={`badge ${item.status === 'executed' ? 'badge-good' : item.status === 'failed' ? 'badge-danger' : 'badge-neutral'}`}
                                                     >
                                                         {outcomeLabel(t, item.status)}
-                                                    </Badge>
+                                                    </span>
                                                 </div>
                                                 <p>
                                                     <b>{t('analysis.actionReason')}</b>{' '}

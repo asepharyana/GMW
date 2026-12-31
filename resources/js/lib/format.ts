@@ -11,7 +11,6 @@ import { useI18n } from '@/lib/i18n/provider';
 const numberFormatters = new Map<string, Intl.NumberFormat>();
 const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 const dayFormatters = new Map<string, Intl.DateTimeFormat>();
-const longDayFormatters = new Map<string, Intl.DateTimeFormat>();
 
 function cached<T>(cache: Map<string, T>, key: string, build: () => T): T {
     const existing = cache.get(key);
@@ -21,35 +20,11 @@ function cached<T>(cache: Map<string, T>, key: string, build: () => T): T {
     return created;
 }
 
-function documentLocale(): Locale {
-    if (typeof document === 'undefined') return 'id';
-    return document.documentElement.lang.startsWith('en') ? 'en' : 'id';
-}
-
-/** A full day heading for a record's local calendar day, e.g. "Senin, 14 Desember 2026". */
-export function formatLongDay(epochMs: number, locale?: Locale): string {
-    const tag = intlLocale(locale ?? documentLocale());
-    const formatter = cached(
-        longDayFormatters,
-        tag,
-        () =>
-            new Intl.DateTimeFormat(tag, {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric',
-            }),
-    );
-    return formatter.format(new Date(epochMs));
-}
-
 export interface Formatters {
     formatNumber: (value: number | null | undefined) => string;
     formatDateTime: (epochMs: number | null | undefined) => string;
     /** A short day label for a `YYYY-MM-DD` bucket, in the guild's timezone. */
     formatDay: (day: string) => string;
-    /** A full day heading for a record's local calendar day. */
-    formatLongDay: (epochMs: number) => string;
 }
 
 export function createFormatters(locale: Locale): Formatters {
@@ -73,7 +48,6 @@ export function createFormatters(locale: Locale): Formatters {
         formatNumber: (value) => number.format(value ?? 0),
         formatDateTime: (epochMs) => (epochMs ? dateTime.format(new Date(epochMs)) : '—'),
         formatDay: (value) => day.format(new Date(`${value}T12:00:00+07:00`)),
-        formatLongDay: (epochMs) => formatLongDay(epochMs, locale),
     };
 }
 

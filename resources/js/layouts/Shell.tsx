@@ -1,15 +1,16 @@
 import { Link, usePage } from '@inertiajs/react';
 import { useConnectionStatus, useEchoPublic } from '@laravel/echo-react';
-import { Activity, FileText, LayoutDashboard, Menu, Radio, Send, Shield, Trash2, X } from 'lucide-react';
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { Activity, FileText, LayoutDashboard, Menu, Moon, Radio, Send, Shield, Sun, Trash2, X } from 'lucide-react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AssistantSprite, BrandMark } from '@/components/BrandMark';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
-import { Button, IconButton, StatusDot } from '@/components/ui';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { useI18n } from '@/lib/i18n/provider';
 import { activeNavItem, navItems } from '@/lib/navigation';
-import { useIsDrawer } from '@/lib/use-media-query';
-import { useScrollLock } from '@/lib/use-scroll-lock';
+
+gsap.registerPlugin(useGSAP, ScrollTrigger);
 
 interface QueueStatusPayload {
     pending: number;
@@ -25,20 +26,29 @@ interface ChatMessage {
     botResponse: string;
 }
 
-interface Tone {
-    tone: 'neutral' | 'good' | 'danger' | 'error' | 'warn';
-}
-
 const navIcons = {
     '/dashboard': LayoutDashboard,
     '/messages': FileText,
     '/moderation': Shield,
 } as const;
 
-const CHAT_USER_KEY = 'gmw-chat-user';
-const SUGGESTION_KEYS = ['assistant.suggestion1', 'assistant.suggestion2', 'assistant.suggestion3'] as const;
+const mobileQuery = '(max-width: 767px)';
 
-/** A stable id for this browser, so the assistant history is per-visitor. */
+const CHAT_USER_KEY = 'gmw-chat-user';
+const THEME_KEY = 'gmw-theme';
+
+type Theme = 'dark' | 'light';
+
+/** Read the theme the boot script wrote on <html>, so the toggle starts in sync. */
+function initialTheme(): Theme {
+    if (typeof document === 'undefined') return 'dark';
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
+
+/**
+ * A stable id for this browser, so the assistant's history is per-visitor
+ * instead of one shared `public-reader` conversation that anyone's Clear wipes.
+ */
 function chatUserId() {
     try {
         const existing = localStorage.getItem(CHAT_USER_KEY);
@@ -48,12 +58,28 @@ function chatUserId() {
         return id;
     } catch {
         // Private mode / storage blocked: a per-tab id still beats one global.
-        // `crypto.randomUUID` needs a secure context, `getRandomValues` does not.
+        // `crypto.randomUUID` needs a secure context, `getRandomValues` does not,
+        // so the fallback still draws from the CSPRNG instead of Math.random.
         const bytes = new Uint8Array(16);
         crypto.getRandomValues(bytes);
         const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
         return `visitor-${Date.now().toString(36)}-${suffix}`;
     }
+}
+
+function subscribeMobile(callback: () => void) {
+    const media = window.matchMedia(mobileQuery);
+    media.addEventListener('change', callback);
+    return () => media.removeEventListener('change', callback);
+}
+
+function getMobileSnapshot() {
+    return window.matchMedia(mobileQuery).matches;
+}
+
+function getServerMobileSnapshot() {
+    // Keep the off-screen navigation out of focus order until the viewport is known.
+    return true;
 }
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -62,40 +88,178 @@ export function Shell({ children }: { children: ReactNode }) {
     const routePath = url.split(/[?#]/)[0];
     const active = activeNavItem(routePath);
     const connection = useConnectionStatus();
-    const isDrawer = useIsDrawer();
+    const isMobile = useSyncExternalStore(subscribeMobile, getMobileSnapshot, getServerMobileSnapshot);
     const [queue, setQueue] = useState<QueueStatusPayload | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [assistantOpen, setAssistantOpen] = useState(false);
-    const [confirmClear, setConfirmClear] = useState(false);
     const [chatInput, setChatInput] = useState('');
     const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
     const [chatBusy, setChatBusy] = useState<'history' | 'send' | 'clear' | null>(null);
     const [chatError, setChatError] = useState('');
+    const [theme, setTheme] = useState<Theme>(initialTheme);
     const railRef = useRef<HTMLElement>(null);
     const mainRef = useRef<HTMLElement>(null);
     const menuTriggerRef = useRef<HTMLButtonElement>(null);
-    const dialogRef = useRef<HTMLDialogElement>(null);
     const assistantInputRef = useRef<HTMLInputElement>(null);
     const assistantTriggerRef = useRef<HTMLButtonElement | null>(null);
     const transcriptEndRef = useRef<HTMLDivElement>(null);
     const historyLoadedRef = useRef(false);
     const busyRef = useRef(false);
     const requestRef = useRef<AbortController | null>(null);
-    const firstRouteRef = useRef(true);
 
-    useEchoPublic<QueueStatusPayload>('gmw', 'analysis_queue_status', setQueue);
-    useScrollLock(menuOpen || assistantOpen);
+    useGSAP(
+        () => {
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    // The pipeline label is derived, not stored: it follows the language and
-    // the live queue together. Recovery is amber (unfinished process), never
-    // enforcement coral.
-    const pipeline: Tone & { label: string } = (() => {
-        if (connection !== 'connected' || !queue) return { label: t('pipeline.waiting'), tone: 'neutral' };
-        if (queue.dead > 0) return { label: tn('pipeline.recovery', queue.dead), tone: 'warn' };
+            const stack = mainRef.current?.querySelector<HTMLElement>('.page-stack:not(.dashboard-page)');
+            if (!stack) return;
+
+            const visible: Element[] = [];
+            const belowFold: Element[] = [];
+            for (const section of Array.from(stack.children)) {
+                const bounds = section.getBoundingClientRect();
+                if (bounds.bottom > 0 && bounds.top < window.innerHeight * 0.9) visible.push(section);
+                else if (bounds.top >= window.innerHeight * 0.9) belowFold.push(section);
+            }
+
+            if (visible.length) {
+                gsap.from(visible, {
+                    y: 16,
+                    autoAlpha: 0,
+                    duration: 0.5,
+                    stagger: 0.075,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                });
+            }
+
+            stack.querySelectorAll<HTMLElement>('.stat-value').forEach((node, index) => {
+                const target = Number(node.textContent?.replace(/\D/g, '') ?? 0);
+                if (!Number.isFinite(target)) return;
+                const counter = { value: 0 };
+                gsap.to(counter, {
+                    value: target,
+                    duration: 1.05,
+                    delay: 0.16 + index * 0.07,
+                    ease: 'power2.out',
+                    onUpdate: () => {
+                        node.textContent = new Intl.NumberFormat(document.documentElement.lang || 'id').format(
+                            Math.round(counter.value),
+                        );
+                    },
+                });
+            });
+
+            const navIcon = mainRef.current
+                ?.closest('.app-shell')
+                ?.querySelector<HTMLElement>('.nav-link-active .nav-icon');
+            if (navIcon) {
+                gsap.fromTo(
+                    navIcon,
+                    { scale: 0.55, rotation: -24, autoAlpha: 0 },
+                    { scale: 1, rotation: 0, autoAlpha: 1, duration: 0.62, ease: 'elastic.out(1, 0.55)' },
+                );
+            }
+
+            const filterTabs = stack.querySelectorAll<HTMLElement>('.filter-tabs > button');
+            if (filterTabs.length)
+                gsap.from(filterTabs, {
+                    y: 10,
+                    autoAlpha: 0,
+                    duration: 0.44,
+                    stagger: 0.055,
+                    ease: 'power3.out',
+                    delay: 0.15,
+                    clearProps: 'transform,opacity,visibility',
+                });
+            const archiveReadouts = stack.querySelectorAll<HTMLElement>('.records-toolbar > span');
+            if (archiveReadouts.length)
+                gsap.from(archiveReadouts, {
+                    x: (index) => (index === 0 ? -14 : 14),
+                    autoAlpha: 0,
+                    duration: 0.46,
+                    stagger: 0.08,
+                    ease: 'power3.out',
+                    delay: 0.2,
+                    clearProps: 'transform,opacity,visibility',
+                });
+
+            const stations = stack.querySelectorAll<HTMLElement>('.queue-station');
+            if (stations.length) {
+                gsap.from(stations, {
+                    x: -28,
+                    rotationY: -16,
+                    transformPerspective: 700,
+                    autoAlpha: 0,
+                    duration: 0.7,
+                    stagger: 0.11,
+                    ease: 'back.out(1.25)',
+                    clearProps: 'transform,opacity,visibility',
+                    delay: 0.3,
+                });
+                const queueValues = stack.querySelectorAll<HTMLElement>('.queue-number');
+                const numberFormat = new Intl.NumberFormat(document.documentElement.lang || 'id');
+                queueValues.forEach((node) => {
+                    const target = Number(node.textContent?.replace(/\D/g, '') ?? 0);
+                    if (!Number.isFinite(target)) return;
+                    const counter = { value: 0 };
+                    gsap.to(counter, {
+                        value: target,
+                        duration: 1,
+                        delay: 0.58,
+                        ease: 'power2.out',
+                        onUpdate: () => {
+                            node.textContent = numberFormat.format(Math.round(counter.value));
+                        },
+                    });
+                });
+                const coverageFill = stack.querySelector('.coverage-fill');
+                if (coverageFill) {
+                    gsap.fromTo(
+                        coverageFill,
+                        { scaleX: 0, transformOrigin: 'left' },
+                        { scaleX: 1, duration: 1.25, delay: 0.62, ease: 'power3.inOut', clearProps: 'transform' },
+                    );
+                }
+            }
+
+            for (const section of belowFold) {
+                gsap.from(section, {
+                    y: 18,
+                    autoAlpha: 0,
+                    duration: 0.55,
+                    ease: 'power3.out',
+                    clearProps: 'transform,opacity,visibility',
+                    scrollTrigger: { trigger: section, start: 'top 88%', once: true },
+                });
+            }
+        },
+        { scope: mainRef, dependencies: [routePath], revertOnUpdate: true },
+    );
+
+    // The pipeline label is derived, not stored: it has to follow the language
+    // and the live queue together, and a stored string would freeze the old one.
+    const pipeline = (() => {
+        if (connection !== 'connected' || !queue) return { label: t('pipeline.waiting'), tone: 'muted' };
+        if (queue.dead > 0) return { label: tn('pipeline.recovery', queue.dead), tone: 'danger' };
         if (queue.pending + queue.claimed > 0) return { label: t('pipeline.analyzing'), tone: 'warn' };
         if (queue.retry_wait > 0) return { label: tn('pipeline.retrying', queue.retry_wait), tone: 'warn' };
         return { label: t('pipeline.healthy'), tone: 'good' };
     })();
+
+    useEchoPublic<QueueStatusPayload>('gmw', 'analysis_queue_status', setQueue);
+
+    useEffect(() => {
+        document.documentElement.dataset.theme = theme;
+        document
+            .querySelector('meta[name="theme-color"]')
+            ?.setAttribute('content', theme === 'light' ? '#eef2f6' : '#05080d');
+        try {
+            localStorage.setItem(THEME_KEY, theme);
+        } catch {
+            // Storage blocked: the theme still applies for this document.
+        }
+    }, [theme, routePath]);
 
     useEffect(() => {
         if (connection !== 'connected') setQueue(null);
@@ -103,37 +267,23 @@ export function Shell({ children }: { children: ReactNode }) {
 
     useEffect(() => () => requestRef.current?.abort(), []);
 
-    // Close both overlays when the route changes, and focus the new main content
-    // (but not on the initial render).
     useEffect(() => {
-        setMenuOpen(false);
-        setAssistantOpen(false);
-        setConfirmClear(false);
-        if (firstRouteRef.current) {
-            firstRouteRef.current = false;
-            return;
-        }
-        mainRef.current?.focus({ preventScroll: true });
-    }, [url]);
+        if (!isMobile) setMenuOpen(false);
+    }, [isMobile]);
 
     useEffect(() => {
-        if (!isDrawer) setMenuOpen(false);
-    }, [isDrawer]);
-
-    useEffect(() => {
-        if (!isDrawer || !menuOpen) return;
-        railRef.current?.querySelector<HTMLElement>('button, a[href]')?.focus();
+        if (!isMobile || !menuOpen) return;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        railRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
 
         function handleKey(event: KeyboardEvent) {
             if (event.key === 'Escape') {
-                event.preventDefault();
-                closeMenu();
-                return;
+                setMenuOpen(false);
+                menuTriggerRef.current?.focus();
             }
             if (event.key !== 'Tab') return;
-            const focusable = railRef.current?.querySelectorAll<HTMLElement>(
-                'a[href], button:not([disabled]), select:not([disabled])',
-            );
+            const focusable = railRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])');
             if (!focusable?.length) return;
             const first = focusable[0];
             const last = focusable[focusable.length - 1];
@@ -147,20 +297,22 @@ export function Shell({ children }: { children: ReactNode }) {
         }
 
         document.addEventListener('keydown', handleKey);
-        return () => document.removeEventListener('keydown', handleKey);
-    }, [isDrawer, menuOpen]);
-
-    // Native <dialog> gives focus containment and Escape handling. Keep it
-    // mounted so showModal()/close() never run against an unmounted node.
-    useEffect(() => {
-        const dialog = dialogRef.current;
-        if (!dialog) return;
-        if (assistantOpen && !dialog.open) dialog.showModal();
-        if (!assistantOpen && dialog.open) dialog.close();
-    }, [assistantOpen]);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            document.removeEventListener('keydown', handleKey);
+        };
+    }, [isMobile, menuOpen]);
 
     useEffect(() => {
-        if (assistantOpen && chatBusy === null) assistantInputRef.current?.focus();
+        if (!assistantOpen) return;
+        if (chatBusy === null) assistantInputRef.current?.focus();
+        function handleEscape(event: KeyboardEvent) {
+            if (event.key !== 'Escape') return;
+            setAssistantOpen(false);
+            assistantTriggerRef.current?.focus();
+        }
+        document.addEventListener('keydown', handleEscape);
+        return () => document.removeEventListener('keydown', handleEscape);
     }, [assistantOpen, chatBusy]);
 
     useEffect(() => {
@@ -202,17 +354,14 @@ export function Shell({ children }: { children: ReactNode }) {
         }
     }
 
-    function openAssistant(trigger: HTMLButtonElement) {
+    function toggleAssistant(trigger: HTMLButtonElement) {
         assistantTriggerRef.current = trigger;
-        setAssistantOpen(true);
-        setConfirmClear(false);
-        if (!historyLoadedRef.current) void loadHistory();
+        setAssistantOpen((open) => !open);
+        if (!assistantOpen && !historyLoadedRef.current) void loadHistory();
     }
 
     function closeAssistant() {
         setAssistantOpen(false);
-        setConfirmClear(false);
-        dialogRef.current?.close();
         assistantTriggerRef.current?.focus();
     }
 
@@ -221,9 +370,10 @@ export function Shell({ children }: { children: ReactNode }) {
         menuTriggerRef.current?.focus();
     }
 
-    async function submitChat(message: string) {
-        const trimmed = message.trim();
-        if (!trimmed) return;
+    async function sendChat(event: FormEvent) {
+        event.preventDefault();
+        const message = chatInput.trim();
+        if (!message) return;
         const controller = beginRequest('send');
         if (!controller) return;
         setChatInput('');
@@ -231,30 +381,25 @@ export function Shell({ children }: { children: ReactNode }) {
             const response = await fetch('/api/v1/chatbot/send', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId: chatUserId(), message: trimmed }),
+                body: JSON.stringify({ userId: chatUserId(), message }),
                 signal: controller.signal,
             });
             if (!response.ok) throw new Error('Send request failed');
             const data = (await response.json()) as { reply: string };
             setChatHistory((history) => [
                 ...history,
-                { id: String(Date.now()), userMessage: trimmed, botResponse: data.reply },
+                { id: String(Date.now()), userMessage: message, botResponse: data.reply },
             ]);
             historyLoadedRef.current = true;
         } catch {
             if (!controller.signal.aborted) {
-                setChatInput(trimmed);
+                setChatInput(message);
                 setChatError(t('assistant.sendFailed'));
             }
         } finally {
             finishRequest();
             assistantInputRef.current?.focus();
         }
-    }
-
-    function sendChat(event: FormEvent) {
-        event.preventDefault();
-        void submitChat(chatInput);
     }
 
     async function clearChat() {
@@ -268,15 +413,12 @@ export function Shell({ children }: { children: ReactNode }) {
             if (!response.ok) throw new Error('Clear request failed');
             setChatHistory([]);
             historyLoadedRef.current = true;
-            setConfirmClear(false);
         } catch {
             if (!controller.signal.aborted) setChatError(t('assistant.clearFailed'));
         } finally {
             finishRequest();
         }
     }
-
-    const drawerOpen = isDrawer && menuOpen;
 
     return (
         <div className="app-shell">
@@ -287,23 +429,21 @@ export function Shell({ children }: { children: ReactNode }) {
             <a className="skip-link" href="#main-content">
                 {t('common.skipToContent')}
             </a>
-            {drawerOpen && (
+            {menuOpen && (
                 <button
                     type="button"
-                    className="rail-scrim"
+                    className="menu-backdrop"
+                    onClick={closeMenu}
                     aria-label={t('common.closeNavigation')}
                     tabIndex={-1}
-                    onClick={closeMenu}
                 />
             )}
             <aside
                 ref={railRef}
                 id="workspace-navigation"
-                className={`side-rail ${drawerOpen ? 'side-rail-open' : ''}`}
+                className={`side-rail ${menuOpen ? 'side-rail-open' : ''}`}
                 aria-label={t('common.workspaceNavigation')}
-                role={drawerOpen ? 'dialog' : undefined}
-                aria-modal={drawerOpen ? true : undefined}
-                inert={isDrawer && !menuOpen}
+                inert={isMobile && !menuOpen}
             >
                 <div className="rail-topline">
                     <Link
@@ -320,12 +460,14 @@ export function Shell({ children }: { children: ReactNode }) {
                             <small>{t('common.brandSubtitle')}</small>
                         </span>
                     </Link>
-                    <IconButton
-                        className="rail-close"
-                        icon={X}
-                        label={t('common.closeNavigation')}
+                    <button
+                        type="button"
+                        className="icon-button rail-close"
                         onClick={closeMenu}
-                    />
+                        aria-label={t('common.closeNavigation')}
+                    >
+                        <X size={18} />
+                    </button>
                 </div>
 
                 <div className="rail-caption">
@@ -348,7 +490,7 @@ export function Shell({ children }: { children: ReactNode }) {
                                     {String(item.order).padStart(2, '0')}
                                 </span>
                                 <span className="nav-icon">
-                                    <Icon size={18} strokeWidth={isActive ? 2.2 : 1.8} aria-hidden="true" />
+                                    <Icon size={18} strokeWidth={isActive ? 2.2 : 1.8} />
                                 </span>
                                 <span className="nav-copy">
                                     <strong>{t(item.labelKey)}</strong>
@@ -367,37 +509,25 @@ export function Shell({ children }: { children: ReactNode }) {
                     </div>
                     <div className="system-card">
                         <div className="system-card-head">
-                            <StatusDot tone={connection === 'connected' ? 'good' : 'neutral'} />
-                            <span>
-                                {connection === 'connected'
-                                    ? t('pipeline.gatewayConnected')
-                                    : t('pipeline.gatewayDisconnected')}
-                            </span>
+                            <span className={`status-dot status-${pipeline.tone}`} />
+                            <span>{pipeline.label}</span>
+                        </div>
+                        <div className="system-card-detail">
+                            {connection === 'connected'
+                                ? t('pipeline.gatewayConnected')
+                                : t('pipeline.gatewayDisconnected')}
                         </div>
                         <div className="system-card-meta">
-                            <Radio size={12} aria-hidden="true" />
+                            <Radio size={12} />
                             <span>{t('common.autoModeration')}</span>
                         </div>
                     </div>
                     <div className="rail-footer">
-                        <span className="avatar-small" aria-hidden="true">
-                            P
-                        </span>
+                        <span className="avatar-small">P</span>
                         <span>
                             <strong>{t('common.publicReader')}</strong>
                             <small>{t('common.readOnlySession')}</small>
                         </span>
-                    </div>
-                    <Link href="/welcome" className="rail-footer-link" onClick={() => setMenuOpen(false)}>
-                        {t('common.howItWorks')}
-                    </Link>
-                    <div className="rail-drawer-locale">
-                        <LanguageSwitcher
-                            id="gmw-locale-drawer"
-                            locale={locale}
-                            path={url}
-                            csrfToken={props.csrfToken ?? ''}
-                        />
                     </div>
                 </div>
             </aside>
@@ -405,43 +535,44 @@ export function Shell({ children }: { children: ReactNode }) {
             <div className="main-column">
                 <header className="topbar">
                     <div className="topbar-left">
-                        <IconButton
+                        <button
                             ref={menuTriggerRef}
-                            className="menu-trigger"
-                            icon={Menu}
-                            iconSize={20}
-                            label={t('common.openNavigation')}
+                            type="button"
+                            className="icon-button menu-trigger"
+                            onClick={() => setMenuOpen(true)}
+                            aria-label={t('common.openNavigation')}
                             aria-expanded={menuOpen}
                             aria-controls="workspace-navigation"
-                            onClick={() => setMenuOpen(true)}
-                        />
+                        >
+                            <Menu size={20} />
+                        </button>
                         <div className="breadcrumb">
                             <span>{t('common.workspace')}</span>
-                            <span className="breadcrumb-slash" aria-hidden="true">
-                                /
-                            </span>
+                            <span className="breadcrumb-slash">/</span>
                             <strong>{active ? t(active.labelKey) : t('nav.dashboard.label')}</strong>
                         </div>
                     </div>
                     <div className="topbar-actions">
                         <div className="live-indicator" role="status" aria-live="polite">
-                            <StatusDot tone={pipeline.tone} />
+                            <span className={`status-dot status-${pipeline.tone}`} />
                             <span>{pipeline.label}</span>
                         </div>
-                        <ThemeToggle />
-                        <LanguageSwitcher
-                            id="gmw-locale-topbar"
-                            locale={locale}
-                            path={url}
-                            csrfToken={props.csrfToken ?? ''}
-                        />
+                        <button
+                            type="button"
+                            className="icon-button theme-toggle"
+                            onClick={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
+                            aria-label={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+                            title={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+                        >
+                            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+                        </button>
+                        <LanguageSwitcher locale={locale} path={url} csrfToken={props.csrfToken ?? ''} />
                         <button
                             type="button"
                             className="assistant-trigger"
-                            onClick={(event) => openAssistant(event.currentTarget)}
+                            onClick={(event) => toggleAssistant(event.currentTarget)}
                             aria-expanded={assistantOpen}
                             aria-controls="gmw-assistant"
-                            aria-label={t('assistant.trigger')}
                         >
                             <AssistantSprite size={20} className="assistant-trigger-sprite" />
                             <span>{t('assistant.trigger')}</span>
@@ -449,12 +580,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     </div>
                 </header>
 
-                <div className="mobile-status" role="status" aria-live="polite">
-                    <StatusDot tone={pipeline.tone} />
-                    <span>{pipeline.label}</span>
-                </div>
-
-                <main id="main-content" className="page-frame" tabIndex={-1} ref={mainRef}>
+                <main id="main-content" className="page-frame route-in" tabIndex={-1} ref={mainRef}>
                     {children}
                 </main>
                 <footer className="page-footer">
@@ -463,152 +589,126 @@ export function Shell({ children }: { children: ReactNode }) {
                         <span>GMW / GUILD MODERATION WATCHER</span>
                     </span>
                     <span>{t('common.footerNote')}</span>
-                    <Link href="/welcome" className="footer-brand-link">
-                        {t('common.howItWorks')}
-                    </Link>
                 </footer>
             </div>
 
-            <dialog
-                id="gmw-assistant"
-                ref={dialogRef}
-                className="assistant-sheet"
-                aria-modal="true"
-                aria-labelledby="assistant-heading"
-                aria-describedby="assistant-subtitle"
-                onCancel={(event) => {
-                    event.preventDefault();
-                    closeAssistant();
-                }}
+            <button
+                type="button"
+                className="mobile-assistant-trigger"
+                onClick={(event) => toggleAssistant(event.currentTarget)}
+                aria-label={t('assistant.open')}
+                aria-expanded={assistantOpen}
+                aria-controls="gmw-assistant"
             >
-                <div className="assistant-header">
-                    <div className="assistant-title">
-                        <span className="assistant-orb">
-                            <AssistantSprite size={32} />
-                        </span>
-                        <div>
-                            <strong id="assistant-heading">{t('assistant.title')}</strong>
-                            <small id="assistant-subtitle">{t('assistant.subtitle')}</small>
-                        </div>
-                    </div>
-                    <div className="assistant-header-actions">
-                        <IconButton
-                            icon={Trash2}
-                            label={t('assistant.clearHistory')}
-                            disabled={chatBusy !== null || chatHistory.length === 0}
-                            onClick={() => setConfirmClear(true)}
-                        />
-                        <IconButton icon={X} label={t('assistant.close')} onClick={closeAssistant} />
-                    </div>
-                </div>
+                <AssistantSprite size={28} />
+            </button>
 
-                {confirmClear && (
-                    <div className="assistant-clear-confirm">
-                        <span>{t('assistant.confirmClear')}</span>
-                        <div className="assistant-clear-actions">
-                            <Button
-                                variant="quiet"
-                                size="sm"
-                                disabled={chatBusy !== null}
-                                onClick={() => setConfirmClear(false)}
-                            >
-                                {t('assistant.cancel')}
-                            </Button>
-                            <Button
-                                variant="danger"
-                                size="sm"
-                                loading={chatBusy === 'clear'}
-                                onClick={() => void clearChat()}
-                            >
-                                {t('assistant.confirmClearAction')}
-                            </Button>
-                        </div>
-                    </div>
-                )}
-
-                <div className="assistant-body" aria-busy={chatBusy !== null}>
-                    {chatHistory.length === 0 && (
-                        <div className="assistant-empty">
-                            <span className="assistant-empty-frame">
-                                <AssistantSprite size={64} />
+            {assistantOpen && (
+                <section
+                    id="gmw-assistant"
+                    className="assistant-panel"
+                    role="dialog"
+                    aria-modal="false"
+                    aria-labelledby="assistant-heading"
+                >
+                    <div className="assistant-header">
+                        <div className="assistant-title">
+                            <span className="assistant-orb">
+                                <AssistantSprite size={32} />
                             </span>
-                            <strong>{t('assistant.emptyTitle')}</strong>
-                            <p>{t('assistant.emptyBody')}</p>
-                            <div
-                                className="assistant-suggestions"
-                                role="group"
-                                aria-label={t('assistant.suggestionsLabel')}
+                            <div>
+                                <strong id="assistant-heading">{t('assistant.title')}</strong>
+                                <small>{t('assistant.subtitle')}</small>
+                            </div>
+                        </div>
+                        <div className="assistant-header-actions">
+                            <button
+                                type="button"
+                                className="icon-button"
+                                onClick={() => void clearChat()}
+                                disabled={chatBusy !== null || chatHistory.length === 0}
+                                title={t('assistant.clearHistory')}
+                                aria-label={t('assistant.clearHistory')}
                             >
-                                <span className="assistant-suggestions-label">{t('assistant.suggestionsLabel')}</span>
-                                {SUGGESTION_KEYS.map((key) => (
-                                    <button
-                                        key={key}
-                                        type="button"
-                                        disabled={chatBusy !== null}
-                                        onClick={() => void submitChat(t(key))}
-                                    >
-                                        {t(key)}
-                                    </button>
-                                ))}
-                            </div>
+                                <Trash2 size={16} />
+                            </button>
+                            <button
+                                type="button"
+                                className="icon-button"
+                                onClick={closeAssistant}
+                                title={t('assistant.close')}
+                                aria-label={t('assistant.close')}
+                            >
+                                <X size={18} />
+                            </button>
                         </div>
-                    )}
-                    <div role="log" aria-label={t('assistant.conversation')}>
-                        {chatHistory.map((item) => (
-                            <div key={item.id} className="assistant-turn">
-                                <div className="assistant-user">{item.userMessage}</div>
-                                <div className="assistant-reply">{item.botResponse}</div>
-                            </div>
-                        ))}
                     </div>
-                    {chatBusy && (
-                        <div className="assistant-loading" role="status" aria-live="polite">
-                            {chatBusy === 'send'
-                                ? t('assistant.loadingSend')
-                                : chatBusy === 'history'
-                                  ? t('assistant.loadingHistory')
-                                  : t('assistant.loadingClear')}
+                    <div className="assistant-body" aria-busy={chatBusy !== null}>
+                        {chatHistory.length === 0 && (
+                            <div className="assistant-empty">
+                                <div className="assistant-empty-frame">
+                                    <AssistantSprite size={64} className="assistant-empty-sprite" />
+                                </div>
+                                <strong>{t('assistant.emptyTitle')}</strong>
+                                <p>{t('assistant.emptyBody')}</p>
+                            </div>
+                        )}
+                        <div role="log" aria-label={t('assistant.conversation')}>
+                            {chatHistory.map((item) => (
+                                <div key={item.id} className="assistant-turn">
+                                    <div className="assistant-user">{item.userMessage}</div>
+                                    <div className="assistant-reply">{item.botResponse}</div>
+                                </div>
+                            ))}
                         </div>
-                    )}
-                    {chatError && (
-                        <div className="assistant-error" role="alert" aria-live="assertive">
-                            <p>{chatError}</p>
-                            {!historyLoadedRef.current && (
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    onClick={() => void loadHistory()}
-                                    disabled={chatBusy !== null}
-                                >
-                                    {t('assistant.retryHistory')}
-                                </button>
-                            )}
-                        </div>
-                    )}
-                    <div ref={transcriptEndRef} />
-                </div>
-                <form className="assistant-compose" onSubmit={sendChat}>
-                    <label className="sr-only" htmlFor="gmw-assistant-input">
-                        {t('assistant.inputLabel')}
-                    </label>
-                    <input
-                        id="gmw-assistant-input"
-                        ref={assistantInputRef}
-                        value={chatInput}
-                        onChange={(event) => setChatInput(event.target.value)}
-                        placeholder={t('assistant.placeholder')}
-                        disabled={chatBusy !== null}
-                    />
-                    <button
-                        type="submit"
-                        disabled={chatBusy !== null || !chatInput.trim()}
-                        aria-label={t('assistant.send')}
-                        title={t('assistant.send')}
-                    >
-                        <Send size={16} aria-hidden="true" />
-                    </button>
-                </form>
-            </dialog>
+                        {chatBusy && (
+                            <div className="assistant-loading" role="status" aria-live="polite">
+                                <span />
+                                <span />
+                                <span />
+                                {chatBusy === 'send'
+                                    ? t('assistant.loadingSend')
+                                    : chatBusy === 'history'
+                                      ? t('assistant.loadingHistory')
+                                      : t('assistant.loadingClear')}
+                            </div>
+                        )}
+                        {chatError && (
+                            <div className="assistant-error" role="alert" aria-live="assertive">
+                                <p>{chatError}</p>
+                                {!historyLoadedRef.current && (
+                                    <button
+                                        type="button"
+                                        className="text-button"
+                                        onClick={() => void loadHistory()}
+                                        disabled={chatBusy !== null}
+                                    >
+                                        {t('assistant.retryHistory')}
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                        <div ref={transcriptEndRef} />
+                    </div>
+                    <form className="assistant-compose" onSubmit={(event) => void sendChat(event)}>
+                        <input
+                            ref={assistantInputRef}
+                            value={chatInput}
+                            onChange={(event) => setChatInput(event.target.value)}
+                            placeholder={t('assistant.placeholder')}
+                            aria-label={t('assistant.inputLabel')}
+                            disabled={chatBusy !== null}
+                        />
+                        <button
+                            type="submit"
+                            disabled={chatBusy !== null || !chatInput.trim()}
+                            aria-label={t('assistant.send')}
+                        >
+                            <Send size={16} />
+                        </button>
+                    </form>
+                </section>
+            )}
         </div>
     );
 }
