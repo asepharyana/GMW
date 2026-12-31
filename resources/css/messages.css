@@ -9,7 +9,6 @@
     grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
     gap: 1px;
     background: var(--n-line);
-    border-top: 1px solid var(--n-line-strong);
     border-bottom: 1px solid var(--n-line-strong);
 }
 
@@ -26,8 +25,8 @@
     grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) auto;
     align-items: end;
     gap: var(--n-space-md);
-    padding: var(--n-space-md) 0;
-    background: var(--n-surface);
+    padding: var(--n-space-sm) 0;
+    background: var(--n-canvas);
     border-bottom: 1px solid var(--n-line-strong);
 }
 

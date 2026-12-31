@@ -4,6 +4,12 @@
     min-width: 0;
 }
 
+/* The page header already owns the masthead bottom rule. */
+.moderation-page > .rule-band:first-of-type {
+    border-top: 0;
+    padding-top: 0;
+}
+
 .pipeline-layout {
     display: grid;
     grid-template-columns: 340px minmax(0, 1fr);

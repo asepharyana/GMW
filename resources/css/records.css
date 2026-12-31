@@ -65,6 +65,15 @@
     grid-column: 2 / -1;
     min-width: 0;
     margin-top: var(--n-space-md);
+    padding-top: var(--n-space-md);
+    border-top: 1px solid var(--n-line-strong);
+    container-type: inline-size;
+}
+
+.record-receipt > .analysis-receipt {
+    margin-top: 0;
+    border-top: 0;
+    padding-top: 0;
 }
 
 .record-topline {
@@ -217,7 +226,21 @@
     .record-receipt {
         grid-column: 3;
         margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
         padding-left: var(--n-space-xl);
         border-left: 1px solid var(--n-line);
+    }
+
+    .record-row:has(.analysis-expand[aria-expanded='true']) {
+        grid-template-columns: 36px minmax(0, 1fr);
+    }
+
+    .record-row:has(.analysis-expand[aria-expanded='true']) .record-receipt {
+        grid-column: 2 / -1;
+        margin-top: var(--n-space-sm);
+        padding: var(--n-space-lg) 0 0;
+        border-left: 0;
+        border-top: 1px solid var(--n-line-strong);
     }
 }

@@ -16,7 +16,6 @@
         'poster index';
     align-items: start;
     gap: var(--n-space-xl) var(--n-space-xxl);
-    border-top: 1px solid var(--n-line-strong);
     padding-top: var(--n-space-xl);
     padding-bottom: var(--n-space-xxl);
 }
@@ -71,7 +70,7 @@
 
 .hero-index > .readout {
     min-width: 0;
-    background: var(--n-surface);
+    background: var(--n-canvas);
 }
 
 /* Section 01 — activity plot */
@@ -302,7 +301,7 @@
     display: flex;
     gap: 1px;
     height: 14px;
-    background: var(--n-surface);
+    background: var(--n-canvas);
     overflow: hidden;
 }
 

@@ -125,16 +125,6 @@
     border-left-color: var(--n-brand);
 }
 
-.nav-link-active::before {
-    content: '';
-    position: absolute;
-    left: -2px;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: var(--n-brand);
-}
-
 .nav-index {
     width: 20px;
     flex: none;

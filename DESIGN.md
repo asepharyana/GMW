@@ -351,7 +351,7 @@ holds the dark value under the base name and the light value under the `-light` 
 | Token | Dark | Light | Job | Contrast proof |
 |---|---|---|---|---|
 | `canvas` | `#05080D` | `#EEF2F6` | Page ground; the grid sits on it | — |
-| `surface` | `#0B1119` | `#FFFFFF` | Rail, sheet, inputs, sticky bars | ink 16.6 / 18.4 |
+| `surface` | `#0B1119` | `#FFFFFF` | Rail, top bar, inputs, overlays | ink 16.6 / 18.4 |
 | `surface-2` | `#0E1620` | `#F5F8FB` | Selected quiet row, badge ground | ink-2 10.3 / 9.1 |
 | `ink` | `#E9F1F8` | `#0C1520` | Primary text and poster numbers | 17.6 / 16.3 on canvas |
 | `ink-2` | `#B6C5D4` | `#33465A` | Secondary prose, intros, notes | 10.8 / 9.7 on surface |
@@ -425,8 +425,8 @@ its dot (the live indicator is no longer hidden on small screens).
 - **Bands:** `.rule-band` = top rule + optional bottom rule + section heading; no background, no
   radius, no shadow. `.split-band` = two sections sharing one horizontal rule set, separated by a
   vertical 1px rule at ≥1024px, stacking with a horizontal rule below that. `.readout-grid` uses
-  `gap: 1px` with `background: var(--n-line)` so the gaps are the rules; cells use `surface` or
-  transparent ground, never rounded panels.
+  `gap: 1px` with `background: var(--n-line)` so the gaps are the rules; cells stay on `canvas`
+  ground, never raised white blocks.
 - **Section heading:** `.section-heading` is a 3-column grid: a fixed 40px mono index (`01`), a kicker
   + h2 stack, and a right-aligned aside (selection readout, count, badge, or link). The index is
   decorative (`aria-hidden`); the h2 carries `id` and names the section. At mobile the index column
@@ -437,9 +437,18 @@ its dot (the live indicator is no longer hidden on small screens).
   are real buttons.
 - **Record rows (Messages/Moderation):** from ≥1280px, a 3-track grid: 36px avatar gutter,
   `minmax(0, 1fr)` content, and a 300px receipt aside. The receipt (analysis) is after the main
-  content in DOM order; below 1280px it drops under the content and spans its full width. On mobile
-  the grid is 32px + content. Discord extras stay in the main column and may be tall; they never
-  overlap or push the receipt into horizontal scroll.
+  content in DOM order; below 1280px it drops under the content and spans its full width. Expanding
+  `See reasoning chain, evidence & history` breaks the row back to 2 tracks and moves the receipt
+  into a full-width ledger sub-band under the main content, owned by one `line-strong` top rule;
+  `.record-receipt` is an inline-size container so narrow receipts fall back to one column without
+  a viewport gate. At ≥1024px the expanded `.analysis-details` flows as two columns
+  (description + chain | evidence + actions + attempts) with metadata spanning full width. Discord
+  extras stay in the main column and may be tall; they never overlap or push the receipt into
+  horizontal scroll.
+- **Sticky filter ground:** the Messages `.archive-toolbar` sits on `canvas` with a `line-strong`
+  bottom rule so it stays legible while scrolling without becoming an opaque `surface` slab; its
+  inputs and buttons keep `surface` with `control` borders. The masthead bottom rule is the only
+  rule above the lead band; first bands do not repeat it.
 - **Page count:** Dashboard = masthead + lead band (no index) + 5 numbered sections, with 2 split
   bands. Messages = masthead + lead readout pair + sticky filter bar + records toolbar + day groups.
   Moderation = masthead + pipeline (01) + enforcement audit (02) + decision ledger (03). Welcome =
@@ -553,8 +562,8 @@ only facts the pipeline actually records and contains no invented numbers.
 - Do start every page with the compact page header, then the first operational band; let a poster
   number or pipeline carry the first impression.
 - Do use rules, margin columns, section indexes, and 1px-gap readout grids before reaching for a
-  container. Use `surface` only for the rail, sticky bars, inputs, overlays, and genuinely raised
-  chrome.
+  container. Use `surface` only for the rail, sticky top bar, inputs, overlays, and genuinely raised
+  chrome; page-ground bands and sticky in-page filter bars stay on `canvas`.
 - Do keep the five semantic mappings intact in both themes; test every badge/word pair, not only the
   colour.
 - Do show absence as `—`, neutral hatch, or explicit empty copy. A zero queue is not a green win.

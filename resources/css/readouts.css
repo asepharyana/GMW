@@ -175,7 +175,7 @@
 }
 
 .readout-grid > * {
-    background: var(--n-surface);
+    background: var(--n-canvas);
     min-width: 0;
     padding: var(--n-space-lg);
 }
