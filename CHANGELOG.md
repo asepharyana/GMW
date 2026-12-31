@@ -1,3 +1,15 @@
+# [1.31.0](https://github.com/MythEclipse/GMW/compare/v1.30.2...v1.31.0) (2026-12-31)
+
+
+### Features
+
+* **frontend:** full rewrite as Broadside Ledger ([#55](https://github.com/MythEclipse/GMW/issues/55)) ([864bc0c](https://github.com/MythEclipse/GMW/commit/864bc0c1c526829a227f6fbe3e122fab853f03e6))
+
+
+### Reverts
+
+* restore tree to d7ab9bf4 (v1.29.2) ([#54](https://github.com/MythEclipse/GMW/issues/54)) ([4ef05cd](https://github.com/MythEclipse/GMW/commit/4ef05cdf490d512fce06895dc0d730ae9d2233cf))
+
 ## [1.29.2](https://github.com/MythEclipse/GMW/compare/v1.29.1...v1.29.2) (2026-12-30)
 
 
