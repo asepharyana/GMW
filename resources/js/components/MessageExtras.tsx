@@ -143,12 +143,6 @@ function formatBytes(size: number | null | undefined): string {
     return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function embedColor(color: number | null | undefined): string | undefined {
-    if (typeof color !== 'number' || !Number.isFinite(color)) return undefined;
-    const clamped = Math.max(0, Math.min(0xffffff, Math.floor(color)));
-    return `#${clamped.toString(16).padStart(6, '0')}`;
-}
-
 function isImageType(contentType: string | null | undefined): boolean {
     return Boolean(contentType && contentType.toLowerCase().startsWith('image/'));
 }
@@ -176,7 +170,6 @@ function ExtraSection({ icon, label, children }: { icon: ReactNode; label: strin
 
 function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
     const { t } = useI18n();
-    const color = embedColor(embed.color);
     const hasContent = Boolean(
         embed.title ||
         embed.description ||
@@ -186,7 +179,7 @@ function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
     );
     if (!hasContent && !embed.image?.url && !embed.thumbnail?.url) return null;
     return (
-        <div className="msg-embed" style={color ? { borderLeftColor: color } : undefined}>
+        <div className="msg-embed" data-embed-color={typeof embed.color === 'number' ? embed.color : undefined}>
             {embed.author?.name && (
                 <div className="msg-embed-author">
                     {isSafeUrl(embed.author.url) ? (
@@ -253,7 +246,7 @@ function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
                             target="_blank"
                             rel="noreferrer noopener"
                         >
-                            <ExternalLink size={12} /> {hostOf(embed.video.url)}
+                            <ExternalLink size={12} aria-hidden="true" /> {hostOf(embed.video.url)}
                         </a>
                     )}
                 </div>
@@ -334,7 +327,7 @@ function AttachmentList({ attachments }: { attachments: ExtrasAttachment[] }) {
                 }
                 return (
                     <div key={`${index}-${attachment.filename ?? ''}`} className="msg-attachment-file">
-                        <Paperclip size={13} />
+                        <Paperclip size={13} aria-hidden="true" />
                         {url ? (
                             <a href={url} target="_blank" rel="noreferrer noopener">
                                 {attachment.filename || t('messages.attachment')}
@@ -357,7 +350,7 @@ function EmbedList({ embeds }: { embeds: ExtrasEmbed[] }) {
     const { t } = useI18n();
     if (embeds.length === 0) return null;
     return (
-        <ExtraSection icon={<BarChart3 size={12} />} label={t('messages.embeds')}>
+        <ExtraSection icon={<BarChart3 size={12} aria-hidden="true" />} label={t('messages.embeds')}>
             <div className="msg-embeds">
                 {embeds.map((embed, index) => (
                     <EmbedCard key={`${index}-${embed.url ?? embed.title ?? ''}`} embed={embed} />
@@ -373,7 +366,7 @@ function ComponentList({ components }: { components: ExtrasComponent[] }) {
     const buttons = components.filter((c) => c.kind === 'button');
     const selects = components.filter((c) => c.kind === 'select');
     return (
-        <ExtraSection icon={<ExternalLink size={12} />} label={t('messages.components')}>
+        <ExtraSection icon={<ExternalLink size={12} aria-hidden="true" />} label={t('messages.components')}>
             {buttons.length > 0 && (
                 <div className="msg-buttons">
                     {buttons.map((button, index) => {
@@ -387,7 +380,7 @@ function ComponentList({ components }: { components: ExtrasComponent[] }) {
                                     target="_blank"
                                     rel="noreferrer noopener"
                                 >
-                                    <ExternalLink size={11} />
+                                    <ExternalLink size={11} aria-hidden="true" />
                                     {label}
                                 </a>
                             );
@@ -421,11 +414,11 @@ function LinkList({ links }: { links: string[] }) {
     const { t } = useI18n();
     if (links.length === 0) return null;
     return (
-        <ExtraSection icon={<Link2 size={12} />} label={t('messages.links')}>
+        <ExtraSection icon={<Link2 size={12} aria-hidden="true" />} label={t('messages.links')}>
             <div className="msg-links">
                 {links.map((link) => (
                     <a key={link} className="msg-link" href={link} target="_blank" rel="noreferrer noopener">
-                        <ExternalLink size={11} />
+                        <ExternalLink size={11} aria-hidden="true" />
                         <span>{hostOf(link)}</span>
                         <small>{link}</small>
                     </a>
@@ -439,7 +432,7 @@ function PollCard({ poll }: { poll: ExtrasPoll }) {
     const { t } = useI18n();
     const { formatNumber } = useFormatters();
     return (
-        <ExtraSection icon={<BarChart3 size={12} />} label={t('messages.poll')}>
+        <ExtraSection icon={<BarChart3 size={12} aria-hidden="true" />} label={t('messages.poll')}>
             <div className="msg-poll">
                 <strong>{poll.question}</strong>
                 <ol>
@@ -464,7 +457,7 @@ function ReplyPreview({ reply }: { reply: ExtrasReply }) {
     const { t } = useI18n();
     return (
         <div className="msg-reply">
-            <MessageSquareReply size={12} />
+            <MessageSquareReply size={12} aria-hidden="true" />
             <div>
                 <strong>
                     {reply.kind === 'forward'
@@ -481,7 +474,7 @@ function ForwardedList({ forwarded }: { forwarded: ExtrasForwarded[] }) {
     const { t } = useI18n();
     if (forwarded.length === 0) return null;
     return (
-        <ExtraSection icon={<Forward size={12} />} label={t('messages.forwarded')}>
+        <ExtraSection icon={<Forward size={12} aria-hidden="true" />} label={t('messages.forwarded')}>
             <div className="msg-forwarded">
                 {forwarded.map((snapshot, index) => (
                     <div key={index} className="msg-forwarded-card">
@@ -502,7 +495,7 @@ function MentionList({ mentions }: { mentions: ExtrasMentions }) {
     const roles = mentions.roles ?? [];
     if (!mentions.everyone && users.length === 0 && channels.length === 0 && roles.length === 0) return null;
     return (
-        <ExtraSection icon={<AtSign size={12} />} label={t('messages.mentions')}>
+        <ExtraSection icon={<AtSign size={12} aria-hidden="true" />} label={t('messages.mentions')}>
             <div className="msg-mentions">
                 {mentions.everyone && <span className="msg-mention">@everyone</span>}
                 {users.map((user) => (
@@ -600,12 +593,12 @@ export function MessageExtras({ extras }: { extras: MessageExtrasData | null | u
                     {reply && <ReplyPreview reply={reply} />}
                     {flags?.pinned && (
                         <span className="msg-flag">
-                            <Pin size={11} /> {t('messages.pinned')}
+                            <Pin size={11} aria-hidden="true" /> {t('messages.pinned')}
                         </span>
                     )}
                     {flags?.tts && (
                         <span className="msg-flag">
-                            <ImageIcon size={11} /> {t('messages.tts')}
+                            <ImageIcon size={11} aria-hidden="true" /> {t('messages.tts')}
                         </span>
                     )}
                 </div>
@@ -613,7 +606,7 @@ export function MessageExtras({ extras }: { extras: MessageExtrasData | null | u
             {forwarded.length > 0 && <ForwardedList forwarded={forwarded} />}
             <AttachmentList attachments={attachments} />
             {stickers.length > 0 && (
-                <ExtraSection icon={<StickerIcon size={12} />} label={t('messages.stickers')}>
+                <ExtraSection icon={<StickerIcon size={12} aria-hidden="true" />} label={t('messages.stickers')}>
                     <div className="msg-stickers">
                         {stickers.map((sticker, index) => (
                             <span key={`${index}-${sticker.id ?? sticker.name ?? ''}`} className="msg-sticker">

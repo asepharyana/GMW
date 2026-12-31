@@ -1,0 +1,30 @@
+/* One fixed atmosphere layer: 56px grid + a single static bloom. Nothing animates. */
+.ground {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: var(--n-canvas);
+}
+
+.ground-grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(var(--n-grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--n-grid-line) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse 95% 75% at 62% 0%, #000 0%, transparent 78%);
+}
+
+.ground-bloom {
+    position: absolute;
+    top: -26%;
+    right: -12%;
+    width: 64vw;
+    height: 64vw;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--n-bloom), transparent 62%);
+    filter: blur(48px);
+}

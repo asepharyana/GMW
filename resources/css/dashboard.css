@@ -1,0 +1,660 @@
+/* Dashboard — Nocturne Signal Desk
+ * Ledger rules, 1px-gap readouts, one filled poster, one outlined readout.
+ */
+
+.dashboard-page {
+    container-type: inline-size;
+}
+
+/* Unnumbered lead band */
+.hero-band {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-areas:
+        'meta meta'
+        'poster window'
+        'poster index';
+    align-items: start;
+    gap: var(--n-space-xl) var(--n-space-xxl);
+    border-top: 1px solid var(--n-line-strong);
+    padding-top: var(--n-space-xl);
+    padding-bottom: var(--n-space-xxl);
+}
+
+.hero-band > .date-label {
+    grid-area: meta;
+    justify-self: end;
+}
+
+.hero-band > .readout--poster,
+.hero-band > .readout-poster {
+    grid-area: poster;
+    container-type: inline-size;
+    min-width: 0;
+}
+
+.hero-band > .readout--outline,
+.hero-band > .readout-outline {
+    grid-area: window;
+    container-type: inline-size;
+    min-width: 0;
+}
+
+.hero-band > .readout--poster .readout-value,
+.hero-band > .readout-poster .readout-value {
+    font-size: clamp(3.5rem, 17cqi, 8.5rem);
+    font-weight: 800;
+    line-height: 0.88;
+    letter-spacing: -0.055em;
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--n-ink);
+}
+
+.hero-band > .readout--outline .readout-value,
+.hero-band > .readout-outline .readout-value {
+    font-size: clamp(2.5rem, 8cqi, 4.5rem);
+    font-weight: 700;
+    line-height: 0.95;
+    letter-spacing: -0.045em;
+    font-variant-numeric: tabular-nums lining-nums;
+    color: transparent;
+    -webkit-text-stroke: 1px var(--n-ink);
+}
+
+.hero-index {
+    grid-area: index;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--n-line);
+}
+
+.hero-index > .readout {
+    min-width: 0;
+    background: var(--n-surface);
+}
+
+/* Section 01 — activity plot */
+.activity-section,
+.verdict-section,
+.overview-analysis-section,
+.ranking-section {
+    min-width: 0;
+}
+
+/* The split band owns the horizontal rule and top padding. */
+.dashboard-page .split-band > .rule-band {
+    border-top: 0;
+    padding-top: 0;
+}
+
+.activity-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--n-space-xs);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-micro);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--n-muted);
+    text-align: right;
+}
+
+.activity-chart {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    gap: var(--n-space-sm);
+    padding-top: var(--n-space-lg);
+    padding-bottom: var(--n-space-xl);
+}
+
+.chart-y-axis,
+.chart-plot {
+    position: relative;
+    height: 13rem;
+    min-width: 0;
+}
+
+.chart-y-axis {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-micro);
+    color: var(--n-faint);
+    font-variant-numeric: tabular-nums lining-nums;
+}
+
+.chart-y-axis > span {
+    position: absolute;
+    right: 0;
+    transform: translateY(-50%);
+    line-height: 1;
+}
+
+.chart-plot {
+    border-bottom: 1px solid var(--n-line-strong);
+}
+
+.chart-grid {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    pointer-events: none;
+}
+
+.chart-grid > span {
+    display: block;
+    height: 1px;
+    background: var(--n-line);
+}
+
+.chart-bars {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--n-space-xs);
+    height: 100%;
+    align-items: end;
+}
+
+.chart-bar-column {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-width: 0;
+    min-height: 44px;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.chart-bar {
+    display: block;
+    width: 100%;
+    height: var(--bar-height, 0%);
+    min-height: 1px;
+    background: var(--n-ink-2);
+}
+
+.chart-bar-current .chart-bar,
+.chart-bar-selected .chart-bar,
+.chart-bar-column:focus-visible .chart-bar {
+    background: var(--n-brand);
+}
+
+@media (hover: hover) {
+    .chart-bar-column:hover .chart-bar {
+        background: var(--n-brand);
+    }
+}
+
+.chart-x-label {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    margin-top: var(--n-space-sm);
+    white-space: nowrap;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-micro);
+    color: var(--n-faint);
+    font-variant-numeric: tabular-nums lining-nums;
+    pointer-events: none;
+}
+
+.chart-bar-column:first-child .chart-x-label {
+    left: 0;
+    transform: none;
+}
+
+.chart-bar-column:last-child .chart-x-label {
+    left: auto;
+    right: 0;
+    transform: none;
+}
+
+.chart-no-data {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--n-text-meta);
+    color: var(--n-muted);
+    text-align: center;
+}
+
+.activity-chart-empty .chart-y-axis,
+.activity-chart-empty .chart-grid,
+.activity-chart-empty .chart-bars {
+    visibility: hidden;
+}
+
+.chart-caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--n-space-sm) var(--n-space-lg);
+    margin-top: var(--n-space-lg);
+    padding-top: var(--n-space-sm);
+    border-top: 1px solid var(--n-line);
+    font-size: var(--n-text-meta);
+    color: var(--n-muted);
+}
+
+.chart-caption > span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--n-space-xs);
+}
+
+.chart-caption a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--n-space-xs);
+    min-height: 44px;
+    color: var(--n-ink);
+    text-decoration: none;
+}
+
+@media (hover: hover) {
+    .chart-caption a:hover {
+        color: var(--n-brand);
+    }
+}
+
+/* Section 02 — verdict spectrum */
+.verdict-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--n-space-lg);
+    margin-top: var(--n-space-lg);
+}
+
+.verdict-share {
+    display: flex;
+    flex-direction: column;
+    gap: var(--n-space-xs);
+}
+
+.verdict-share > strong {
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--n-ink);
+}
+
+.verdict-share > span {
+    font-size: var(--n-text-meta);
+    color: var(--n-muted);
+}
+
+.spectrum {
+    display: flex;
+    gap: 1px;
+    height: 14px;
+    background: var(--n-surface);
+    overflow: hidden;
+}
+
+.spectrum-seg {
+    display: block;
+    flex-grow: var(--seg-grow, 1);
+    flex-basis: 0;
+    min-width: 1px;
+}
+
+.spectrum-seg-good {
+    background: var(--n-brand);
+}
+
+.spectrum-seg-danger,
+.spectrum-seg-error {
+    background-image: repeating-linear-gradient(
+        135deg,
+        transparent 0 4px,
+        color-mix(in srgb, var(--n-surface) 28%, transparent) 4px 5px
+    );
+}
+
+.spectrum-seg-danger {
+    background-color: var(--n-danger);
+}
+
+.spectrum-seg-error {
+    background-color: var(--n-error);
+}
+
+.spectrum-empty {
+    display: block;
+    flex: 1;
+    background: repeating-linear-gradient(135deg, var(--n-surface-2) 0 4px, var(--n-line) 4px 5px);
+}
+
+.verdict-legend {
+    display: flex;
+    flex-direction: column;
+    margin-top: var(--n-space-lg);
+    border-top: 1px solid var(--n-line);
+}
+
+.verdict-legend > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--n-space-md);
+    min-height: 44px;
+    padding: var(--n-space-xs) 0;
+    border-bottom: 1px solid var(--n-line);
+    font-size: var(--n-text-body);
+}
+
+.verdict-legend > div > span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--n-space-sm);
+    min-width: 0;
+    color: var(--n-ink-2);
+}
+
+.verdict-legend strong,
+.verdict-legend small {
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--n-ink);
+}
+
+.verdict-legend small {
+    min-width: 3.5rem;
+    text-align: right;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-micro);
+    color: var(--n-muted);
+}
+
+.panel-footnote {
+    display: flex;
+    flex-direction: column;
+    gap: var(--n-space-sm);
+    margin-top: var(--n-space-lg);
+    color: var(--n-muted);
+    font-size: var(--n-text-meta);
+    line-height: 1.5;
+}
+
+.panel-footnote p {
+    text-wrap: pretty;
+}
+
+/* Section 03 — recent decision receipts */
+.overview-analysis-intro {
+    margin-top: var(--n-space-sm);
+    max-width: 72ch;
+    color: var(--n-ink-2);
+    font-size: var(--n-text-body);
+    text-wrap: pretty;
+}
+
+.overview-analysis-empty {
+    display: flex;
+    align-items: center;
+    gap: var(--n-space-sm);
+    min-height: 44px;
+    color: var(--n-muted);
+    font-size: var(--n-text-meta);
+}
+
+.overview-analysis-list {
+    margin-top: var(--n-space-lg);
+    border-top: 1px solid var(--n-line);
+}
+
+.overview-analysis-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--n-space-sm);
+    min-width: 0;
+    padding: var(--n-space-lg) 0;
+    border-bottom: 1px solid var(--n-line);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .overview-analysis-row {
+        transition:
+            opacity var(--n-duration-base) var(--n-ease-out),
+            transform var(--n-duration-base) var(--n-ease-out);
+    }
+
+    @starting-style {
+        .overview-analysis-row {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+    }
+}
+
+.overview-analysis-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--n-space-xs) var(--n-space-md);
+}
+
+.overview-analysis-header > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--n-space-sm);
+    min-width: 0;
+}
+
+.overview-analysis-header strong {
+    font-size: var(--n-text-body);
+    font-weight: 700;
+    color: var(--n-ink);
+    overflow-wrap: anywhere;
+}
+
+.overview-analysis-header time {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-micro);
+    color: var(--n-faint);
+    font-variant-numeric: tabular-nums lining-nums;
+}
+
+.overview-analysis-body {
+    max-width: 72ch;
+    color: var(--n-ink-2);
+    font-size: var(--n-text-message);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+}
+
+/* Sections 04 & 05 — ranked ledgers */
+.ranking-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--n-space-md);
+    padding: var(--n-space-sm) 0;
+    border-bottom: 1px solid var(--n-line-strong);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-micro);
+    letter-spacing: 0.08em;
+    color: var(--n-muted);
+}
+
+.ranking-columns > span:last-child {
+    text-align: right;
+}
+
+.ranking-row {
+    display: grid;
+    grid-template-columns: 2rem 2rem minmax(0, 1fr) auto 1rem;
+    align-items: center;
+    gap: var(--n-space-sm);
+    min-height: 44px;
+    padding: var(--n-space-sm) 0;
+    border-bottom: 1px solid var(--n-line);
+    color: var(--n-ink);
+    text-decoration: none;
+}
+
+a.ranking-row:hover,
+a.ranking-row:focus-visible {
+    background: var(--n-surface-2);
+}
+
+.ranking-index {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-micro);
+    color: var(--n-faint);
+    font-variant-numeric: tabular-nums lining-nums;
+}
+
+.ranking-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--n-muted);
+}
+
+.ranking-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--n-space-xs);
+    min-width: 0;
+}
+
+.ranking-main strong {
+    font-size: var(--n-text-body);
+    font-weight: 600;
+    color: var(--n-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ranking-meter {
+    width: 100%;
+    height: 2px;
+    background: var(--n-line);
+}
+
+.ranking-meter > span {
+    display: block;
+    height: 100%;
+    background: var(--n-ink-2);
+}
+
+a.ranking-row:hover .ranking-meter > span,
+a.ranking-row:focus-visible .ranking-meter > span {
+    background: var(--n-brand);
+}
+
+.ranking-value {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--n-text-meta);
+    color: var(--n-ink);
+    font-variant-numeric: tabular-nums lining-nums;
+    text-align: right;
+}
+
+.ranking-arrow {
+    color: var(--n-muted);
+}
+
+.ranking-bottom-link,
+.ranking-bottom-note {
+    display: flex;
+    align-items: center;
+    gap: var(--n-space-xs);
+    min-height: 44px;
+    padding-top: var(--n-space-sm);
+    color: var(--n-muted);
+    font-size: var(--n-text-meta);
+    text-decoration: none;
+}
+
+.ranking-bottom-link {
+    color: var(--n-ink);
+}
+
+@media (hover: hover) {
+    .ranking-bottom-link:hover {
+        color: var(--n-brand);
+    }
+}
+
+/* Stacked split bands below the shared 1100px desk gate */
+@media (max-width: 1099px) {
+    .hero-band {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            'meta'
+            'poster'
+            'window'
+            'index';
+        gap: var(--n-space-lg);
+    }
+}
+
+@media (max-width: 520px) {
+    .hero-index {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .activity-chart {
+        grid-template-columns: 2.5rem minmax(0, 1fr);
+    }
+
+    .chart-y-axis,
+    .chart-plot {
+        height: 10.5rem;
+    }
+
+    .ranking-row {
+        grid-template-columns: 1.5rem 1.5rem minmax(0, 1fr) auto;
+    }
+
+    .ranking-arrow {
+        display: none;
+    }
+
+    .verdict-legend > div {
+        gap: var(--n-space-sm);
+    }
+}
+
+/* 14 touch-sized day columns scroll inside the chart instead of squeezing below 44px. */
+@media (max-width: 767px), (pointer: coarse) {
+    .chart-plot {
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
+        scrollbar-width: thin;
+    }
+
+    .chart-grid,
+    .chart-bars {
+        min-width: calc(14 * 44px + 13 * var(--n-space-xs));
+    }
+
+    .chart-grid {
+        bottom: 28px;
+    }
+
+    .chart-bars {
+        height: calc(100% - 28px);
+        grid-auto-columns: 44px;
+    }
+}

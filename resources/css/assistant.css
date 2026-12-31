@@ -1,0 +1,280 @@
+/* Assistant as a native <dialog>: right-anchored 440px sheet, full-screen on mobile. */
+.assistant-sheet {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: 440px;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--n-line-strong);
+    border-radius: var(--n-radius-none);
+    background: var(--n-surface);
+    color: var(--n-ink);
+    box-shadow: var(--n-sheet-shadow);
+    overflow: hidden;
+}
+
+.assistant-sheet[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.assistant-sheet::backdrop {
+    background: var(--n-scrim);
+}
+
+.assistant-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--n-space-md);
+    padding: var(--n-space-lg);
+    border-bottom: 1px solid var(--n-line);
+    flex: none;
+}
+
+.assistant-title {
+    display: flex;
+    align-items: center;
+    gap: var(--n-space-md);
+    min-width: 0;
+}
+
+.assistant-title strong {
+    display: block;
+    color: var(--n-ink);
+    font-size: var(--n-text-h3);
+    font-weight: 700;
+}
+
+.assistant-title small {
+    display: block;
+    margin-top: var(--n-space-xxs);
+    color: var(--n-muted);
+    font-size: var(--n-text-micro);
+    line-height: 1.4;
+}
+
+.assistant-orb,
+.assistant-empty-frame {
+    display: grid;
+    place-items: center;
+    flex: none;
+    padding: var(--n-space-xs);
+    border: 1px solid var(--n-line-strong);
+    border-radius: var(--n-radius-xs);
+    background: var(--n-plate);
+    overflow: hidden;
+}
+
+.assistant-empty-frame {
+    padding: var(--n-space-sm);
+}
+
+.assistant-trigger-sprite {
+    border-radius: var(--n-radius-xs);
+    background: var(--n-plate);
+}
+
+.assistant-header-actions {
+    display: flex;
+    gap: var(--n-space-xs);
+    flex: none;
+}
+
+.assistant-clear-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--n-space-md);
+    padding: var(--n-space-md) var(--n-space-lg);
+    border-bottom: 1px solid var(--n-line-strong);
+    background: var(--n-danger-soft);
+    color: var(--n-danger);
+    font-size: var(--n-text-meta);
+}
+
+.assistant-clear-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--n-space-sm);
+    margin-left: auto;
+}
+
+.assistant-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--n-space-lg);
+}
+
+.assistant-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 220px;
+    gap: var(--n-space-md);
+    text-align: center;
+}
+
+.assistant-empty strong {
+    color: var(--n-ink);
+    font-size: var(--n-text-h3);
+    font-weight: 700;
+}
+
+.assistant-empty p {
+    max-width: 32ch;
+    color: var(--n-muted);
+    font-size: var(--n-text-body);
+    line-height: 1.6;
+}
+
+.assistant-suggestions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--n-space-sm);
+    width: 100%;
+    margin-top: var(--n-space-md);
+}
+
+.assistant-suggestions-label {
+    color: var(--n-muted);
+    font-family: var(--font-mono);
+    font-size: var(--n-text-micro);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.assistant-suggestions button {
+    min-height: 44px;
+    padding: var(--n-space-sm) var(--n-space-md);
+    border: 1px solid var(--n-control);
+    border-radius: var(--n-radius-sm);
+    background: var(--n-surface);
+    color: var(--n-ink-2);
+    font-size: var(--n-text-body);
+    text-align: left;
+    transition:
+        background-color var(--n-duration-fast) var(--n-ease-standard),
+        border-color var(--n-duration-fast) var(--n-ease-standard),
+        color var(--n-duration-fast) var(--n-ease-standard);
+}
+
+.assistant-turn {
+    margin-bottom: var(--n-space-xl);
+    color: var(--n-ink-2);
+    font-size: var(--n-text-body);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.assistant-user {
+    align-self: flex-end;
+    max-width: 90%;
+    margin-left: auto;
+    padding: var(--n-space-sm) var(--n-space-md);
+    border: 1px solid var(--n-line);
+    border-radius: var(--n-radius-md) var(--n-radius-md) var(--n-radius-xs) var(--n-radius-md);
+    background: var(--n-brand-soft);
+    color: var(--n-ink);
+    white-space: pre-wrap;
+}
+
+.assistant-reply {
+    margin-top: var(--n-space-md);
+    padding-top: var(--n-space-md);
+    border-top: 1px solid var(--n-line);
+    color: var(--n-ink-2);
+    white-space: pre-wrap;
+}
+
+.assistant-loading {
+    display: flex;
+    align-items: center;
+    gap: var(--n-space-sm);
+    color: var(--n-muted);
+    font-family: var(--font-mono);
+    font-size: var(--n-text-micro);
+}
+
+.assistant-compose {
+    display: flex;
+    align-items: center;
+    gap: var(--n-space-sm);
+    flex: none;
+    padding: var(--n-space-md) var(--n-space-lg);
+    border-top: 1px solid var(--n-line-strong);
+}
+
+.assistant-compose input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 var(--n-space-md);
+    border: 1px solid var(--n-control);
+    border-radius: var(--n-radius-sm);
+    background-color: var(--n-surface);
+    color: var(--n-ink);
+    font-size: var(--n-input-size);
+}
+
+.assistant-compose button {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: var(--n-radius-sm);
+    background: var(--n-brand);
+    color: var(--n-on-brand);
+    transition: background-color var(--n-duration-fast) var(--n-ease-standard);
+}
+
+.assistant-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--n-space-sm);
+    padding: var(--n-space-md) var(--n-space-lg);
+    border-top: 1px solid var(--n-line);
+    border-left: 2px solid var(--n-danger);
+    color: var(--n-danger);
+    font-size: var(--n-text-meta);
+}
+
+@media (hover: hover) {
+    .assistant-suggestions button:hover {
+        background: var(--n-brand-soft);
+        border-color: var(--n-brand);
+        color: var(--n-brand);
+    }
+
+    .assistant-compose button:hover {
+        background: var(--n-brand-hover);
+    }
+}
+
+@media (max-width: 767px) {
+    .assistant-sheet {
+        inset: 0;
+        width: 100vw;
+        height: 100dvh;
+        max-height: none;
+        border-left: 0;
+    }
+
+    .assistant-compose input {
+        font-size: 16px;
+    }
+}

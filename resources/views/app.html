@@ -3,18 +3,32 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <script>
-            // Apply the remembered theme before first paint so a light-mode
-            // reader never sees a dark flash. No stored value means dark.
-            try {
-                if (localStorage.getItem('gmw-theme') === 'light') {
-                    document.documentElement.dataset.theme = 'light';
-                }
-            } catch (_) {}
-        </script>
         {{ vite_react_refresh() }}
         {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
         {{ inertia_head }}
+        <script>
+            // Apply the remembered theme before first paint so a light-mode
+            // reader never sees a dark flash. No stored value means dark.
+            // `inertia_head` already provides the single theme-color meta;
+            // update it here (or create one if a response omits it).
+            (function () {
+                var root = document.documentElement;
+                try {
+                    if (localStorage.getItem('gmw-theme') === 'light') {
+                        root.dataset.theme = 'light';
+                    }
+                } catch (_) {}
+                var theme = root.dataset.theme === 'light' ? 'light' : 'dark';
+                root.style.colorScheme = theme;
+                var meta = document.querySelector('meta[name=theme-color]');
+                if (!meta) {
+                    meta = document.createElement('meta');
+                    meta.setAttribute('name', 'theme-color');
+                    document.head.appendChild(meta);
+                }
+                meta.setAttribute('content', theme === 'light' ? '#eef2f6' : '#05080d');
+            })();
+        </script>
     </head>
     <body class="antialiased">
         {{ inertia }}
