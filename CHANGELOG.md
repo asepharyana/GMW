@@ -1,3 +1,15 @@
+## [1.31.2](https://github.com/MythEclipse/GMW/compare/v1.31.1...v1.31.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump ws to 8.23.4 for GHSA-25qv-j4h4-x525, GHSA-w7p6-25gg-jppr ([7d91846](https://github.com/MythEclipse/GMW/commit/7d9184608ba549659dfcfa85c823cc9c8b2b503a))
+
+
+### Reverts
+
+* restore tree to 4ef05cdf (v1.29.2) ([9d5bb29](https://github.com/MythEclipse/GMW/commit/9d5bb29a0fd4cc673a3d12dcf2df5155cf7372c5))
+
 ## [1.29.2](https://github.com/MythEclipse/GMW/compare/v1.29.1...v1.29.2) (2026-12-30)
 
 
