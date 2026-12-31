@@ -68,6 +68,10 @@
     padding-top: var(--n-space-md);
     border-top: 1px solid var(--n-line-strong);
     container-type: inline-size;
+    /* Right-side receipt surface: pin to the shared canvas ground so it never
+       inherits the tinted ground layer (ground-bloom sits off the right edge)
+       and stays seamless with the page background in light and dark themes. */
+    background: var(--n-canvas);
 }
 
 .record-receipt > .analysis-receipt {
