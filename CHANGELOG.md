@@ -1,3 +1,10 @@
+## [1.31.1](https://github.com/MythEclipse/GMW/compare/v1.31.0...v1.31.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **frontend:** plumb real CSRF token into LocaleForm ([#56](https://github.com/MythEclipse/GMW/issues/56)) ([471f767](https://github.com/MythEclipse/GMW/commit/471f767d4699ef03b43473f4bb7b55f1a47af9fd))
+
 # [1.31.0](https://github.com/MythEclipse/GMW/compare/v1.30.2...v1.31.0) (2026-12-31)
 
 
