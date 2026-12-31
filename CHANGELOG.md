@@ -1,3 +1,10 @@
+## [1.30.2](https://github.com/MythEclipse/GMW/compare/v1.30.1...v1.30.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **frontend:** ground message archive receipt to canvas background ([#53](https://github.com/MythEclipse/GMW/issues/53)) ([dd4b435](https://github.com/MythEclipse/GMW/commit/dd4b4356331f9589ec6538ed5417f2cc5e96c7e1))
+
 ## [1.30.1](https://github.com/MythEclipse/GMW/compare/v1.30.0...v1.30.1) (2026-12-31)
 
 
