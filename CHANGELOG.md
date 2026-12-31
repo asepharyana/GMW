@@ -1,3 +1,10 @@
+## [1.30.1](https://github.com/MythEclipse/GMW/compare/v1.30.0...v1.30.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **frontend:** polish expanded receipts and sticky filter ground ([#52](https://github.com/MythEclipse/GMW/issues/52)) ([fa0ba29](https://github.com/MythEclipse/GMW/commit/fa0ba2911cafbf355d36091c88662d3a5844e32d))
+
 # [1.30.0](https://github.com/MythEclipse/GMW/compare/v1.29.2...v1.30.0) (2026-12-31)
 
 
