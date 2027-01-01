@@ -24,6 +24,7 @@
   * fall back to component text for encrypted storage, dashboard cards, and AI prompt content, and include components in the evidence signature so edits trigger re-analysis
   * enqueue component media for vision analysis and expose Components V2 text/media/files in the dashboard
   * backfill claimed historical rows lazily and add `gmw:requeue-components-v2` to re-queue suppressed-embed empty-content messages
+* **discord:** throttle and retry Components V2 REST fetches so batch backfill stays under Discord's 5 req/s per-bucket limit instead of silently dropping messages on 429
 
 ## [1.31.2](https://github.com/MythEclipse/GMW/compare/v1.31.1...v1.31.2) (2026-12-31)
 
