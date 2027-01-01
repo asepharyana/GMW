@@ -1,3 +1,10 @@
+# [1.32.0](https://github.com/MythEclipse/GMW/compare/v1.31.3...v1.32.0) (2027-01-01)
+
+
+### Features
+
+* **discord:** capture and moderate Components V2 messages ([#58](https://github.com/MythEclipse/GMW/issues/58)) ([7505ddd](https://github.com/MythEclipse/GMW/commit/7505dddbe90c3763351b797718fe489114d2c366))
+
 ## [1.31.3](https://github.com/MythEclipse/GMW/compare/v1.31.2...v1.31.3) (2027-01-01)
 
 
