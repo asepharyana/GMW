@@ -221,36 +221,79 @@ pub fn merge_raw_message(metadata: &mut Value, raw: &Value) -> bool {
 /// Fetches the authoritative message JSON from Discord REST. The gateway
 /// event strips Components V2 content and reports different flags, so only
 /// the REST payload carries the full component tree.
+///
+/// Discord rate-limits `GET /channels/{id}/messages/{id}` at 5 requests per
+/// second per bucket. Backfilling many messages at once exceeds that and
+/// returns 429, which silently dropped most of the re-analysis until the
+/// caller throttled and retried.
 pub async fn fetch_raw_message(token: &str, channel_id: &str, message_id: &str) -> Option<Value> {
+    use reqwest::StatusCode;
+    use std::sync::LazyLock;
+    use tokio::sync::Mutex;
+
+    const MIN_FETCH_INTERVAL: Duration = Duration::from_millis(260);
+    const MAX_RETRIES: u8 = 2;
+    static FETCH_GATE: LazyLock<Mutex<Option<tokio::time::Instant>>> = LazyLock::new(|| Mutex::new(None));
+
+    async fn throttle_gate() {
+        let mut last = FETCH_GATE.lock().await;
+        if let Some(previous) = *last {
+            let elapsed = previous.elapsed();
+            if elapsed < MIN_FETCH_INTERVAL {
+                tokio::time::sleep(MIN_FETCH_INTERVAL - elapsed).await;
+            }
+        }
+        *last = Some(tokio::time::Instant::now());
+    }
+
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;
     let url = format!("{DISCORD_API_BASE}/channels/{channel_id}/messages/{message_id}");
-    let response = match client
-        .get(&url)
-        .header("Authorization", format!("Bot {token}"))
-        .header("User-Agent", DISCORD_USER_AGENT)
-        .send()
-        .await
-    {
-        Ok(response) => response,
-        Err(err) => {
-            tracing::warn!(%channel_id, %message_id, %err, "Discord raw message fetch failed");
+    for attempt in 0..=MAX_RETRIES {
+        throttle_gate().await;
+        let response = match client
+            .get(&url)
+            .header("Authorization", format!("Bot {token}"))
+            .header("User-Agent", DISCORD_USER_AGENT)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(err) => {
+                tracing::warn!(%channel_id, %message_id, %err, "Discord raw message fetch failed");
+                return None;
+            }
+        };
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            if attempt < MAX_RETRIES {
+                let delay = response
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.trim().parse::<f64>().ok())
+                    .map(|seconds| seconds.clamp(0.25, 5.0))
+                    .unwrap_or(0.5);
+                tokio::time::sleep(Duration::from_secs_f64(delay)).await;
+                continue;
+            }
+            tracing::warn!(%channel_id, %message_id, status = %response.status(), "Discord raw message fetch remained rate limited after retries");
             return None;
         }
-    };
-    if !response.status().is_success() {
-        tracing::warn!(%channel_id, %message_id, status = %response.status(), "Discord raw message fetch returned an error");
-        return None;
-    }
-    match response.json::<Value>().await {
-        Ok(raw) => Some(raw),
-        Err(err) => {
-            tracing::warn!(%channel_id, %message_id, %err, "Discord raw message response was not valid JSON");
-            None
+        if !response.status().is_success() {
+            tracing::warn!(%channel_id, %message_id, status = %response.status(), "Discord raw message fetch returned an error");
+            return None;
         }
+        return match response.json::<Value>().await {
+            Ok(raw) => Some(raw),
+            Err(err) => {
+                tracing::warn!(%channel_id, %message_id, %err, "Discord raw message response was not valid JSON");
+                None
+            }
+        };
     }
+    None
 }
 
 #[cfg(test)]
