@@ -1,3 +1,10 @@
+## [1.31.3](https://github.com/MythEclipse/GMW/compare/v1.31.2...v1.31.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* **moderation:** close embed detection gaps in AI moderation pipeline ([65eca6e](https://github.com/MythEclipse/GMW/commit/65eca6e4bec07d00a52e9822bd7e8479ed41960c))
+
 ## [Unreleased]
 
 ### Bug Fixes
