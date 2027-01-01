@@ -158,6 +158,60 @@ pub fn collect_message_media(
         }
     };
 
+    let push_embeds = |embeds: &[Value], push_fn: &mut dyn FnMut(MediaCandidate)| {
+        for embed in embeds {
+            let embed_kind = embed.get("kind").and_then(Value::as_str).unwrap_or("");
+            let thumb = embed
+                .pointer("/thumbnail/url")
+                .and_then(Value::as_str)
+                .or_else(|| embed.pointer("/image/url").and_then(Value::as_str))
+                .map(ToOwned::to_owned);
+
+            if let Some(video_url) = embed.pointer("/video/url").and_then(Value::as_str) {
+                let is_video_ext = url_extension_is(video_url, &[".mp4", ".webm", ".mov", ".m4v"]);
+                let is_gif = url_extension_is(video_url, &[".gif"])
+                    || (embed_kind.eq_ignore_ascii_case("gifv") && !is_video_ext);
+                push_fn(MediaCandidate {
+                    url: video_url.to_string(),
+                    alternate_url: None,
+                    fallback_image_url: thumb,
+                    kind: if is_gif { MediaKind::Gif } else { MediaKind::Video },
+                    label: if embed_kind.eq_ignore_ascii_case("gifv") {
+                        "GIF embed".to_string()
+                    } else {
+                        "video embed".to_string()
+                    },
+                });
+            } else if let Some(img_url) = embed.pointer("/image/url").and_then(Value::as_str) {
+                let kind = if url_extension_is(img_url, &[".gif"]) {
+                    MediaKind::Gif
+                } else {
+                    MediaKind::Image
+                };
+                push_fn(MediaCandidate {
+                    url: img_url.to_string(),
+                    alternate_url: None,
+                    fallback_image_url: None,
+                    kind,
+                    label: "gambar embed".to_string(),
+                });
+            } else if let Some(thumb_url) = embed.pointer("/thumbnail/url").and_then(Value::as_str) {
+                let kind = if url_extension_is(thumb_url, &[".gif"]) {
+                    MediaKind::Gif
+                } else {
+                    MediaKind::Image
+                };
+                push_fn(MediaCandidate {
+                    url: thumb_url.to_string(),
+                    alternate_url: None,
+                    fallback_image_url: None,
+                    kind,
+                    label: "thumbnail embed".to_string(),
+                });
+            }
+        }
+    };
+
     let mut known_attachment_urls: HashSet<String> = HashSet::new();
     for att in attachments {
         if let Some(kind) = classify_media_kind(&att.content_type, &att.url, &att.filename) {
@@ -177,6 +231,12 @@ pub fn collect_message_media(
     }
 
     if let Some(meta) = metadata {
+        // Process embeds before metadata attachments so embed media (often the
+        // key moderation signal) gets slots even when there are many attachments.
+        if let Some(embeds) = meta.get("embeds").and_then(Value::as_array) {
+            push_embeds(embeds, &mut push);
+        }
+
         if let Some(meta_atts) = meta.get("attachments").and_then(Value::as_array) {
             for att in meta_atts {
                 let Some(url) = att.get("url").and_then(Value::as_str) else {
@@ -200,64 +260,6 @@ pub fn collect_message_media(
                     });
                 }
             }
-        }
-
-        let push_embeds = |embeds: &[Value], push_fn: &mut dyn FnMut(MediaCandidate)| {
-            for embed in embeds {
-                let embed_kind = embed.get("kind").and_then(Value::as_str).unwrap_or("");
-                let thumb = embed
-                    .pointer("/thumbnail/url")
-                    .and_then(Value::as_str)
-                    .or_else(|| embed.pointer("/image/url").and_then(Value::as_str))
-                    .map(ToOwned::to_owned);
-
-                if let Some(video_url) = embed.pointer("/video/url").and_then(Value::as_str) {
-                    let is_video_ext = url_extension_is(video_url, &[".mp4", ".webm", ".mov", ".m4v"]);
-                    let is_gif = url_extension_is(video_url, &[".gif"])
-                        || (embed_kind.eq_ignore_ascii_case("gifv") && !is_video_ext);
-                    push_fn(MediaCandidate {
-                        url: video_url.to_string(),
-                        alternate_url: None,
-                        fallback_image_url: thumb,
-                        kind: if is_gif { MediaKind::Gif } else { MediaKind::Video },
-                        label: if embed_kind.eq_ignore_ascii_case("gifv") {
-                            "GIF embed".to_string()
-                        } else {
-                            "video embed".to_string()
-                        },
-                    });
-                } else if let Some(img_url) = embed.pointer("/image/url").and_then(Value::as_str) {
-                    let kind = if url_extension_is(img_url, &[".gif"]) {
-                        MediaKind::Gif
-                    } else {
-                        MediaKind::Image
-                    };
-                    push_fn(MediaCandidate {
-                        url: img_url.to_string(),
-                        alternate_url: None,
-                        fallback_image_url: None,
-                        kind,
-                        label: "gambar embed".to_string(),
-                    });
-                } else if let Some(thumb_url) = embed.pointer("/thumbnail/url").and_then(Value::as_str) {
-                    let kind = if url_extension_is(thumb_url, &[".gif"]) {
-                        MediaKind::Gif
-                    } else {
-                        MediaKind::Image
-                    };
-                    push_fn(MediaCandidate {
-                        url: thumb_url.to_string(),
-                        alternate_url: None,
-                        fallback_image_url: None,
-                        kind,
-                        label: "thumbnail embed".to_string(),
-                    });
-                }
-            }
-        };
-
-        if let Some(embeds) = meta.get("embeds").and_then(Value::as_array) {
-            push_embeds(embeds, &mut push);
         }
 
         if let Some(stickers) = meta.get("stickers").and_then(Value::as_array) {
@@ -306,6 +308,12 @@ pub fn collect_message_media(
                     }
                 }
             }
+        }
+
+        if let Some(reply) = meta.get("reply").filter(|r| !r.is_null())
+            && let Some(embeds) = reply.get("embeds").and_then(Value::as_array)
+        {
+            push_embeds(embeds, &mut push);
         }
     }
 
@@ -1620,6 +1628,47 @@ mod tests {
                 .any(|link| link == "https://cdn.discordapp.com/attachments/1/2/a.png")
         );
         assert_eq!(links[0], "https://sonorahq.org/");
+    }
+
+    #[test]
+    fn collect_message_media_includes_reply_embeds() {
+        let attachments = vec![];
+        let meta = json!({
+            "reply": {
+                "username": "sari",
+                "content": "cek ini",
+                "embeds": [{
+                    "kind": "rich",
+                    "image": { "url": "https://cdn.example/reply-img.png" }
+                }]
+            }
+        });
+        let fetched = vec![];
+        let media = collect_message_media(&attachments, Some(&meta), &fetched);
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].url, "https://cdn.example/reply-img.png");
+        assert_eq!(media[0].label, "gambar embed");
+    }
+
+    #[test]
+    fn collect_message_media_prioritizes_embeds_over_metadata_attachments() {
+        let attachments = vec![];
+        let meta = json!({
+            "embeds": [{
+                "kind": "rich",
+                "image": { "url": "https://cdn.example/embed.png" }
+            }],
+            "attachments": (0..10).map(|i| {
+                json!({ "url": format!("https://cdn.example/att-{}.png", i), "contentType": "image/png", "filename": format!("att-{}.png", i) })
+            }).collect::<Vec<_>>(),
+            "stickers": []
+        });
+        let fetched = vec![];
+        let media = collect_message_media(&attachments, Some(&meta), &fetched);
+        assert_eq!(media.len(), 6);
+        // Embed should be first because we pushed it before metadata attachments.
+        assert_eq!(media[0].url, "https://cdn.example/embed.png");
+        assert_eq!(media[0].label, "gambar embed");
     }
 
     #[test]

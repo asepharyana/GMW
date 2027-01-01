@@ -1,3 +1,15 @@
+## [Unreleased]
+
+### Bug Fixes
+
+* **moderation:** close embed detection gaps in the AI moderation pipeline:
+  * reply-preview embeds (`details.reply.embeds`) now reach the prompt and their media is queued for vision analysis
+  * history embed cues now include `fields`, `footer`, and `author` (fields truncated; cap stays at 3 embeds)
+  * `details.embeds` now exposes `imageUrl`/`thumbnailUrl`/`videoUrl` so the model knows media existed even when vision failed
+  * embed media is prioritized ahead of metadata attachments under the 6-media cap so embeddings are no longer starved
+  * `details.suppressedEmbeds` now reaches the model when a message hides its embeds
+  * policy prompt documents the new embed media URL fields and `suppressedEmbeds` flag
+
 ## [1.31.2](https://github.com/MythEclipse/GMW/compare/v1.31.1...v1.31.2) (2026-12-31)
 
 

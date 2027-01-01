@@ -179,6 +179,49 @@ pub fn extract_history_cues(
                     {
                         obj.insert("description".to_string(), json!(truncate_chars(desc, 140)));
                     }
+                    if let Some(fields) = e.get("fields").and_then(Value::as_array) {
+                        let compact_fields: Vec<Value> = fields
+                            .iter()
+                            .take(6)
+                            .filter_map(|f| {
+                                let name = f
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| truncate_chars(s, 80));
+                                let value = f
+                                    .get("value")
+                                    .and_then(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| truncate_chars(s, 160));
+                                match (name, value) {
+                                    (Some(name), Some(value)) => Some(json!({ "name": name, "value": value })),
+                                    (Some(name), None) => Some(json!({ "name": name })),
+                                    (None, Some(value)) => Some(json!({ "value": value })),
+                                    (None, None) => None,
+                                }
+                            })
+                            .collect();
+                        if !compact_fields.is_empty() {
+                            obj.insert("fields".to_string(), json!(compact_fields));
+                        }
+                    }
+                    // Stored embed metadata uses objects (`{"text": ...}` /
+                    // `{"name": ...}`), while prompt projections use plain strings.
+                    let footer = e
+                        .get("footer")
+                        .and_then(|f| f.as_str().or_else(|| f.get("text").and_then(Value::as_str)));
+                    if let Some(footer) = footer.map(str::trim).filter(|s| !s.is_empty()) {
+                        obj.insert("footer".to_string(), json!(truncate_chars(footer, 140)));
+                    }
+                    let author = e
+                        .get("author")
+                        .and_then(|a| a.as_str().or_else(|| a.get("name").and_then(Value::as_str)));
+                    if let Some(author) = author.map(str::trim).filter(|s| !s.is_empty()) {
+                        obj.insert("author".to_string(), json!(truncate_chars(author, 120)));
+                    }
                     (!obj.is_empty()).then_some(Value::Object(obj))
                 })
                 .collect();
@@ -729,5 +772,69 @@ mod tests {
         assert_eq!(pv["status"], json!("deleted"));
         assert_eq!(pv["categories"], json!(["nsfw"]));
         assert_eq!(pv["summary"], json!("Konten seksual vulgar."));
+    }
+
+    #[test]
+    fn extract_history_cues_include_embed_fields_footer_and_author() {
+        let metadata = json!({
+            "embeds": [{
+                "kind": "rich",
+                "title": "Promo Spesial",
+                "url": "https://judi.example/promo",
+                "description": "Daftar sekarang",
+                "fields": [
+                    { "name": "Bonus", "value": "Deposit 50rb dapat 100rb", "inline": true },
+                    { "name": "Link", "value": "https://slot.example/maxwin", "inline": false }
+                ],
+                "footer": { "text": "Terbatas hari ini" },
+                "author": { "name": "Admin Slot", "url": "https://judi.example" }
+            }]
+        });
+
+        let cues = extract_history_cues(Some(&metadata), &[], &[]).expect("cues");
+        let embeds = cues["embeds"].as_array().expect("cues.embeds");
+        assert_eq!(embeds.len(), 1);
+        assert_eq!(embeds[0]["title"], "Promo Spesial");
+        assert_eq!(embeds[0]["fields"][0]["name"], "Bonus");
+        assert_eq!(embeds[0]["fields"][0]["value"], "Deposit 50rb dapat 100rb");
+        assert_eq!(embeds[0]["fields"][1]["value"], "https://slot.example/maxwin");
+        assert_eq!(embeds[0]["footer"], "Terbatas hari ini");
+        assert_eq!(embeds[0]["author"], "Admin Slot");
+    }
+
+    #[test]
+    fn extract_history_cues_cap_embeds_at_three_with_fields_truncated() {
+        let long_value = "x".repeat(200);
+        let embed = json!({
+            "title": "Card",
+            "fields": [{ "name": "Field", "value": long_value }],
+            "footer": { "text": "f" },
+            "author": { "name": "a" }
+        });
+        let metadata = json!({
+            "embeds": [embed.clone(), embed.clone(), embed.clone(), embed.clone()]
+        });
+
+        let cues = extract_history_cues(Some(&metadata), &[], &[]).expect("cues");
+        let embeds = cues["embeds"].as_array().expect("cues.embeds");
+        assert_eq!(embeds.len(), 3, "history cues must keep the 3-embed cap");
+        let value = embeds[0]["fields"][0]["value"].as_str().expect("field value");
+        assert_eq!(value.chars().count(), 161, "value truncated to 160 chars + ellipsis");
+        assert!(value.ends_with('…'));
+    }
+
+    #[test]
+    fn extract_history_cues_accept_string_footer_and_author_projections() {
+        let metadata = json!({
+            "embeds": [{
+                "title": "Card",
+                "footer": "plain footer",
+                "author": { "name": "Author Name" }
+            }]
+        });
+        let cues = extract_history_cues(Some(&metadata), &[], &[]).expect("cues");
+        let embed = &cues["embeds"][0];
+        assert_eq!(embed["footer"], "plain footer");
+        assert_eq!(embed["author"], "Author Name");
     }
 }

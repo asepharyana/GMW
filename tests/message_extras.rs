@@ -231,6 +231,11 @@ fn moderation_details_expose_hidden_violation_surfaces() {
     // The replied-to message reaches the prompt.
     assert_eq!(details["reply"]["username"], "sari");
     assert_eq!(details["reply"]["content"], "ada yang tahu situs ini?");
+    // Embed media URLs and the suppressed-embeds flag reach the prompt.
+    assert_eq!(details["embeds"][0]["imageUrl"], "https://cdn.example/promo.png");
+    assert_eq!(details["embeds"][0]["thumbnailUrl"], "https://cdn.example/thumb.png");
+    assert!(details["embeds"][0]["videoUrl"].is_null());
+    assert_eq!(details["suppressedEmbeds"], true);
     // And every link is listed.
     assert!(
         details["links"]
@@ -242,6 +247,74 @@ fn moderation_details_expose_hidden_violation_surfaces() {
     // Stickers and attachments (name/type/description) are present.
     assert_eq!(details["stickers"][0]["name"], "ngakak");
     assert_eq!(details["attachments"][0]["filename"], "bukti.png");
+}
+
+#[test]
+fn moderation_details_expose_reply_embed_content() {
+    let mut raw = serde_json::to_value(fixture_message()).expect("fixture serializes");
+    raw["referenced_message"]["embeds"] = json!([{
+        "type": "rich",
+        "title": "Balasan Berbahaya",
+        "description": "Klaim hadiah di sini",
+        "url": "https://scam.example/klaim",
+        "fields": [{ "name": "Rahasia", "value": "seed phrase", "inline": false }],
+        "footer": { "text": "klik cepat" },
+        "author": { "name": "Admin Palsu" },
+        "image": { "url": "https://cdn.example/reply.png" },
+        "thumbnail": { "url": "https://cdn.example/reply-thumb.png" },
+        "video": { "url": "https://cdn.example/reply.mp4" }
+    }]);
+    let msg: Message = serde_json::from_value(raw).expect("reply embed deserializes");
+    let metadata = message_metadata_value(&msg, &info());
+    // The reply preview captured the embed in stored metadata.
+    assert_eq!(metadata["reply"]["embeds"][0]["title"], "Balasan Berbahaya");
+    let details = details_for_prompt(&metadata);
+    let reply_embed = &details["reply"]["embeds"][0];
+    assert_eq!(reply_embed["title"], "Balasan Berbahaya");
+    assert_eq!(reply_embed["description"], "Klaim hadiah di sini");
+    assert_eq!(reply_embed["url"], "https://scam.example/klaim");
+    assert_eq!(reply_embed["fields"][0]["name"], "Rahasia");
+    assert_eq!(reply_embed["fields"][0]["value"], "seed phrase");
+    assert_eq!(reply_embed["footer"], "klik cepat");
+    assert_eq!(reply_embed["author"], "Admin Palsu");
+    assert_eq!(reply_embed["imageUrl"], "https://cdn.example/reply.png");
+    assert_eq!(reply_embed["thumbnailUrl"], "https://cdn.example/reply-thumb.png");
+    assert_eq!(reply_embed["videoUrl"], "https://cdn.example/reply.mp4");
+}
+
+#[test]
+fn moderation_details_omit_reply_embeds_key_when_reply_has_none() {
+    let metadata = message_metadata_value(&fixture_message(), &info());
+    let details = details_for_prompt(&metadata);
+    assert!(details["reply"].get("embeds").is_none());
+}
+
+#[test]
+fn moderation_details_mark_suppressed_embeds_false_by_default() {
+    let metadata = json!({
+        "embeds": [],
+        "reply": null
+    });
+    let details = details_for_prompt(&metadata);
+    assert_eq!(details["suppressedEmbeds"], false);
+}
+
+#[test]
+fn moderation_details_expose_embed_video_url_without_image() {
+    let metadata = json!({
+        "embeds": [{
+            "kind": "gifv",
+            "title": "GIF",
+            "video": { "url": "https://media.example/clip.mp4" },
+            "thumbnail": { "url": "https://media.example/thumb.png" }
+        }],
+        "reply": null
+    });
+    let details = details_for_prompt(&metadata);
+    assert_eq!(details["embeds"][0]["videoUrl"], "https://media.example/clip.mp4");
+    assert_eq!(details["embeds"][0]["thumbnailUrl"], "https://media.example/thumb.png");
+    assert!(details["embeds"][0]["imageUrl"].is_null());
+    assert_eq!(details["suppressedEmbeds"], false);
 }
 
 #[test]

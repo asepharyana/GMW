@@ -787,6 +787,9 @@ fn prompt_embed(embed: &Value) -> Value {
         "provider": str_at(embed, "/provider/name"),
         "providerUrl": str_at(embed, "/provider/url"),
         "fields": fields,
+        "imageUrl": str_at(embed, "/image/url"),
+        "thumbnailUrl": str_at(embed, "/thumbnail/url"),
+        "videoUrl": str_at(embed, "/video/url"),
     })
 }
 
@@ -896,13 +899,21 @@ pub fn details_for_prompt(metadata: &Value) -> Value {
     let reply = metadata.get("reply").filter(|r| !r.is_null()).and_then(|reply| {
         let content = str_at(reply, "/content");
         let username = str_at(reply, "/username");
-        if content.is_none() && username.is_none() {
+        let embeds: Vec<Value> = reply
+            .get("embeds")
+            .and_then(Value::as_array)
+            .map(|es| es.iter().map(prompt_embed).collect())
+            .unwrap_or_default();
+        if content.is_none() && username.is_none() && embeds.is_empty() {
             return None;
         }
-        Some(json!({
-            "username": username,
-            "content": content.map(|s| truncate(s, 800)),
-        }))
+        let mut reply_obj = Map::new();
+        reply_obj.insert("username".to_string(), json!(username));
+        reply_obj.insert("content".to_string(), json!(content.map(|s| truncate(s, 800))));
+        if !embeds.is_empty() {
+            reply_obj.insert("embeds".to_string(), json!(embeds));
+        }
+        Some(Value::Object(reply_obj))
     });
     let attachments: Vec<Value> = metadata
         .get("attachments")
@@ -938,5 +949,6 @@ pub fn details_for_prompt(metadata: &Value) -> Value {
         "reply": reply,
         "attachments": attachments,
         "mentions": mentions,
+        "suppressedEmbeds": metadata.get("suppressedEmbeds").and_then(Value::as_bool).unwrap_or(false),
     })
 }

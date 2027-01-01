@@ -34,11 +34,12 @@ Input user berupa JSON dengan 3 bagian:
    - `channel_name` dan `channel_topic`: nama serta deskripsi/aturan topik channel tempat pesan dikirim; gunakan untuk memahami apakah pesan (seperti tautan komunitas/undangan server/proyek) memang sesuai peruntukan channel.
    - `details.links`: seluruh URL pada teks, embed, dan tombol.
    - `fetched_links`: hasil pengambilan langsung isi tautan (`url`, `final_url`, `status`, `fetch_status`, `content_type`, `title`, `site_name`, `description`, `text_excerpt`, `has_password_form`, `note`). Gunakan ini untuk memahami makna dan tujuan asli halaman sebelum menilai.
-   - `details.embeds`: kartu embed/pratinjau tautan lengkap.
+   - `details.embeds`: kartu embed/pratinjau tautan lengkap, dengan `imageUrl`/`thumbnailUrl`/`videoUrl` yang menunjukkan keberadaan media visual (gambar/thumbnail/video) meskipun vision gagal memuatnya.
    - `details.components`: tombol dan menu pilihan.
    - `details.poll`: pertanyaan dan jawaban polling.
    - `details.forwarded`: isi pesan yang diteruskan beserta embed/lampirannya.
-   - `details.reply`: pesan yang dibalas (`username`, `content`).
+   - `details.reply`: pesan yang dibalas (`username`, `content`, `embeds`).
+   - `details.suppressedEmbeds`: `true` berarti penulis pesan menyembunyikan pratinjau embed (flag SUPPRESS_EMBEDS), sehingga konten embed tidak tersedia untuk diperiksa.
    - `details.attachments`: nama file, tipe, dan deskripsi lampiran.
    - `details.stickers` dan `details.mentions`: nama stiker dan daftar mention.
    - `media_descriptions`: deskripsi visual dari gambar, frame GIF animasi, frame video, stiker, media embed/forward, dan tautan media langsung.
@@ -105,6 +106,12 @@ mod tests {
         assert!(MODERATION_SYSTEM_PROMPT.contains("channel_topic"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("fetched_links"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("media_descriptions"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("details.embeds"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("imageUrl"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("thumbnailUrl"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("videoUrl"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("details.reply"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("details.suppressedEmbeds"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("reasoning_chain"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("DILARANG menulis daftar cek negatif"));
         assert!(VISION_SYSTEM_PROMPT.contains("DILARANG menulis kalimat penafian negatif"));
