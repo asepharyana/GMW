@@ -1,3 +1,10 @@
+## [1.32.1](https://github.com/MythEclipse/GMW/compare/v1.32.0...v1.32.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **discord:** throttle and retry Components V2 REST fetches ([1408fd8](https://github.com/MythEclipse/GMW/commit/1408fd814535bc7aa4c58a3b6044fa12ff7f1f84))
+
 # [1.32.0](https://github.com/MythEclipse/GMW/compare/v1.31.3...v1.32.0) (2027-01-01)
 
 
