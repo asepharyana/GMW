@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod components_v2;
 pub mod handler;
 pub mod health;
 pub mod metadata;

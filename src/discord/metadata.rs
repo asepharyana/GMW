@@ -97,6 +97,7 @@ pub fn evidence_signature(metadata: &Value) -> String {
         "embeds",
         "links",
         "components",
+        "componentText",
         "stickers",
         "poll",
         "attachments",
@@ -823,6 +824,20 @@ pub fn details_for_prompt(metadata: &Value) -> Value {
         .unwrap_or(&empty)
         .iter()
         .filter_map(|component| match component.get("kind").and_then(Value::as_str) {
+            Some("text") => Some(json!({
+                "kind": "text",
+                "text": str_at(component, "/text").map(|s| truncate(s, 1200)),
+            })),
+            Some("media") => Some(json!({
+                "kind": "media",
+                "url": str_at(component, "/url"),
+                "alt": str_at(component, "/alt"),
+            })),
+            Some("file") => Some(json!({
+                "kind": "file",
+                "url": str_at(component, "/url"),
+                "filename": str_at(component, "/filename"),
+            })),
             Some("button") => Some(json!({
                 "kind": "button",
                 "label": str_at(component, "/label"),

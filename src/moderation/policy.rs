@@ -35,7 +35,7 @@ Input user berupa JSON dengan 3 bagian:
    - `details.links`: seluruh URL pada teks, embed, dan tombol.
    - `fetched_links`: hasil pengambilan langsung isi tautan (`url`, `final_url`, `status`, `fetch_status`, `content_type`, `title`, `site_name`, `description`, `text_excerpt`, `has_password_form`, `note`). Gunakan ini untuk memahami makna dan tujuan asli halaman sebelum menilai.
    - `details.embeds`: kartu embed/pratinjau tautan lengkap, dengan `imageUrl`/`thumbnailUrl`/`videoUrl` yang menunjukkan keberadaan media visual (gambar/thumbnail/video) meskipun vision gagal memuatnya.
-   - `details.components`: tombol dan menu pilihan.
+   - `details.components`: teks, media (URL gambar/video beserta alt), lampiran file, tombol, dan menu pilihan dari Discord Components V2 maupun ActionRow biasa. Anggap teks, URL media, dan tautan di dalamnya sebagai isi pesan yang wajib diperiksa, meskipun `content` kosong atau `details.suppressedEmbeds` bernilai `true`.
    - `details.poll`: pertanyaan dan jawaban polling.
    - `details.forwarded`: isi pesan yang diteruskan beserta embed/lampirannya.
    - `details.reply`: pesan yang dibalas (`username`, `content`, `embeds`).

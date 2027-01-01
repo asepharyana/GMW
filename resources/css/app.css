@@ -3093,6 +3093,38 @@ a.ranking-row:hover .rank-arrow {
     color: var(--muted);
     font-size: 10px;
 }
+.msg-component-texts {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.msg-component-text {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--ink-secondary);
+}
+.msg-component-media {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.msg-component-media-item {
+    display: inline-block;
+    max-width: 220px;
+}
+.msg-component-media-item img {
+    display: block;
+    width: 100%;
+    max-height: 180px;
+    object-fit: cover;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
 .msg-links {
     display: flex;
     flex-direction: column;

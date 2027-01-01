@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::ai::client::AiClient;
 use crate::config::gmw::GmwConfig;
+use crate::discord::components_v2;
 use crate::discord::metadata::{collect_embed_and_component_links, extract_links};
 use crate::moderation::context::{
     ChainMessage, HISTORY_FETCH_LIMIT, MAX_REPLY_DEPTH, PriorVerdictSummary, extract_display_name,
@@ -106,6 +107,22 @@ pub fn collect_message_links(
     };
 
     if let Some(meta) = metadata {
+        if let Some(component_text) = meta.get("componentText").and_then(Value::as_str) {
+            for link in extract_links(component_text) {
+                push(&link);
+            }
+        }
+        if let Some(components) = meta.get("components").and_then(Value::as_array) {
+            for component in components {
+                if component.get("kind").and_then(Value::as_str) == Some("text")
+                    && let Some(text) = component.get("text").and_then(Value::as_str)
+                {
+                    for link in extract_links(text) {
+                        push(&link);
+                    }
+                }
+            }
+        }
         if let Some(links) = meta.get("links").and_then(Value::as_array) {
             for link in links.iter().filter_map(Value::as_str) {
                 push(link);
@@ -235,6 +252,33 @@ pub fn collect_message_media(
         // key moderation signal) gets slots even when there are many attachments.
         if let Some(embeds) = meta.get("embeds").and_then(Value::as_array) {
             push_embeds(embeds, &mut push);
+        }
+
+        // Components V2 media and files carry the actual visual content of
+        // messages whose `content` and `embeds` are empty.
+        if let Some(components) = meta.get("components").and_then(Value::as_array) {
+            for component in components {
+                let Some(url) = component.get("url").and_then(Value::as_str) else {
+                    continue;
+                };
+                let content_type = component.get("contentType").and_then(Value::as_str).unwrap_or("");
+                let filename = component.get("filename").and_then(Value::as_str).unwrap_or("");
+                let Some(kind) = classify_media_kind(content_type, url, filename) else {
+                    continue;
+                };
+                let label = match kind {
+                    MediaKind::Gif => "komponen GIF",
+                    MediaKind::Video => "komponen video",
+                    _ => "komponen gambar",
+                };
+                push(MediaCandidate {
+                    url: url.to_string(),
+                    alternate_url: component.get("proxyUrl").and_then(Value::as_str).map(ToOwned::to_owned),
+                    fallback_image_url: None,
+                    kind,
+                    label: label.to_string(),
+                });
+            }
         }
 
         if let Some(meta_atts) = meta.get("attachments").and_then(Value::as_array) {
@@ -452,6 +496,91 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+fn metadata_has_embed_text(metadata: &Value) -> bool {
+    let has_text = |value: &Value| {
+        value.as_str().is_some_and(|s| !s.trim().is_empty())
+            || ["text", "name", "value"].iter().any(|key| {
+                value
+                    .get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            })
+    };
+    metadata.get("embeds").and_then(Value::as_array).is_some_and(|embeds| {
+        embeds.iter().any(|embed| {
+            ["title", "description", "url"].iter().any(|key| {
+                embed
+                    .get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            }) || embed
+                .get("fields")
+                .and_then(Value::as_array)
+                .is_some_and(|fields| !fields.is_empty())
+                || ["footer", "author", "provider"]
+                    .iter()
+                    .any(|key| embed.get(*key).is_some_and(has_text))
+        })
+    })
+}
+
+async fn enrich_claimed_components_v2(cfg: &GmwConfig, cipher: &DataCipher, worker_id: &str, msg: &mut ClaimedMessage) {
+    let Some(ref token) = cfg.discord_token else {
+        return;
+    };
+    if !msg.content.trim().is_empty() {
+        return;
+    }
+    let mut metadata = msg
+        .metadata
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if metadata_has_embed_text(&metadata) {
+        return;
+    }
+    let Some(raw) = components_v2::fetch_raw_message(token, &msg.channel_id, &msg.id).await else {
+        return;
+    };
+    if !components_v2::merge_raw_message(&mut metadata, &raw) {
+        return;
+    }
+    let text = components_v2::component_text(
+        metadata
+            .get("components")
+            .and_then(Value::as_array)
+            .unwrap_or(&Vec::new()),
+    );
+    let enc_content = if text.is_empty() {
+        None
+    } else {
+        match cipher.encrypt(&text) {
+            Ok(enc) => Some(enc),
+            Err(err) => {
+                tracing::error!(msg_id = %msg.id, %err, "Enriched message content could not be encrypted");
+                None
+            }
+        }
+    };
+    let metadata_str = metadata.to_string();
+    if let Err(err) = db::query!(
+        "UPDATE messages
+         SET metadata = {metadata_str},
+             content = COALESCE({enc_content}, content)
+         WHERE id = {msg.id} AND worker_id = {worker_id}"
+    )
+    .update()
+    .await
+    {
+        tracing::warn!(msg_id = %msg.id, %err, "Failed to persist enriched Components V2 metadata");
+        return;
+    }
+    msg.metadata = Some(metadata_str);
+    if enc_content.is_some() {
+        msg.content = text;
+    }
+}
+
 pub async fn run_once(
     cfg: &GmwConfig,
     ai: &AiClient,
@@ -570,7 +699,7 @@ pub async fn run_once(
     let mut skip_ids = Vec::new();
 
     for r in rows {
-        let msg = ClaimedMessage {
+        let mut msg = ClaimedMessage {
             id: r.try_get("id")?,
             channel_id: r.try_get("channel_id")?,
             thread_id: r.try_get("thread_id").ok().flatten(),
@@ -585,6 +714,7 @@ pub async fn run_once(
             is_nsfw: r.try_get("is_nsfw").unwrap_or(false),
             is_private: r.try_get("is_private").unwrap_or(false),
         };
+        enrich_claimed_components_v2(cfg, cipher, &state.worker_id, &mut msg).await;
 
         let should_skip = crate::moderation::eligibility::should_skip_analysis(
             cfg,
@@ -973,6 +1103,20 @@ fn build_target_prompt_item(
         .map(crate::discord::metadata::details_for_prompt)
         .unwrap_or_else(|| json!({}));
 
+    let content = if !msg.content.trim().is_empty() {
+        msg.content.clone()
+    } else {
+        let component_text = parsed_metadata
+            .and_then(|v| v.get("componentText").and_then(Value::as_str).map(ToOwned::to_owned))
+            .or_else(|| {
+                parsed_metadata
+                    .and_then(|v| v.get("components").and_then(Value::as_array))
+                    .map(|items| components_v2::component_text(items))
+            })
+            .unwrap_or_default();
+        component_text.chars().take(4000).collect()
+    };
+
     json!({
         "message_id": msg.id,
         "channel_id": msg.channel_id,
@@ -981,7 +1125,7 @@ fn build_target_prompt_item(
         "author_id": msg.author_id,
         "username": msg.username,
         "display_name": display_nick,
-        "content": msg.content,
+        "content": content,
         "created_at": msg.created_at,
         "media_descriptions": media_notes,
         "fetched_links": fetched_links_json,
@@ -1853,6 +1997,37 @@ mod tests {
             }
             db::query!("DELETE FROM messages WHERE id = {message.id}").delete().await.unwrap();
         }).await;
+    }
+
+    #[test]
+    fn build_target_prompt_item_falls_back_to_component_text() {
+        let msg = ClaimedMessage {
+            id: "m-2".into(),
+            channel_id: "1222776746038792274".into(),
+            thread_id: None,
+            author_id: "u-2".into(),
+            content: String::new(),
+            username: "Embedded".into(),
+            metadata: None,
+            reference_message_id: None,
+            created_at: 1_000,
+            attempts: 1,
+            has_media: false,
+            is_nsfw: false,
+            is_private: false,
+        };
+        let meta = serde_json::json!({
+            "componentText": "HAPPY NEW YEAR https://www.instagram.com/reel/Dhnf3a-BbU8/",
+            "components": [{ "kind": "text", "text": "HAPPY NEW YEAR https://www.instagram.com/reel/Dhnf3a-BbU8/" }]
+        });
+        let item = build_target_prompt_item(&msg, Some(&meta), &[], &[]);
+        assert_eq!(
+            item["content"],
+            "HAPPY NEW YEAR https://www.instagram.com/reel/Dhnf3a-BbU8/"
+        );
+        assert_eq!(item["details"]["components"][0]["kind"], "text");
+        let links = collect_message_links("", Some(&meta), &HashSet::new());
+        assert_eq!(links, vec!["https://www.instagram.com/reel/Dhnf3a-BbU8/"]);
     }
 
     #[test]

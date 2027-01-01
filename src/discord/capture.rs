@@ -7,6 +7,7 @@ use serenity::all::{ChannelId, GuildId, Message, MessageId, MessageUpdateEvent, 
 use serenity::client::Context;
 
 use crate::config::gmw::GmwConfig;
+use crate::discord::components_v2;
 use crate::discord::metadata::{
     build_message_metadata, evidence_signature, get_display_content, resolve_message_location,
 };
@@ -20,6 +21,33 @@ fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+async fn enrich_components_v2(cfg: &GmwConfig, msg: &Message, channel_id: &str, metadata: &mut serde_json::Value) {
+    if !get_display_content(msg).trim().is_empty() || !msg.embeds.is_empty() || !msg.components.is_empty() {
+        return;
+    }
+    let Some(ref token) = cfg.discord_token else {
+        return;
+    };
+    let Some(raw) = components_v2::fetch_raw_message(token, channel_id, &msg.id.to_string()).await else {
+        return;
+    };
+    components_v2::merge_raw_message(metadata, &raw);
+}
+
+fn display_content_with_components(msg: &Message, metadata: &serde_json::Value) -> String {
+    let text = get_display_content(msg);
+    if text.trim().is_empty() {
+        components_v2::component_text(
+            metadata
+                .get("components")
+                .and_then(serde_json::Value::as_array)
+                .unwrap_or(&Vec::new()),
+        )
+    } else {
+        text
+    }
 }
 
 pub fn should_capture_location(
@@ -87,8 +115,10 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &Data
     let user_id = msg.author.id.to_string();
     let username = msg.author.name.clone();
     let avatar_url = msg.author.avatar_url();
+    let mut metadata_value = build_message_metadata(ctx, msg);
+    enrich_components_v2(cfg, msg, &loc.channel_id, &mut metadata_value).await;
     // Refuse to capture rather than store the body in the clear.
-    let content = match cipher.encrypt(&get_display_content(msg)) {
+    let content = match cipher.encrypt(&display_content_with_components(msg, &metadata_value)) {
         Ok(content) => content,
         Err(err) => {
             tracing::error!(%err, "Message content could not be encrypted; dropping capture");
@@ -96,7 +126,6 @@ pub async fn handle_message_create(ctx: &Context, cfg: &GmwConfig, cipher: &Data
         }
     };
     let created_at = msg.timestamp.unix_timestamp() * 1000;
-    let metadata_value = build_message_metadata(ctx, msg);
     let (is_nsfw, is_private) = crate::moderation::eligibility::channel_skip_flags(Some(&metadata_value));
     let ai_status = crate::moderation::eligibility::capture_ai_status(
         cfg,
@@ -299,15 +328,15 @@ pub async fn handle_message_update(
         .or_else(|| existing.try_get::<String>("content").ok())
         .map(|s| cipher.decrypt(&s))
         .unwrap_or_default();
-    let new_content = get_display_content(msg);
-
     let existing_meta_str: String = existing
         .try_get::<Option<String>>("metadata")
         .ok()
         .flatten()
         .unwrap_or_default();
     let existing_meta: serde_json::Value = serde_json::from_str(&existing_meta_str).unwrap_or_default();
-    let new_metadata = build_message_metadata(ctx, msg);
+    let mut new_metadata = build_message_metadata(ctx, msg);
+    enrich_components_v2(cfg, msg, &loc.channel_id, &mut new_metadata).await;
+    let new_content = display_content_with_components(msg, &new_metadata);
 
     // Compare every rich part (embeds, links, components, stickers, poll,
     // attachments, reply, forward) and not just the body: Discord fills in

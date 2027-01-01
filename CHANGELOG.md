@@ -17,6 +17,14 @@
   * `details.suppressedEmbeds` now reaches the model when a message hides its embeds
   * policy prompt documents the new embed media URL fields and `suppressedEmbeds` flag
 
+### Features
+
+* **discord:** capture, display, and moderate Discord Components V2 (`IS_COMPONENTS_V2`) messages whose content is hidden from the gateway by fetching the authoritative REST payload:
+  * flatten Container/Section/TextDisplay/Thumbnail/MediaGallery/File/Button trees into normalized `text`, `media`, `file`, and `button` metadata items with `componentText`, `rawFlags`, and deduped links
+  * fall back to component text for encrypted storage, dashboard cards, and AI prompt content, and include components in the evidence signature so edits trigger re-analysis
+  * enqueue component media for vision analysis and expose Components V2 text/media/files in the dashboard
+  * backfill claimed historical rows lazily and add `gmw:requeue-components-v2` to re-queue suppressed-embed empty-content messages
+
 ## [1.31.2](https://github.com/MythEclipse/GMW/compare/v1.31.1...v1.31.2) (2026-12-31)
 
 

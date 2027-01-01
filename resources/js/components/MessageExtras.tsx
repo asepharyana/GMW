@@ -50,6 +50,11 @@ export interface ExtrasComponent {
     kind?: string;
     label?: string | null;
     url?: string | null;
+    text?: string | null;
+    alt?: string | null;
+    filename?: string | null;
+    proxyUrl?: string | null;
+    contentType?: string | null;
     style?: number | null;
     disabled?: boolean;
     placeholder?: string | null;
@@ -370,10 +375,59 @@ function EmbedList({ embeds }: { embeds: ExtrasEmbed[] }) {
 function ComponentList({ components }: { components: ExtrasComponent[] }) {
     const { t } = useI18n();
     if (components.length === 0) return null;
+    const texts = components.filter((c) => c.kind === 'text' && c.text);
+    const media = components.filter((c) => c.kind === 'media');
+    const files = components.filter((c) => c.kind === 'file');
     const buttons = components.filter((c) => c.kind === 'button');
     const selects = components.filter((c) => c.kind === 'select');
     return (
         <ExtraSection icon={<ExternalLink size={12} />} label={t('messages.components')}>
+            {texts.length > 0 && (
+                <div className="msg-component-texts" aria-label={t('messages.componentText')}>
+                    {texts.map((item, index) => (
+                        <p key={index} className="msg-component-text">
+                            {item.text}
+                        </p>
+                    ))}
+                </div>
+            )}
+            {media.length > 0 && (
+                <div className="msg-component-media" aria-label={t('messages.componentMedia')}>
+                    {media.map((item, index) => {
+                        const src = isSafeUrl(item.url) ? item.url : isSafeUrl(item.proxyUrl) ? item.proxyUrl : null;
+                        const alt = item.alt || t('messages.componentMedia');
+                        if (!src) return <span key={index}>{alt}</span>;
+                        return (
+                            <a
+                                key={`${index}-${src}`}
+                                href={src}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                className="msg-component-media-item"
+                            >
+                                <img src={src} alt={alt} loading="lazy" />
+                            </a>
+                        );
+                    })}
+                </div>
+            )}
+            {files.length > 0 && (
+                <div className="msg-attachments">
+                    {files.map((item, index) => (
+                        <div key={`${index}-${item.url ?? item.filename ?? ''}`} className="msg-attachment-file">
+                            <Paperclip size={13} />
+                            {isSafeUrl(item.url) ? (
+                                <a href={item.url} target="_blank" rel="noreferrer noopener">
+                                    {item.filename || t('messages.attachment')}
+                                </a>
+                            ) : (
+                                <span>{item.filename || t('messages.attachment')}</span>
+                            )}
+                            {item.contentType && <span className="msg-attachment-meta">{item.contentType}</span>}
+                        </div>
+                    ))}
+                </div>
+            )}
             {buttons.length > 0 && (
                 <div className="msg-buttons">
                     {buttons.map((button, index) => {

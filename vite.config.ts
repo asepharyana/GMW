@@ -29,6 +29,9 @@ export default defineConfig({
             // template; reformatting it here turns every sync into a diff of
             // whitespace the template does not carry.
             '.github/**',
+            // Raw Discord REST fixtures are captured verbatim; keep their bytes
+            // intact so the payload can be compared against live responses.
+            'tests/fixtures/**',
         ],
     },
     plugins: lazyPlugins(() => [
