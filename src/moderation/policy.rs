@@ -1,4 +1,4 @@
-pub const POLICY_VERSION: &str = "v2.12-rust";
+pub const POLICY_VERSION: &str = "v2.13-rust";
 /// Split-message sequences are built from messages no more than this far apart.
 pub const SPLIT_MESSAGE_WINDOW_MS: i64 = 30_000;
 
@@ -39,7 +39,7 @@ Input user berupa JSON dengan 3 bagian:
    - `details.poll`: pertanyaan dan jawaban polling.
    - `details.forwarded`: isi pesan yang diteruskan beserta embed/lampirannya.
    - `details.reply`: pesan yang dibalas (`username`, `content`, `embeds`).
-   - `details.suppressedEmbeds`: `true` berarti penulis pesan menyembunyikan pratinjau embed (flag SUPPRESS_EMBEDS), sehingga konten embed tidak tersedia untuk diperiksa.
+   - `details.suppressedEmbeds`: `true` hanya berarti pratinjau embed tautan disembunyikan (flag SUPPRESS_EMBEDS); ini TIDAK berarti isi pesan tidak tersedia. Apabila `details.components`, `details.embeds`, atau `media_descriptions` terisi, itulah konten aktual pesan yang wajib diperiksa dan dijelaskan.
    - `details.attachments`: nama file, tipe, dan deskripsi lampiran.
    - `details.stickers` dan `details.mentions`: nama stiker dan daftar mention.
    - `media_descriptions`: deskripsi visual dari gambar, frame GIF animasi, frame video, stiker, media embed/forward, dan tautan media langsung.
@@ -78,7 +78,7 @@ Kembalikan HANYA JSON array (atau object `{ "verdicts": [...] }`) berisi satu ob
 }
 
 ATURAN PENULISAN `reason`, `analysis`, DAN `reasoning_chain`:
-- Untuk pesan `clean`, tulis murni uraian isi dan konteks penuh berdasarkan teks pesan, percakapan/balasan, `fetched_links`/`details.embeds`, dan `media_descriptions`.
+- Untuk pesan `clean`, tulis murni uraian isi dan konteks penuh berdasarkan teks pesan, percakapan/balasan, `fetched_links`/`details.embeds`, dan `media_descriptions`. Apabila `media_descriptions` terisi, `analysis` wajib menyebutkan secara konkret subjek, aktivitas, atau teks terbaca dari deskripsi visual tersebut (bukan hanya menyebut "gambar/video" atau "konten wajar" secara umum) agar jelas bahwa media benar-benar telah diperiksa.
 - `reasoning_chain` wajib disusun kronologis (2–6 langkah bila terhubung dengan riwayat channel/thread, atau 1 langkah bila berdiri sendiri). Setiap `message_id` dan `author` yang merujuk riwayat wajib berasal dari `conversation_history`, dan langkah terakhir merujuk pesan aktif beserta dasar keputusannya.
 - DILARANG menulis daftar cek negatif, frasa penafian tentang tidak adanya pelanggaran atau tidak adanya kategori tertentu, maupun komentar meta yang membandingkan pesan bersih dengan pesan balasan sebelumnya. Fokus penuh pada penjelasan isi dan konteks kontennya."#;
 
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn policy_prompts_are_semantic_without_hardcoded_examples() {
-        assert_eq!(POLICY_VERSION, "v2.12-rust");
+        assert_eq!(POLICY_VERSION, "v2.13-rust");
         assert!(MODERATION_SYSTEM_PROMPT.contains("dalam 30 detik"));
         assert_eq!(SPLIT_MESSAGE_WINDOW_MS, 30_000);
         assert!(MODERATION_SYSTEM_PROMPT.contains("Toleransi Nol untuk Seksual"));
@@ -112,6 +112,8 @@ mod tests {
         assert!(MODERATION_SYSTEM_PROMPT.contains("videoUrl"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("details.reply"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("details.suppressedEmbeds"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("TIDAK berarti isi pesan tidak tersedia"));
+        assert!(MODERATION_SYSTEM_PROMPT.contains("wajib menyebutkan secara konkret subjek"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("reasoning_chain"));
         assert!(MODERATION_SYSTEM_PROMPT.contains("DILARANG menulis daftar cek negatif"));
         assert!(VISION_SYSTEM_PROMPT.contains("DILARANG menulis kalimat penafian negatif"));

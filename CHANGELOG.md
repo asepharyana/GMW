@@ -39,6 +39,8 @@
   * enqueue component media for vision analysis and expose Components V2 text/media/files in the dashboard
   * backfill claimed historical rows lazily and add `gmw:requeue-components-v2` to re-queue suppressed-embed empty-content messages
 * **discord:** throttle and retry Components V2 REST fetches so batch backfill stays under Discord's 5 req/s per-bucket limit instead of silently dropping messages on 429
+* **moderation:** clarify that `suppressedEmbeds` only hides link previews (Components V2/media descriptions remain the message's actual content) and require `analysis` to describe concrete visual details from `media_descriptions` (`v2.13-rust`)
+* **frontend:** render Components V2 video media with a video player and hide the "embed hidden" note when component content was recovered
 
 ## [1.31.2](https://github.com/MythEclipse/GMW/compare/v1.31.1...v1.31.2) (2026-12-31)
 
