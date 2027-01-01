@@ -1,3 +1,10 @@
+## [1.32.2](https://github.com/MythEclipse/GMW/compare/v1.32.1...v1.32.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **moderation:** make suppressed-embed media analysis explicit in verdicts ([#61](https://github.com/MythEclipse/GMW/issues/61)) ([d69fea9](https://github.com/MythEclipse/GMW/commit/d69fea92f5127d9714551195e4a7c0ee3a33702d))
+
 ## [1.32.1](https://github.com/MythEclipse/GMW/compare/v1.32.0...v1.32.1) (2027-01-01)
 
 
