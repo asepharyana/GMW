@@ -3117,7 +3117,8 @@ a.ranking-row:hover .rank-arrow {
     display: inline-block;
     max-width: 220px;
 }
-.msg-component-media-item img {
+.msg-component-media-item img,
+.msg-component-media-item video {
     display: block;
     width: 100%;
     max-height: 180px;

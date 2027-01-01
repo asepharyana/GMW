@@ -395,8 +395,20 @@ function ComponentList({ components }: { components: ExtrasComponent[] }) {
                 <div className="msg-component-media" aria-label={t('messages.componentMedia')}>
                     {media.map((item, index) => {
                         const src = isSafeUrl(item.url) ? item.url : isSafeUrl(item.proxyUrl) ? item.proxyUrl : null;
-                        const alt = item.alt || t('messages.componentMedia');
+                        const mime = (item.contentType || '').toLowerCase();
+                        const isVideo = mime.startsWith('video/') || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(item.url || '');
+                        const alt =
+                            item.alt ||
+                            (mime ? `${t('messages.componentMedia')} (${mime})` : t('messages.componentMedia'));
                         if (!src) return <span key={index}>{alt}</span>;
+                        if (isVideo) {
+                            return (
+                                <div key={`${index}-${src}`} className="msg-component-media-item">
+                                    <video src={src} controls preload="metadata" aria-label={alt} />
+                                </div>
+                            );
+                        }
+                        if (!mime.startsWith('image/')) return <span key={index}>{alt}</span>;
                         return (
                             <a
                                 key={`${index}-${src}`}
@@ -686,7 +698,9 @@ export function MessageExtras({ extras }: { extras: MessageExtrasData | null | u
             <LinkList links={links} />
             {mentions && <MentionList mentions={mentions} />}
             <ReactionList reactions={reactions} />
-            {extras.suppressedEmbeds && <p className="msg-suppressed-note">{t('messages.suppressedEmbeds')}</p>}
+            {extras.suppressedEmbeds && components.length === 0 && embeds.length === 0 && (
+                <p className="msg-suppressed-note">{t('messages.suppressedEmbeds')}</p>
+            )}
         </div>
     );
 }
