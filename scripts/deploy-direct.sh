@@ -13,8 +13,14 @@ CURRENT_LINK="$INSTALL_ROOT/current"
 KEEP_RELEASES="${KEEP_RELEASES:-2}"
 SHORT_SHA="${DEPLOY_REF:0:8}"
 RELEASE_DIR="$RELEASES_DIR/$SHORT_SHA"
+DEPLOY_LOCK="/run/gmw-deploy.lock"
 
 log() { echo "[deploy] $*"; }
+
+cleanup_deploy_lock() {
+  sudo rm -f "$DEPLOY_LOCK" 2>/dev/null || true
+}
+trap cleanup_deploy_lock EXIT
 
 if [ -n "$ARTIFACT_TAR" ] && [ -f "$ARTIFACT_TAR" ]; then
   log "Unpacking CI release artifact into $RELEASE_DIR"
@@ -43,6 +49,7 @@ log "Running idempotent database migrations"
 sudo -u gmw /usr/local/bin/bws-exec gmw "$CURRENT_LINK/gmw" migrate --force
 
 log "Enabling and restarting services"
+sudo touch "$DEPLOY_LOCK"
 sudo systemctl enable gmw gmw-reverb
 sudo systemctl restart gmw gmw-reverb
 
@@ -113,6 +120,8 @@ fi
 
 log "Checking HTTP surfaces"
 check_surfaces
+
+cleanup_deploy_lock
 
 log "Pruning old releases (keeping live + 1 rollback)"
 LIVE_SHA="$(basename "$(readlink -f "$CURRENT_LINK")")"
