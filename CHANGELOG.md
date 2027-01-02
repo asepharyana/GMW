@@ -1,3 +1,10 @@
+# [1.33.0](https://github.com/MythEclipse/GMW/compare/v1.32.2...v1.33.0) (2027-01-02)
+
+
+### Features
+
+* **frontend:** improve loading feedback across the interface ([2ead5f5](https://github.com/MythEclipse/GMW/commit/2ead5f5c640594cdf9146ccbfbed029687d3ba14))
+
 ## [1.32.2](https://github.com/MythEclipse/GMW/compare/v1.32.1...v1.32.2) (2027-01-01)
 
 
