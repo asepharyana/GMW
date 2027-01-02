@@ -35,6 +35,10 @@
 
 ## [Unreleased]
 
+### Bug Fixes
+
+* **ci:** run `cargo test -- --test-threads=1` so the shared-schema database tests do not race each other
+
 ### Features
 
 * **ci:** unify CI/CD around static musl builds and a multi-arch container image:

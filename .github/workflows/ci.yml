@@ -59,7 +59,12 @@ jobs:
               run: cargo clippy --all-targets -- -D warnings
 
             - name: Test
-              run: cargo test
+              # The database tests share one schema and a few seed rows; parallel
+              # tests in a binary can delete rows another test is about to
+              # reference (observed: retention_cascades_edit_history_with_the_message
+              # violating message_edits_message_id_fkey). Serial execution is
+              # deterministic and the full suite still finishes in ~15s.
+              run: cargo test -- --test-threads=1
 
     frontend:
         name: Frontend
