@@ -1,87 +1,294 @@
 name: Release
 
-# Versioning only: derive the version from conventional commits, then publish the
-# git tag, the GitHub Release and CHANGELOG.md.
-#
-# WHY NO CONTAINER IMAGES. Deployment is push-to-main -> CI test ->
-# scripts/deploy-direct.sh on the VPS -> systemd units behind Caddy. That path
-# builds from the checkout itself, so a GHCR image was a second artifact nothing
-# ever deployed from — and it dragged a `gmw-proxy` nginx image along for a proxy
-# that no longer exists. Building and pushing those images cost ~10 minutes per
-# release and could not be verified against production, which is the only thing
-# that matters here.
-#
-# Deliberately NOT two workflows chained by `release: published` or
-# `push: tags: v*`. GitHub suppresses workflow runs for events created with
-# GITHUB_TOKEN, so an event semantic-release creates never starts a downstream
-# workflow. Measured on kbbi-api: the release job published v1.0.0 while the
-# separate publish workflow recorded 0 runs for event=release. A tag trigger
-# fails identically — the tag is pushed with the same token. Keeping it in one
-# workflow needs no PAT.
+# Tag-driven unified release: validate the v* tag against Cargo.toml, build the
+# frontend once, build static musl binaries ONCE per architecture, attach those
+# tarballs to the GitHub Release, then package the exact same prebuilt binaries
+# into a multi-arch alpine image pushed to GHCR.
 on:
     push:
-        branches: [main, master]
+        tags: ['v*']
     workflow_dispatch:
+        inputs:
+            tag:
+                description: 'Existing vX.Y.Z tag to (re)publish'
+                required: true
+                type: string
 
 permissions:
     contents: write
-    pull-requests: write
-    issues: write
+    packages: write
 
 jobs:
-    release:
-        # Dependabot's conventional commits are dependency churn, not intent.
-        if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
+    validate:
+        name: Validate release tag
         runs-on: ubuntu-latest
-        timeout-minutes: 20
-        # One release at a time, repo-wide, and never cancel one half-published. A
-        # per-ref group would let two pushes both read the same "latest tag" and
-        # race to create the same version.
+        timeout-minutes: 10
         concurrency:
-            group: semantic-release
+            group: gmw-release
             cancel-in-progress: false
+        outputs:
+            version: ${{ steps.check.outputs.version }}
+            tag: ${{ steps.check.outputs.tag }}
+        steps:
+            - name: Checkout workflow revision
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+
+            - name: Validate release tag syntax, existence, and manifest versions
+              id: check
+              env:
+                  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+              run: |
+                  set -Eeuo pipefail
+                  if ! [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+                    echo "::error::'$RELEASE_TAG' is not a Docker-safe semver tag like v2.0.0"
+                    exit 1
+                  fi
+                  git fetch --force origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+                  git checkout --detach "$RELEASE_TAG"
+                  version="${RELEASE_TAG#v}"
+                  cargo_version=$(awk '
+                      /^\[package\]/ { in_package = 1; next }
+                      /^\[/ { in_package = 0 }
+                      in_package && /^version[[:space:]]*=/ {
+                          sub(/^version[[:space:]]*=[[:space:]]*"/, "")
+                          sub(/".*$/, "")
+                          print
+                          exit
+                      }
+                  ' Cargo.toml)
+                  lock_version=$(awk '
+                      /^name = "gmw"$/ { found = 1; next }
+                      found && /^version = / {
+                          sub(/^version = "/, "")
+                          sub(/".*$/, "")
+                          print
+                          exit
+                      }
+                      /^\[\[package\]\]/ { found = 0 }
+                  ' Cargo.lock)
+                  if [[ "$cargo_version" != "$version" || "$lock_version" != "$version" ]]; then
+                    echo "::error::tag $RELEASE_TAG does not match the manifests at that tag"
+                    echo "::error::  Cargo.toml = $cargo_version"
+                    echo "::error::  Cargo.lock  = $lock_version"
+                    exit 1
+                  fi
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+                  echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+                  echo "Releasing $version (tag $RELEASE_TAG)"
+
+    frontend:
+        name: Build frontend assets
+        needs: validate
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
         steps:
             - name: Checkout
               uses: actions/checkout@v7
               with:
-                  # semantic-release reads every commit since the last tag to decide the
-                  # bump, so a shallow clone makes it see nothing and publish nothing.
-                  # Depth 0 is a requirement here, not an optimisation.
-                  fetch-depth: 0
-                  persist-credentials: true
+                  ref: ${{ needs.validate.outputs.tag }}
 
             - name: Setup Node
               uses: actions/setup-node@v7
               with:
                   node-version: 24
+                  cache: npm
 
-            # Installed with --prefix, not as a devDependency: it must not touch
-            # package.json or the lockfile, because semantic-release commits
-            # package.json and a lockfile churn here would fight that commit.
-            - name: Install semantic-release
+            - name: Build frontend
               run: |
-                  npm install --prefix "$RUNNER_TEMP/sr" --no-save \
-                    semantic-release@^24 \
-                    @semantic-release/changelog@^6 \
-                    @semantic-release/exec@^6 \
-                    @semantic-release/git@^10 \
-                    @semantic-release/npm@^12
-                  echo "$RUNNER_TEMP/sr/node_modules/.bin" >> "$GITHUB_PATH"
-                  # @semantic-release/release-notes-generator loads the writer with
-                  # `require`, so it must be CommonJS even though the generator package
-                  # itself is ESM. The .cjs extension is what makes that work.
-                  test -f scripts/release-notes-writer.cjs \
-                    || { echo "::error::scripts/release-notes-writer.cjs is missing — the release fails on a module resolution error"; exit 1; }
+                  npm ci
+                  npm run build
+                  rm -f public/hot
 
-            # successCmd in .releaserc.json runs only when a release was really
-            # published, and writes the version to GITHUB_OUTPUT. Nothing downstream
-            # reads it any more; it stays because the release job's own log is where a
-            # "did this push release?" question gets answered.
-            - name: Run semantic-release
-              id: publish
+            - name: Upload built public assets
+              uses: actions/upload-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
+                  retention-days: 1
+                  if-no-files-found: error
+
+    build:
+        name: Build static musl (${{ matrix.arch }})
+        needs: [validate, frontend]
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 45
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - arch: amd64
+                      target: x86_64-unknown-linux-musl
+                      runner: ubuntu-24.04
+                    - arch: arm64
+                      target: aarch64-unknown-linux-musl
+                      runner: ubuntu-24.04-arm
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.validate.outputs.tag }}
+
+            - name: Setup Rust
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: ${{ matrix.target }}
+
+            - name: Rust cache
+              uses: Swatinem/rust-cache@v2
+              with:
+                  key: musl-${{ matrix.arch }}
+                  cache-on-failure: true
+
+            - name: Install musl build tools
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends musl-tools cmake
+
+            - name: Download built frontend assets
+              uses: actions/download-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
+
+            - name: Build release binary (static musl)
+              run: cargo build --release --locked --target ${{ matrix.target }} --bin gmw
+
+            - name: Package release archive
               env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  ARCH: ${{ matrix.arch }}
+                  TARGET: ${{ matrix.target }}
               run: |
                   set -Eeuo pipefail
-                  semantic-release
-                  echo "release version: ${version:-<none — this push needs no release>}"
+                  rm -rf payload
+                  mkdir -p payload/public payload/resources/views payload/infra/systemd
+                  mkdir -p payload/database/migrations payload/database/schema
+                  cp "target/${TARGET}/release/gmw" payload/gmw
+                  strip payload/gmw 2>/dev/null || true
+                  chmod 0755 payload/gmw
+                  file payload/gmw
+                  cp -a public/. payload/public/
+                  rm -f payload/public/hot
+                  cp -a resources/views/. payload/resources/views/
+                  cp -a infra/systemd/. payload/infra/systemd/
+                  cp -a database/migrations/. payload/database/migrations/
+                  cp -a database/schema/. payload/database/schema/
+                  test -f payload/public/build/manifest.json
+                  test -f payload/infra/systemd/gmw.service
+                  tar -C payload -czf "gmw-linux-${ARCH}.tar.gz" .
+                  sha256sum "gmw-linux-${ARCH}.tar.gz" | awk '{print $1}' > "gmw-linux-${ARCH}.sha256"
+                  ls -lh "gmw-linux-${ARCH}.tar.gz" "gmw-linux-${ARCH}.sha256"
+
+            - name: Upload archive to GitHub Release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.validate.outputs.version }}
+                  ARCH: ${{ matrix.arch }}
+                  REPO: ${{ github.repository }}
+              run: |
+                  set -Eeuo pipefail
+                  tag="v${VERSION}"
+                  gh release view "$tag" --repo "$REPO" >/dev/null 2>&1 \
+                    || gh release create "$tag" --repo "$REPO" \
+                         --title "gmw $tag" --generate-notes
+                  gh release upload "$tag" \
+                      "gmw-linux-${ARCH}.tar.gz" \
+                      "gmw-linux-${ARCH}.sha256" \
+                      --repo "$REPO" --clobber
+
+            - name: Upload archive for container image
+              uses: actions/upload-artifact@v4
+              with:
+                  name: release-musl-${{ matrix.arch }}
+                  path: |
+                      gmw-linux-${{ matrix.arch }}.tar.gz
+                      gmw-linux-${{ matrix.arch }}.sha256
+                  retention-days: 1
+                  if-no-files-found: error
+
+    docker:
+        name: Build multi-arch container image
+        needs: [validate, build]
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.validate.outputs.tag }}
+
+            - name: Download amd64 archive
+              uses: actions/download-artifact@v4
+              with:
+                  name: release-musl-amd64
+                  path: /tmp/release-amd64
+
+            - name: Download arm64 archive
+              uses: actions/download-artifact@v4
+              with:
+                  name: release-musl-arm64
+                  path: /tmp/release-arm64
+
+            - name: Stage multi-arch Docker context
+              run: |
+                  set -Eeuo pipefail
+                  rm -rf /tmp/docker-ctx /tmp/unpack-amd64 /tmp/unpack-arm64
+                  mkdir -p /tmp/docker-ctx/amd64 /tmp/docker-ctx/arm64
+                  for arch in amd64 arm64; do
+                    (cd "/tmp/release-${arch}" && echo "$(cat "gmw-linux-${arch}.sha256")  gmw-linux-${arch}.tar.gz" | sha256sum -c -)
+                    mkdir -p "/tmp/unpack-${arch}"
+                    tar -xzf "/tmp/release-${arch}/gmw-linux-${arch}.tar.gz" -C "/tmp/unpack-${arch}"
+                    cp "/tmp/unpack-${arch}/gmw" "/tmp/docker-ctx/${arch}/gmw"
+                    chmod 0755 "/tmp/docker-ctx/${arch}/gmw"
+                  done
+                  cp -a /tmp/unpack-amd64/public /tmp/docker-ctx/public
+                  cp -a /tmp/unpack-amd64/resources /tmp/docker-ctx/resources
+                  cp -a /tmp/unpack-amd64/database /tmp/docker-ctx/database
+                  ls -la /tmp/docker-ctx /tmp/docker-ctx/amd64 /tmp/docker-ctx/arm64
+
+            - name: Set up QEMU
+              uses: docker/setup-qemu-action@v3
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v3
+
+            - name: Log in to GHCR
+              uses: docker/login-action@v3
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Build and push multi-arch image
+              id: push
+              uses: docker/build-push-action@v6
+              with:
+                  context: /tmp/docker-ctx
+                  file: Dockerfile
+                  platforms: linux/amd64,linux/arm64
+                  push: true
+                  build-args: APP_VERSION=${{ needs.validate.outputs.version }}
+                  tags: |
+                      ghcr.io/mytheclipse/gmw:${{ needs.validate.outputs.version }}
+                      ghcr.io/mytheclipse/gmw:latest
+                  labels: |
+                      org.opencontainers.image.source=https://github.com/${{ github.repository }}
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+                      org.opencontainers.image.title=gmw
+
+            - name: Verify the published tag resolves
+              env:
+                  IMAGE: ghcr.io/mytheclipse/gmw:${{ needs.validate.outputs.version }}
+                  DIGEST: ${{ steps.push.outputs.digest }}
+              run: |
+                  set -Eeuo pipefail
+                  [[ -n "$DIGEST" ]] || { echo "::error::buildx reported no digest"; exit 1; }
+                  published=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+                  [[ "$published" == "$DIGEST" ]] \
+                    || { echo "::error::$IMAGE resolves to $published, expected $DIGEST"; exit 1; }
+                  echo "$IMAGE -> $published"

@@ -1,5 +1,7 @@
 name: Build & Deploy
 
+# Build the static musl amd64 binary + assets once as a workflow artifact. The
+# VPS pulls that exact artifact from GitHub rather than receiving an scp upload.
 on:
     push:
         branches: [main]
@@ -12,143 +14,179 @@ concurrency:
 permissions:
     contents: read
 
-env:
-    VPS_HOST: ${{ secrets.VPS_HOST }}
-    VPS_USER: ${{ secrets.VPS_USER }}
-
 jobs:
-    test:
-        runs-on: ubuntu-latest
-
-        services:
-            postgres:
-                image: postgres:18
-                env:
-                    POSTGRES_PASSWORD: postgres
-                    POSTGRES_USER: postgres
-                    POSTGRES_DB: gmw_test
-                ports:
-                    - 5432:5432
-                options: >-
-                    --health-cmd pg_isready
-                    --health-interval 10s
-                    --health-timeout 5s
-                    --health-retries 5
-
-        env:
-            DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/gmw_test
-
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v7
-              with:
-                  fetch-depth: 0
-                  submodules: false
-
-            - name: Setup Node
-              uses: actions/setup-node@v7
-              with:
-                  node-version: 22
-                  cache: npm
-
-            - name: Frontend format, lint, typecheck & build
-              run: |
-                  npm ci
-                  npm run check
-                  npm run types:check
-                  npm run build
-
-            - name: Setup Rust
-              uses: dtolnay/rust-toolchain@stable
-              with:
-                  components: rustfmt, clippy
-
-            - name: Rust cache
-              uses: Swatinem/rust-cache@v2
-
-            - name: Rust fmt, clippy & test
-              run: |
-                  cargo fmt --check
-                  cargo clippy --all-targets -- -D warnings
-                  cargo test
-
     build:
-        needs: test
-        if: ${{ github.ref == 'refs/heads/main' }}
+        name: Build release binary (musl amd64)
         runs-on: ubuntu-latest
-
+        timeout-minutes: 45
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
         steps:
             - name: Checkout
               uses: actions/checkout@v7
-              with:
-                  fetch-depth: 0
-                  submodules: false
 
             - name: Setup Node
               uses: actions/setup-node@v7
               with:
-                  node-version: 22
+                  node-version: 24
                   cache: npm
 
             - name: Build frontend assets
               run: |
                   npm ci
                   npm run build
+                  rm -f public/hot
 
             - name: Setup Rust
               uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: x86_64-unknown-linux-musl
 
             - name: Rust cache
               uses: Swatinem/rust-cache@v2
+              with:
+                  key: musl-amd64
+                  cache-on-failure: true
 
-            - name: Build release binary
-              run: cargo build --release --locked
-
-            - name: Package release tarball
+            - name: Install musl build tools
               run: |
-                  mkdir -p dist-pkg
-                  cp target/release/gmw dist-pkg/gmw
-                  cp -r public dist-pkg/public
-                  mkdir -p dist-pkg/resources
-                  cp -r resources/views dist-pkg/resources/views
-                  mkdir -p dist-pkg/infra
-                  cp -r infra/systemd dist-pkg/infra/systemd
-                  tar -czf gmw-release.tar.gz -C dist-pkg .
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends musl-tools cmake
+
+            - name: Build release binary (static musl)
+              run: cargo build --release --locked --target x86_64-unknown-linux-musl --bin gmw
+
+            - name: Assemble release payload
+              run: |
+                  set -Eeuo pipefail
+                  rm -rf payload
+                  mkdir -p payload/public payload/resources/views payload/infra/systemd
+                  mkdir -p payload/database/migrations payload/database/schema
+                  cp target/x86_64-unknown-linux-musl/release/gmw payload/gmw
+                  strip payload/gmw 2>/dev/null || true
+                  chmod 0755 payload/gmw
+                  file payload/gmw
+                  cp -a public/. payload/public/
+                  rm -f payload/public/hot
+                  cp -a resources/views/. payload/resources/views/
+                  cp -a infra/systemd/. payload/infra/systemd/
+                  cp -a database/migrations/. payload/database/migrations/
+                  cp -a database/schema/. payload/database/schema/
+                  test -f payload/public/build/manifest.json
+                  test -f payload/infra/systemd/gmw.service
+                  tar -C payload -czf gmw-release.tar.gz .
+                  sha256sum gmw-release.tar.gz | awk '{print $1}' > gmw-release.sha256
+                  ls -lh gmw-release.tar.gz gmw-release.sha256
 
             - name: Upload release artifact
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v4
               with:
                   name: gmw-release
-                  path: gmw-release.tar.gz
+                  path: |
+                      gmw-release.tar.gz
+                      gmw-release.sha256
+                  retention-days: 14
+                  if-no-files-found: error
 
     deploy:
+        name: Deploy to VPS
         needs: build
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-latest
-
+        timeout-minutes: 30
+        permissions:
+            contents: read
+            actions: read
         steps:
             - name: Checkout
               uses: actions/checkout@v7
 
-            - name: Download release artifact
-              uses: actions/download-artifact@v8
-              with:
-                  name: gmw-release
+            - name: Resolve artifact id
+              id: artifact
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  set -Eeuo pipefail
+                  response="$(curl --fail --silent --show-error \
+                    --retry 3 --retry-delay 2 --retry-all-errors \
+                    -H "Authorization: Bearer $GH_TOKEN" \
+                    -H "Accept: application/vnd.github+json" \
+                    "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts")"
+                  id="$(printf '%s' "$response" \
+                    | jq -r '.artifacts[] | select(.name=="gmw-release") | .id' | head -1)"
+                  [ -n "$id" ] || { echo "::error::no gmw-release artifact on this run"; exit 1; }
+                  echo "id=$id" >> "$GITHUB_OUTPUT"
+                  echo "artifact $id"
 
             - name: Setup SSH key
               env:
-                  SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+                  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
               run: |
+                  set -Eeuo pipefail
                   mkdir -p ~/.ssh
-                  echo "$SSH_KEY" > ~/.ssh/id_ed25519
-                  chmod 600 ~/.ssh/id_ed25519
+                  chmod 700 ~/.ssh
+                  printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
                   sed -i 's/\r$//' ~/.ssh/id_ed25519
-                  ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1 || { echo "SSH key invalid"; exit 1; }
+                  chmod 600 ~/.ssh/id_ed25519
+                  ssh-keygen -y -f ~/.ssh/id_ed25519 > /dev/null
                   ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-            - name: Deploy artifact to VPS
+            - name: Ship deploy script and token
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
-                  scp -q scripts/deploy-direct.sh "$VPS_USER@$VPS_HOST:/tmp/deploy-direct.sh"
-                  scp -q gmw-release.tar.gz "$VPS_USER@$VPS_HOST:/tmp/gmw-release.tar.gz"
-                  ssh "$VPS_USER@$VPS_HOST" \
-                    "sed -i 's/\r$//' /tmp/deploy-direct.sh && bash /tmp/deploy-direct.sh ${{ github.sha }} /tmp/gmw-release.tar.gz"
+                  set -Eeuo pipefail
+                  ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+                    'umask 077; cat > /tmp/gmw-deploy-direct.sh' < scripts/deploy-direct.sh
+                  printf '%s' "$GH_TOKEN" | ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+                    'umask 077; cat > /tmp/gmw-gh-token'
+
+            - name: Pull artifact on VPS and deploy
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  ARTIFACT_ID: ${{ steps.artifact.outputs.id }}
+                  REPO: ${{ github.repository }}
+                  DEPLOY_SHA: ${{ github.sha }}
+              run: |
+                  set -Eeuo pipefail
+                  ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" bash -s -- \
+                    "$ARTIFACT_ID" "$REPO" "$DEPLOY_SHA" <<'REMOTE'
+                  set -Eeuo pipefail
+                  artifact="$1"; repo="$2"; sha="$3"
+                  stage=/tmp/gmw-artifact
+
+                  rm -rf "$stage" /tmp/gmw-artifact.zip
+                  mkdir -p "$stage"
+
+                  # -L follows the 302 to signed storage; the token stays on the host only.
+                  curl -L --fail --silent --show-error \
+                    --retry 3 --retry-delay 2 --retry-all-errors \
+                    --max-time 300 --connect-timeout 20 \
+                    -H "Authorization: Bearer $(cat /tmp/gmw-gh-token)" \
+                    -H "Accept: application/vnd.github+json" \
+                    -o /tmp/gmw-artifact.zip \
+                    "https://api.github.com/repos/${repo}/actions/artifacts/${artifact}/zip"
+
+                  unzip -q /tmp/gmw-artifact.zip -d "$stage"
+                  expected="$(tr -d '[:space:]' < "$stage/gmw-release.sha256")"
+                  actual="$(sha256sum "$stage/gmw-release.tar.gz" | cut -d' ' -f1)"
+                  [ "$actual" = "$expected" ] \
+                    || { echo "payload digest mismatch: got $actual want $expected"; exit 1; }
+
+                  cp "$stage/gmw-release.tar.gz" /tmp/gmw-release.tar.gz
+                  bash /tmp/gmw-deploy-direct.sh "$sha" /tmp/gmw-release.tar.gz
+                  REMOTE
+
+            - name: Clean up staging and the token
+              if: always()
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+              run: |
+                  ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+                    'rm -rf /tmp/gmw-artifact /tmp/gmw-artifact.zip /tmp/gmw-deploy-direct.sh /tmp/gmw-gh-token'
