@@ -12,11 +12,29 @@
                 }
             } catch (_) {}
         </script>
+        <style>
+            #app-boot { position: fixed; inset: 0; z-index: 1000; display: grid; place-content: center; justify-items: center; gap: 16px; background: #05080d; color: #e9f1f8; font: 14px system-ui, sans-serif; }
+            [data-theme="light"] #app-boot { background: #eef2f6; color: #0c1520; }
+            #app-boot .boot-spinner { width: 30px; height: 30px; border: 2px solid #8898ab; border-top-color: #3df2b2; border-radius: 50%; animation: boot-spin .8s linear infinite; }
+            #app-boot a { color: inherit; font-size: 12px; }
+            #app-boot .boot-recovery { animation: boot-reveal 15s steps(1, end); text-align: center; }
+            @keyframes boot-spin { to { transform: rotate(360deg); } }
+            @keyframes boot-reveal { from { visibility: hidden; } to { visibility: visible; } }
+            @media (prefers-reduced-motion: reduce) { #app-boot .boot-spinner { animation: none; } }
+        </style>
         {{ vite_react_refresh() }}
         {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
         {{ inertia_head }}
     </head>
     <body class="antialiased">
+        <div id="app-boot">
+            <span class="boot-spinner" aria-hidden="true"></span>
+            <span role="status">{{ 'Loading page…' if page.props.locale == 'en' else 'Memuat halaman…' }}</span>
+            <div class="boot-recovery">
+                <a href="">{{ 'Reload page' if page.props.locale == 'en' else 'Muat ulang halaman' }}</a>
+            </div>
+            <noscript>{{ 'Enable JavaScript to use GMW.' if page.props.locale == 'en' else 'Aktifkan JavaScript untuk menggunakan GMW.' }}</noscript>
+        </div>
         {{ inertia }}
     </body>
 </html>

@@ -6,6 +6,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { Activity, FileText, LayoutDashboard, Menu, Moon, Radio, Send, Shield, Sun, Trash2, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AssistantSprite, BrandMark } from '@/components/BrandMark';
+import { Spinner } from '@/components/Loading';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { useI18n } from '@/lib/i18n/provider';
 import { activeNavItem, navItems } from '@/lib/navigation';
@@ -630,7 +631,7 @@ export function Shell({ children }: { children: ReactNode }) {
                                 title={t('assistant.clearHistory')}
                                 aria-label={t('assistant.clearHistory')}
                             >
-                                <Trash2 size={16} />
+                                {chatBusy === 'clear' ? <Spinner size={16} /> : <Trash2 size={16} />}
                             </button>
                             <button
                                 type="button"
@@ -644,7 +645,7 @@ export function Shell({ children }: { children: ReactNode }) {
                         </div>
                     </div>
                     <div className="assistant-body" aria-busy={chatBusy !== null}>
-                        {chatHistory.length === 0 && (
+                        {chatHistory.length === 0 && chatBusy === null && !chatError && (
                             <div className="assistant-empty">
                                 <div className="assistant-empty-frame">
                                     <AssistantSprite size={64} className="assistant-empty-sprite" />
@@ -702,9 +703,10 @@ export function Shell({ children }: { children: ReactNode }) {
                         <button
                             type="submit"
                             disabled={chatBusy !== null || !chatInput.trim()}
-                            aria-label={t('assistant.send')}
+                            aria-busy={chatBusy === 'send'}
+                            aria-label={chatBusy === 'send' ? t('assistant.loadingSend') : t('assistant.send')}
                         >
-                            <Send size={16} />
+                            {chatBusy === 'send' ? <Spinner size={16} /> : <Send size={16} />}
                         </button>
                     </form>
                 </section>

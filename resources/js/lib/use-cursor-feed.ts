@@ -29,6 +29,7 @@ export interface CursorFeed<T, F, P extends CursorPage<T>> {
     /** The whole payload of the last successful load, for page-specific extras. */
     lastPage: P | null;
     loading: boolean;
+    loadingMore: boolean;
     error: string;
     /** A new card arrived while the reader was paging; offer a reload instead of moving them. */
     refreshAvailable: boolean;
@@ -68,6 +69,7 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
     const [lastPage, setLastPage] = useState<P | null>(null);
     const [appliedFilter, setAppliedFilter] = useState<F>(initialFilter);
     const [loading, setLoading] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [error, setError] = useState('');
     const [refreshAvailable, setRefreshAvailable] = useState(false);
 
@@ -95,6 +97,7 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
             requestRef.current = controller;
             const number = ++requestNumber.current;
             setLoading(true);
+            setLoadingMore(Boolean(cursor));
             setError('');
             failedRequest.current = null;
             if (!cursor) setRefreshAvailable(false);
@@ -122,7 +125,11 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
                     setError(cause instanceof Error ? cause.message : errorMessage);
                 }
             } finally {
-                if (number === requestNumber.current) setLoading(false);
+                if (number === requestNumber.current) {
+                    requestRef.current = null;
+                    setLoading(false);
+                    setLoadingMore(false);
+                }
             }
         },
         [errorMessage],
@@ -137,7 +144,7 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
     );
 
     const loadMore = useCallback(() => {
-        if (!nextCursor) return;
+        if (!nextCursor || requestRef.current) return;
         void request(displayedFilterRef.current, nextCursor);
     }, [nextCursor, request]);
 
@@ -169,6 +176,7 @@ export function useCursorFeed<T, F, P extends CursorPage<T>>({
         nextCursor,
         lastPage,
         loading,
+        loadingMore,
         error,
         refreshAvailable,
         appliedFilter,

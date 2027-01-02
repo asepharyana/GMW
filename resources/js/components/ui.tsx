@@ -1,5 +1,6 @@
 import { ArrowUpRight, CalendarDays, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Spinner } from '@/components/Loading';
 
 /**
  * The page title block: eyebrow, heading, intro, and a right-aligned action area.
@@ -111,9 +112,15 @@ export function RefreshBanner({
     return (
         <div className="refresh-banner" role="status" aria-live="polite">
             <span>{message}</span>
-            <button type="button" className="button button-quiet" disabled={disabled} onClick={onRefresh}>
+            <button
+                type="button"
+                className="button button-quiet"
+                disabled={disabled}
+                aria-busy={disabled}
+                onClick={onRefresh}
+            >
                 {label}
-                <ArrowUpRight size={14} />
+                {disabled ? <Spinner size={14} /> : <ArrowUpRight size={14} />}
             </button>
         </div>
     );
@@ -134,7 +141,14 @@ export function ErrorBanner({
     return (
         <div className="error-banner" role="alert" aria-live="assertive">
             <span>{message}</span>
-            <button type="button" className="button button-quiet" disabled={disabled} onClick={onRetry}>
+            <button
+                type="button"
+                className="button button-quiet"
+                disabled={disabled}
+                aria-busy={disabled}
+                onClick={onRetry}
+            >
+                {disabled && <Spinner size={14} />}
                 {retryLabel}
             </button>
         </div>

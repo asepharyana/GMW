@@ -30,6 +30,8 @@
 
 ### Bug Fixes
 
+* **frontend:** add accessible loading feedback for boot, navigation, refreshes, filters, pagination, analysis, assistant, locale changes, and message media; preserve readable data during refresh and cover loading flows with Chromium browser tests
+
 * **moderation:** close embed detection gaps in the AI moderation pipeline:
   * reply-preview embeds (`details.reply.embeds`) now reach the prompt and their media is queued for vision analysis
   * history embed cues now include `fields`, `footer`, and `author` (fields truncated; cap stays at 3 embeds)

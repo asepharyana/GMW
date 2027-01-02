@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchMessageCard, type MessageCard } from '@/lib/message-cards';
 import { type MessageEventKind, useMessageEvents } from '@/lib/realtime-events';
 
@@ -25,6 +25,7 @@ const MAX_ATTEMPTS = 3;
  * failure is retried before the page is told the sync failed.
  */
 export function useRealtimeCards(options: RealtimeCardsOptions) {
+    const [loading, setLoading] = useState(false);
     const optionsRef = useRef(options);
     optionsRef.current = options;
 
@@ -52,6 +53,7 @@ export function useRealtimeCards(options: RealtimeCardsOptions) {
         const ids = Array.from(pendingRef.current);
         pendingRef.current.clear();
         if (ids.length === 0) return;
+        setLoading(true);
 
         await Promise.all(
             ids.map(async (id) => {
@@ -80,6 +82,9 @@ export function useRealtimeCards(options: RealtimeCardsOptions) {
                     }
                 } finally {
                     controllersRef.current.delete(controller);
+                    if (mountedRef.current && controllersRef.current.size === 0 && pendingRef.current.size === 0) {
+                        setLoading(false);
+                    }
                 }
             }),
         );
@@ -139,5 +144,5 @@ export function useRealtimeCards(options: RealtimeCardsOptions) {
         scheduleRef.current(0);
     }, []);
 
-    return { retry };
+    return { retry, loading };
 }

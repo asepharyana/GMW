@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * Debounce a loader and never run two copies at once.
@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef } from 'react';
  * rather than swallowed here.
  */
 export function useCoalescedLoader(run: (signal: AbortSignal) => Promise<void>, delayMs = 250) {
+    const [loading, setLoading] = useState(false);
     const runRef = useRef(run);
     runRef.current = run;
 
@@ -26,6 +27,7 @@ export function useCoalescedLoader(run: (signal: AbortSignal) => Promise<void>, 
             return;
         }
         inFlightRef.current = true;
+        setLoading(true);
         const controller = new AbortController();
         controllerRef.current = controller;
         void runRef
@@ -39,6 +41,8 @@ export function useCoalescedLoader(run: (signal: AbortSignal) => Promise<void>, 
                 if (mountedRef.current && queuedRef.current) {
                     queuedRef.current = false;
                     fireRef.current();
+                } else if (mountedRef.current) {
+                    setLoading(false);
                 }
             });
     };
@@ -72,5 +76,5 @@ export function useCoalescedLoader(run: (signal: AbortSignal) => Promise<void>, 
         };
     }, []);
 
-    return { schedule, runNow };
+    return { schedule, runNow, loading };
 }
