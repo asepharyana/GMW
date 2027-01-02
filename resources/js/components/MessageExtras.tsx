@@ -11,6 +11,7 @@ import {
     Sticker as StickerIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { MessageImage, MessagePlayer } from '@/components/MessageMedia';
 import { useFormatters } from '@/lib/format';
 import { useI18n } from '@/lib/i18n/provider';
 
@@ -242,7 +243,7 @@ function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
                     )}
                     {embed.image?.url && isSafeUrl(embed.image.url) && (
                         <a href={embed.image.url} target="_blank" rel="noreferrer noopener" className="msg-embed-image">
-                            <img
+                            <MessageImage
                                 src={embed.image.url}
                                 alt={embed.title ?? embed.description ?? t('messages.attachment')}
                                 width={embed.image.width ?? undefined}
@@ -263,7 +264,7 @@ function EmbedCard({ embed }: { embed: ExtrasEmbed }) {
                     )}
                 </div>
                 {embed.thumbnail?.url && isSafeUrl(embed.thumbnail.url) && (
-                    <img
+                    <MessageImage
                         className="msg-embed-thumb"
                         src={embed.thumbnail.url}
                         alt=""
@@ -300,7 +301,7 @@ function AttachmentList({ attachments }: { attachments: ExtrasAttachment[] }) {
                             rel="noreferrer noopener"
                             title={attachment.description ?? attachment.filename}
                         >
-                            <img
+                            <MessageImage
                                 src={url}
                                 alt={attachment.description ?? attachment.filename ?? t('messages.attachment')}
                                 width={attachment.width ?? undefined}
@@ -314,11 +315,10 @@ function AttachmentList({ attachments }: { attachments: ExtrasAttachment[] }) {
                 if (video && url) {
                     return (
                         <div key={`${index}-${attachment.filename ?? ''}`} className="msg-attachment-video">
-                            <video
-                                controls
-                                preload="none"
+                            <MessagePlayer
+                                kind="video"
                                 src={url}
-                                aria-label={attachment.filename ?? t('messages.attachment')}
+                                label={attachment.filename ?? t('messages.attachment')}
                             />
                             {attachment.filename && <span>{attachment.filename}</span>}
                         </div>
@@ -327,11 +327,10 @@ function AttachmentList({ attachments }: { attachments: ExtrasAttachment[] }) {
                 if (audio && url) {
                     return (
                         <div key={`${index}-${attachment.filename ?? ''}`} className="msg-attachment-audio">
-                            <audio
-                                controls
-                                preload="none"
+                            <MessagePlayer
+                                kind="audio"
                                 src={url}
-                                aria-label={attachment.filename ?? t('messages.attachment')}
+                                label={attachment.filename ?? t('messages.attachment')}
                             />
                             {attachment.filename && <span>{attachment.filename}</span>}
                         </div>
@@ -404,7 +403,7 @@ function ComponentList({ components }: { components: ExtrasComponent[] }) {
                         if (isVideo) {
                             return (
                                 <div key={`${index}-${src}`} className="msg-component-media-item">
-                                    <video src={src} controls preload="metadata" aria-label={alt} />
+                                    <MessagePlayer kind="video" src={src} preload="metadata" label={alt} />
                                 </div>
                             );
                         }
@@ -417,7 +416,7 @@ function ComponentList({ components }: { components: ExtrasComponent[] }) {
                                 rel="noreferrer noopener"
                                 className="msg-component-media-item"
                             >
-                                <img src={src} alt={alt} loading="lazy" />
+                                <MessageImage src={src} alt={alt} loading="lazy" />
                             </a>
                         );
                     })}
@@ -597,7 +596,7 @@ function ReactionList({ reactions }: { reactions: ExtrasReaction[] }) {
             {reactions.map((reaction, index) => (
                 <span key={`${index}-${reaction.emojiId ?? reaction.emoji ?? ''}`} className="msg-reaction">
                     {reaction.emojiId ? (
-                        <img
+                        <MessageImage
                             src={`https://cdn.discordapp.com/emojis/${reaction.emojiId}.${reaction.animated ? 'gif' : 'png'}`}
                             alt={reaction.emoji ?? ''}
                             width={14}
@@ -684,7 +683,7 @@ export function MessageExtras({ extras }: { extras: MessageExtrasData | null | u
                         {stickers.map((sticker, index) => (
                             <span key={`${index}-${sticker.id ?? sticker.name ?? ''}`} className="msg-sticker">
                                 {sticker.url && isSafeUrl(sticker.url) && (
-                                    <img src={sticker.url} alt={sticker.name ?? ''} loading="lazy" />
+                                    <MessageImage src={sticker.url} alt={sticker.name ?? ''} loading="lazy" />
                                 )}
                                 <span>{sticker.name}</span>
                             </span>

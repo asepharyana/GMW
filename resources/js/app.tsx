@@ -4,6 +4,7 @@ import '@fontsource-variable/jetbrains-mono';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { configureEcho } from '@laravel/echo-react';
 import type { ComponentType } from 'react';
+import { NavigationFeedback } from '@/components/Loading';
 import { Shell } from '@/layouts/Shell';
 import { DEFAULT_LOCALE, isLocale, type Locale } from '@/lib/i18n';
 import { loadDictionary } from '@/lib/i18n/dictionaries';
@@ -71,6 +72,12 @@ configureReverbEcho();
 
 void createInertiaApp({
     serverHead: true,
+    withApp: (app) => (
+        <I18nProvider locale={locale} dictionary={dictionary}>
+            <NavigationFeedback />
+            {app}
+        </I18nProvider>
+    ),
     progress: {
         color: '#3df2b2',
     },
@@ -97,11 +104,9 @@ void createInertiaApp({
             const Page = module.default;
             return function PageWithShell(props: Record<string, unknown>) {
                 return (
-                    <I18nProvider locale={locale} dictionary={dictionary}>
-                        <Shell>
-                            <Page {...props} />
-                        </Shell>
-                    </I18nProvider>
+                    <Shell>
+                        <Page {...props} />
+                    </Shell>
                 );
             };
         });

@@ -1,4 +1,6 @@
 import { Check, Languages } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Spinner } from '@/components/Loading';
 import { SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/provider';
 
@@ -18,11 +20,26 @@ import { useI18n } from '@/lib/i18n/provider';
  */
 export function LanguageSwitcher({ locale, path, csrfToken }: { locale: Locale; path: string; csrfToken: string }) {
     const { t } = useI18n();
+    const [submitting, setSubmitting] = useState(false);
+    useEffect(() => {
+        const reset = () => setSubmitting(false);
+        window.addEventListener('pageshow', reset);
+        return () => window.removeEventListener('pageshow', reset);
+    }, []);
 
     if (SUPPORTED_LOCALES.length < 2) return null;
 
     return (
-        <form method="post" action="/locale" className="language-switcher">
+        <form
+            method="post"
+            action="/locale"
+            className="language-switcher"
+            aria-busy={submitting}
+            onSubmit={(event) => {
+                if (submitting) event.preventDefault();
+                else setSubmitting(true);
+            }}
+        >
             <input type="hidden" name="_token" value={csrfToken} />
             <input type="hidden" name="redirect" value={path} />
             <Languages size={14} aria-hidden />
@@ -38,11 +55,12 @@ export function LanguageSwitcher({ locale, path, csrfToken }: { locale: Locale; 
             </select>
             <button
                 type="submit"
+                disabled={submitting}
                 className="language-submit"
-                aria-label={t('language.apply')}
+                aria-label={submitting ? t('common.loadingPage') : t('language.apply')}
                 title={t('language.apply')}
             >
-                <Check size={14} aria-hidden />
+                {submitting ? <Spinner size={14} /> : <Check size={14} aria-hidden />}
             </button>
         </form>
     );

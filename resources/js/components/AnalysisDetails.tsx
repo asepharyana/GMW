@@ -1,5 +1,6 @@
-import { ChevronDown, FileSearch, RefreshCw } from 'lucide-react';
+import { ChevronDown, FileSearch } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { ListSkeleton, LoadingStatus, Spinner } from '@/components/Loading';
 import { useFormatters } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/provider';
@@ -279,19 +280,25 @@ export function AnalysisSummary({
                 onClick={toggleDetails}
             >
                 <span>{open ? t('analysis.closeDetails') : t('analysis.openDetails')}</span>
-                <ChevronDown size={15} className={open ? 'analysis-chevron-open' : ''} />
+                {loading ? <Spinner /> : <ChevronDown size={15} className={open ? 'analysis-chevron-open' : ''} />}
             </button>
             {open && (
                 <div id={regionId} className="analysis-details" aria-busy={loading}>
                     {loading && (
-                        <p className="analysis-detail-loading" role="status" aria-live="polite">
-                            <RefreshCw size={13} className="animate-spin" /> {t('analysis.loading')}
-                        </p>
+                        <>
+                            <LoadingStatus label={t('analysis.loading')} />
+                            {!details && <ListSkeleton rows={1} />}
+                        </>
                     )}
                     {error && (
                         <div className="analysis-detail-error" role="alert" aria-live="assertive">
                             <p>{error}</p>
-                            <button type="button" className="text-button" onClick={() => void loadDetails()}>
+                            <button
+                                type="button"
+                                className="text-button"
+                                disabled={loading}
+                                onClick={() => void loadDetails()}
+                            >
                                 {t('common.retry')}
                             </button>
                         </div>

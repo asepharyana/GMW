@@ -3,8 +3,9 @@ import { Head, Link } from '@inertiajs/react';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ArrowRight, Gauge, Hash, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { ArrowRight, Gauge, Hash, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { ListSkeleton, LoadingStatus } from '@/components/Loading';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { AllTimeLabel, EmptyState, ErrorBanner, PageHeading, PanelHeading, RecordAvatar } from '@/components/ui';
 import { fetchJson } from '@/lib/api';
@@ -616,7 +617,7 @@ export default function Dashboard({
                     <ErrorBanner
                         message={overviewError}
                         retryLabel={t('common.retry')}
-                        disabled={false}
+                        disabled={overviewLoader.loading}
                         onRetry={() => {
                             setOverviewError('');
                             overviewLoader.runNow();
@@ -624,7 +625,12 @@ export default function Dashboard({
                     />
                 )}
 
-                <section className="hero-readout" aria-label={t('dashboard.statMessages')}>
+                {overviewLoader.loading && <LoadingStatus />}
+                <section
+                    aria-busy={overviewLoader.loading}
+                    className="hero-readout"
+                    aria-label={t('dashboard.statMessages')}
+                >
                     <div className="hero-main">
                         <div className="hero-label">
                             <Gauge size={14} aria-hidden />
@@ -893,12 +899,11 @@ export default function Dashboard({
                             onRetry={() => refreshDecisionsRef.current()}
                         />
                     )}
-                    {decisionsLoading && (
-                        <p className="overview-analysis-empty" role="status" aria-live="polite">
-                            <RefreshCw size={14} className="animate-spin" /> {t('dashboard.recentLoading')}
-                        </p>
+                    {(decisionsLoading || decisionsRefreshing) && (
+                        <LoadingStatus label={decisionsLoading ? t('dashboard.recentLoading') : undefined} />
                     )}
                     <div className="overview-analysis-list" aria-busy={decisionsLoading || decisionsRefreshing}>
+                        {decisionsLoading && <ListSkeleton rows={2} />}
                         {recentDecisions?.map((decision) => {
                             const badge = dashboardStatusBadge(t, decision.status);
                             return (

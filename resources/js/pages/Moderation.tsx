@@ -15,6 +15,7 @@ import {
     TriangleAlert,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { ListSkeleton, LoadingStatus, Spinner } from '@/components/Loading';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { type MessageExtrasData, MessageExtras } from '@/components/MessageExtras';
 import {
@@ -254,6 +255,8 @@ export default function Moderation({
         feed.reload(statusRef.current);
     }
 
+    const refreshing = feed.loading || summaryLoader.loading || actionsLoader.loading || cardSync.loading;
+
     const stations = [
         {
             label: t('moderation.stationPending'),
@@ -389,15 +392,17 @@ export default function Moderation({
                         <button
                             type="button"
                             className="button button-quiet"
-                            disabled={feed.loading}
+                            disabled={refreshing}
+                            aria-busy={refreshing}
                             onClick={refreshAll}
                         >
-                            <RefreshCw size={15} className={feed.loading ? 'animate-spin' : ''} />
+                            {refreshing ? <Spinner /> : <RefreshCw size={15} />}
                             {t('common.refresh')}
                         </button>
                     }
                 />
-                <div className="stats-grid">
+                {summaryLoader.loading && <LoadingStatus />}
+                <div className="stats-grid" aria-busy={summaryLoader.loading}>
                     <StatCard
                         label={t('moderation.statTotal')}
                         value={formatNumber(stats.total)}
@@ -517,7 +522,7 @@ export default function Moderation({
                             <ErrorBanner
                                 message={cardError || summaryError || actionsError}
                                 retryLabel={t('common.retry')}
-                                disabled={false}
+                                disabled={summaryLoader.loading || actionsLoader.loading || cardSync.loading}
                                 onRetry={() => {
                                     setCardError('');
                                     setSummaryError('');
@@ -550,7 +555,9 @@ export default function Moderation({
                             </span>
                             <span>{t('messages.newestFirst')}</span>
                         </div>
+                        {(feed.loading || cardSync.loading) && <LoadingStatus label={t('moderation.updating')} />}
                         <div className="record-list" aria-busy={feed.loading}>
+                            {feed.loading && feed.items.length === 0 && <ListSkeleton />}
                             {feed.items.map((verdict, index) => {
                                 const badge = verdictBadge(t, verdict.status, verdict.action, verdict.ai_status);
                                 return (
@@ -639,13 +646,14 @@ export default function Moderation({
                                     type="button"
                                     className="button button-quiet"
                                     disabled={feed.loading}
+                                    aria-busy={feed.loadingMore}
                                     onClick={feed.loadMore}
                                 >
-                                    <ArrowDown size={14} />
-                                    {t('moderation.loadOlder')}
+                                    {feed.loadingMore ? <Spinner size={14} /> : <ArrowDown size={14} />}
+                                    {feed.loadingMore ? t('common.loading') : t('moderation.loadOlder')}
                                 </button>
                             ) : (
-                                <span className="record-meta">{t('moderation.endOfLog')}</span>
+                                <span className="record-meta">{!feed.loading && t('moderation.endOfLog')}</span>
                             )}
                         </div>
                     </section>
@@ -657,7 +665,8 @@ export default function Moderation({
                             title={t('moderation.actionsTitle')}
                             subtitle={t('moderation.actionsSubtitle')}
                         />
-                        <div className="action-list">
+                        {actionsLoader.loading && <LoadingStatus />}
+                        <div className="action-list" aria-busy={actionsLoader.loading}>
                             {actions.items.map((action) => {
                                 const presentation = actionStatusBadge(t, action.status);
                                 return (
@@ -719,7 +728,7 @@ export default function Moderation({
                                     </article>
                                 );
                             })}
-                            {actions.items.length === 0 && !actionsError && (
+                            {actions.items.length === 0 && !actionsError && !actionsLoader.loading && (
                                 <EmptyState
                                     compact
                                     icon={Shield}

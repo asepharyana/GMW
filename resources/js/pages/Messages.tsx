@@ -3,6 +3,7 @@ import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import { ArrowDown, FileText, Hash, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { ListSkeleton, LoadingStatus, Spinner } from '@/components/Loading';
 import { AnalysisSummary } from '@/components/AnalysisDetails';
 import { type MessageExtrasData, MessageExtras } from '@/components/MessageExtras';
 import { EmptyState, ErrorBanner, PageHeading, PanelHeading, RecordAvatar, RefreshBanner } from '@/components/ui';
@@ -75,6 +76,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
     const [channels, setChannels] = useState(initialChannels);
     const [cardError, setCardError] = useState('');
     const [channelsError, setChannelsError] = useState('');
+    const [filterLoading, setFilterLoading] = useState(false);
     const [revisions, setRevisions] = useState<Record<string, number>>({});
     const previousQuery = useRef<string | null>(null);
     const pageRef = useRef<HTMLDivElement>(null);
@@ -209,6 +211,8 @@ export default function Messages({ channels: initialChannels, messages }: Messag
         reloadRef.current(filters);
     }, [urlQuery, pageProps.messages]);
 
+    const listLoading = feed.loading || filterLoading;
+    const refreshing = listLoading || channelsLoader.loading || cardSync.loading;
     const filtered = Boolean(feed.appliedFilter.channel || feed.appliedFilter.search);
     const selectedFiltersDiffer =
         channelId !== feed.appliedFilter.channel || search.trim() !== feed.appliedFilter.search;
@@ -218,6 +222,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
     const searchScanLimit = feed.lastPage?.searchScanLimit ?? messages.searchScanLimit ?? 0;
 
     function applyFilters(filters: MessageFilters) {
+        if (listLoading) return;
         const query = queryFromFilters(filters);
         if (query === urlQuery) {
             feed.reload(filters);
@@ -227,6 +232,8 @@ export default function Messages({ channels: initialChannels, messages }: Messag
             replace: true,
             preserveState: true,
             preserveScroll: true,
+            onStart: () => setFilterLoading(true),
+            onFinish: () => setFilterLoading(false),
         });
     }
 
@@ -242,13 +249,14 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                         <button
                             type="button"
                             className="button button-quiet"
-                            disabled={feed.loading}
+                            disabled={refreshing}
+                            aria-busy={refreshing}
                             onClick={() => {
                                 feed.reload(feed.appliedFilter);
                                 channelsLoader.runNow();
                             }}
                         >
-                            <RefreshCw size={15} className={feed.loading ? 'animate-spin' : ''} />
+                            {refreshing ? <Spinner /> : <RefreshCw size={15} />}
                             {t('common.refresh')}
                         </button>
                     }
@@ -272,6 +280,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                             <select
                                 aria-label={t('messages.filterChannel')}
                                 value={channelId}
+                                disabled={listLoading}
                                 onChange={(event) => {
                                     setChannelId(event.target.value);
                                     applyFilters({ channel: event.target.value, search: feed.appliedFilter.search });
@@ -302,8 +311,13 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                                     placeholder={t('messages.searchPlaceholder')}
                                 />
                             </div>
-                            <button type="submit" className="button button-primary">
-                                <SlidersHorizontal size={14} />
+                            <button
+                                type="submit"
+                                className="button button-primary"
+                                disabled={listLoading}
+                                aria-busy={listLoading}
+                            >
+                                {listLoading ? <Spinner size={14} /> : <SlidersHorizontal size={14} />}
                                 {t('messages.searchAction')}
                             </button>
                         </form>
@@ -312,6 +326,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                                 type="button"
                                 className="icon-button filter-reset"
                                 aria-label={t('messages.clearFilters')}
+                                disabled={listLoading}
                                 onClick={() => {
                                     setChannelId('');
                                     setSearch('');
@@ -345,7 +360,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                         <RefreshBanner
                             message={t('messages.refreshAvailable')}
                             label={t('messages.refreshFeed')}
-                            disabled={feed.loading}
+                            disabled={listLoading}
                             onRefresh={() => feed.reload(feed.appliedFilter)}
                         />
                     )}
@@ -353,7 +368,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                         <ErrorBanner
                             message={cardError || channelsError}
                             retryLabel={t('common.retry')}
-                            disabled={false}
+                            disabled={channelsLoader.loading || cardSync.loading}
                             onRetry={() => {
                                 setCardError('');
                                 setChannelsError('');
@@ -366,11 +381,13 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                         <ErrorBanner
                             message={`${feed.error}${selectedFiltersDiffer ? t('messages.staleResults') : ''}`}
                             retryLabel={t('common.retry')}
-                            disabled={feed.loading}
+                            disabled={listLoading}
                             onRetry={feed.retryFailed}
                         />
                     )}
-                    <div className="record-list" aria-busy={feed.loading}>
+                    {refreshing && <LoadingStatus label={listLoading ? t('messages.updating') : undefined} />}
+                    <div className="record-list" aria-busy={listLoading}>
+                        {listLoading && feed.items.length === 0 && <ListSkeleton />}
                         {feed.items.map((message, index) => {
                             const verdict = verdictBadge(
                                 t,
@@ -447,7 +464,7 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                                 </article>
                             );
                         })}
-                        {feed.items.length === 0 && (
+                        {feed.items.length === 0 && !listLoading && !feed.error && (
                             <EmptyState
                                 icon={FileText}
                                 title={filtered ? t('messages.emptyFilteredTitle') : t('messages.emptyTitle')}
@@ -468,19 +485,17 @@ export default function Messages({ channels: initialChannels, messages }: Messag
                             <button
                                 type="button"
                                 className="button button-quiet"
-                                disabled={feed.loading}
+                                disabled={listLoading}
+                                aria-busy={feed.loadingMore}
                                 onClick={feed.loadMore}
                             >
-                                {feed.loading ? (
-                                    <RefreshCw size={14} className="animate-spin" />
-                                ) : (
-                                    <ArrowDown size={14} />
-                                )}
-                                {t('messages.loadOlder')}
+                                {feed.loadingMore ? <Spinner size={14} /> : <ArrowDown size={14} />}
+                                {feed.loadingMore ? t('common.loading') : t('messages.loadOlder')}
                             </button>
                         ) : (
                             <span className="record-meta">
-                                {feed.items.length > 0 ? t('messages.allLoaded') : t('messages.waiting')}
+                                {!listLoading &&
+                                    (feed.items.length > 0 ? t('messages.allLoaded') : t('messages.waiting'))}
                             </span>
                         )}
                     </div>
